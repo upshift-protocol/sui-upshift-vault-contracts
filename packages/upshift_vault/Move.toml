@@ -1,0 +1,3 @@
+[package]
+name = "upshift_vault"
+edition = "2024"
