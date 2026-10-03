@@ -1,17 +1,21 @@
 # sui-upshift-vault-contracts
 
-Sui Move contract skeleton for Upshift vaults.
+Sui Move asset and function interfaces for Upshift vaults.
 
 ## Packages
 
 - `packages/upshift_vault`: core vault package.
 - `packages/upshift_share_template`: share package template, published separately for each vault. Its package name is `upshift_share`.
 
-Source files currently contain module declarations only. Coin and PAS entry modules are placeholders pending selection of the share design; no PAS dependency is included.
+All function bodies, including initializers and getters, use bare `abort`. These packages define interfaces only and cannot be published successfully yet.
+
+Coin and PAS shares use the same vault, ledger, fee and withdrawal types. PAS is pinned to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`; its launch phase remains pending.
+
+Comments describe intended behavior, not implemented checks. Unused-field and selected unused-type/function warnings are allowed while bodies are stubs.
 
 ## Build
 
 ```sh
-sui move build --path packages/upshift_vault --build-env testnet
-sui move build --path packages/upshift_share_template --build-env testnet
+sui move --warnings-are-errors build --path packages/upshift_vault --build-env testnet
+sui move --warnings-are-errors build --path packages/upshift_share_template --build-env testnet
 ```
