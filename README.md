@@ -9,7 +9,9 @@ Sui Move asset and function interfaces for Upshift vaults.
 
 All function bodies, including initializers and getters, use bare `abort`. These packages define interfaces only and cannot be published successfully yet.
 
-Coin and PAS shares use the same vault, ledger, fee and withdrawal types. PAS is pinned to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`; its launch phase remains pending.
+Coin and PAS shares use the same vault, ledger, fee and withdrawal types. PAS is pinned to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`.
+
+PAS interfaces are included in this package. Whether PAS is included in the Phase 1 release remains undecided.
 
 Comments describe intended behavior, not implemented checks. Unused-field and selected unused-type/function warnings are allowed while bodies are stubs.
 

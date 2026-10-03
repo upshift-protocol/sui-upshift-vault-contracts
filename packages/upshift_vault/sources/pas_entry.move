@@ -1,5 +1,6 @@
 /// Defines vault creation, user flows and transfer approvals for PAS shares.
 /// Keeps unlock approval internal and uses explicit Account destinations.
+/// Pending: whether PAS is included in the Phase 1 release.
 module upshift_vault::pas_entry;
 
 use pas::{
