@@ -15,11 +15,14 @@ use sui::{
 };
 use upshift_vault::{
     auth::Auth,
-    fees::{Collector, FeeConfig, FeeState},
+    fees::{Collector, FeeState},
     registry::Registry,
     roles::{Roles, OwnerRole, OperatorRole, VaultCreatorRole},
+    vault_config::VaultConfig,
     withdrawal::WithdrawalRequest
 };
+
+// === Types ===
 
 /// Registry derivation key allowing one vault per share type.
 public struct VaultKey<phantom Share>() has copy, drop, store;
@@ -34,27 +37,6 @@ public struct MgmtFeeKey() has copy, drop, store;
 public enum ShareMode<phantom Share> has store {
     Coin,
     Pas { policy_cap: PolicyCap<Balance<Share>> },
-}
-
-/// Creation inputs; amounts use asset base units and durations use milliseconds.
-/// Pending: final configuration and activation authority.
-public struct VaultConfig has copy, drop, store {
-    owner: address,
-    operators: vector<address>,
-    /// Immutable virtual offset; a power of ten from 1,000 through 1,000,000.
-    share_offset: u64,
-    min_deposit: u64,
-    deposit_cap: u64,
-    max_deposit_amount: u64,
-    max_withdrawal_amount: u64,
-    aum_increase_limit_bps: u64,
-    aum_decrease_limit_bps: u64,
-    allow_list_enabled: bool,
-    allowed_addresses: vector<address>,
-    cooldown_ms: u64,
-    fulfillment_window_ms: u64,
-    timelock_delay_ms: u64,
-    fees: FeeConfig,
 }
 
 /// Shared single-asset ledger owning share capabilities as dynamic object fields.
@@ -94,26 +76,7 @@ public struct Vault<phantom Asset, phantom Share> has key {
     timelock_delay_ms: u64,
 }
 
-/// Construct vault creation inputs; validation occurs when the vault is created.
-public fun new_config(
-    _owner: address,
-    _operators: vector<address>,
-    _share_offset: u64,
-    _min_deposit: u64,
-    _deposit_cap: u64,
-    _max_deposit_amount: u64,
-    _max_withdrawal_amount: u64,
-    _aum_increase_limit_bps: u64,
-    _aum_decrease_limit_bps: u64,
-    _allow_list_enabled: bool,
-    _allowed_addresses: vector<address>,
-    _cooldown_ms: u64,
-    _fulfillment_window_ms: u64,
-    _timelock_delay_ms: u64,
-    _fees: FeeConfig,
-): VaultConfig {
-    abort
-}
+// === Creation and authorization ===
 
 /// Create a derived Coin vault and attach both share capabilities as dynamic object fields.
 /// Aborts for nonzero supply, mismatched decimals or an invalid immutable offset.
@@ -171,6 +134,8 @@ public fun auth<Asset, Share, Role: drop>(
 ): Auth<Share, Role> {
     abort
 }
+
+// === Governance and configuration ===
 
 public fun grant_operator<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
@@ -340,6 +305,8 @@ public fun update_metadata<Asset, Share>(
     abort
 }
 
+// === Subaccounts and capital ===
+
 /// Register an approved capital destination.
 /// Pending: separate principal/AUM state and any additional capital-return permission.
 public fun register_subaccount<Asset, Share>(
@@ -399,6 +366,8 @@ public fun operator_update_aum<Asset, Share>(
 ) {
     abort
 }
+
+// === Fees and timelocks ===
 
 /// Accrue management fees into the collectable pool; anyone may call.
 public fun charge_management_fee<Asset, Share>(
@@ -503,6 +472,8 @@ public fun update_performance_fee_collectors<Asset, Share>(
     abort
 }
 
+// === User flows ===
+
 /// Burn escrow, consume the request and send the current gross payout without a fee.
 /// Aborts if paused, outside the request window, unauthorized or underfunded.
 /// Recheck owner/payout permissioning and the current gross withdrawal cap.
@@ -591,6 +562,8 @@ public(package) fun assert_unlock_allowed<Asset, Share>(
 ) {
     abort
 }
+
+// === Reads and previews ===
 
 /// Return max(0, idle + deployed AUM - collectable fees) in asset base units.
 public fun total_assets<Asset, Share>(_vault: &Vault<Asset, Share>): u128 {
@@ -744,6 +717,8 @@ public fun preview_redemption<Asset, Share>(
 ): (u64, u64) {
     abort
 }
+
+// === Capability access ===
 
 /// Borrow the required TreasuryCap dynamic object field for internal supply reads.
 #[allow(unused_function)]

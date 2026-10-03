@@ -21,7 +21,8 @@ use upshift_vault::{
     auth::Auth,
     registry::Registry,
     roles::VaultCreatorRole,
-    vault::{Vault, VaultConfig},
+    vault::Vault,
+    vault_config::VaultConfig,
     withdrawal::WithdrawalRequest
 };
 
