@@ -8,7 +8,7 @@ use upshift_vault::{
     auth::{Self, Auth},
     events,
     roles::{Self, Roles, ProtocolAdminRole, VaultCreatorRole},
-    versioning::{Self, Versioning},
+    versioning::{Self, Versioning}
 };
 
 #[error(code = 0)]
@@ -50,6 +50,14 @@ fun init(ctx: &mut TxContext) {
 }
 
 /// Issue authorization for ctx.sender() after checking the current version.
+/// Call this function to get the Auth struct for further restricted calls.
+///
+/// Example:
+/// ```move
+/// let auth = registry.auth<ProtocolAdminRole>(ctx);
+/// registry.grant_protocol_admin(&auth, addr);
+/// ```
+///
 /// Revocation prevents new Auth values; existing values last for this transaction.
 public fun auth<Role: drop>(registry: &Registry, ctx: &TxContext): Auth<Registry, Role> {
     registry.assert_valid_version();
