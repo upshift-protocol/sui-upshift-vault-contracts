@@ -39,6 +39,16 @@ Each published version of the core package carries a compatibility marker, `vers
      --function retire_older_versions --args <REGISTRY_ID>
    ```
 
+For example, raising the marker from 1 to 2:
+
+| Point in time | Registry minimum | Earlier package (marker 1) | New package (marker 2) |
+|---|---|---|---|
+| After publication | 1 | runs | — |
+| After the upgrade with the marker set to 2 | 1 | runs | runs |
+| After `retire_older_versions` on the new package | 2 | aborts | runs |
+
+Changing the marker is the only source change. The call in step 3 is what writes the new minimum.
+
 `retire_older_versions` takes no version, capability or authorization, and anyone may call it: publishing a package with a higher marker is the authorization. It raises the minimum to the marker of the package being called, so that package always stays valid. The minimum never decreases, and a retired version cannot be enabled again.
 
 - Anyone can retire earlier code once a higher marker is published. Switch front ends to the new package ID at upgrade time.
