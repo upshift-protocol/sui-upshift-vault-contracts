@@ -1,0 +1,431 @@
+/// Defines vault and protocol events for indexing and reconciliation.
+/// Money events carry post-operation NAV and minted supply, including queued shares.
+/// Amounts use asset/share base units; request_id is the request object ID.
+#[allow(unused_field, unused_type_parameter)]
+module upshift_vault::events;
+
+use std::{string::String, type_name::TypeName};
+
+public struct Deposited<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    payer: address,
+    receiver: address,
+    assets: u64,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct Redeemed<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    holder: address,
+    recipient: address,
+    shares: u64,
+    gross_assets: u64,
+    net_assets: u64,
+    fee: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct WithdrawalRequested<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    payout: address,
+    finalizer: Option<address>,
+    shares: u64,
+    eligible_at_ms: u64,
+    expires_at_ms: Option<u64>,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct WithdrawalFinalized<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    payout: address,
+    shares: u64,
+    assets: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct WithdrawalCancelled<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct OperatorWithdrew<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct OperatorDeposited<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct AumUpdated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    previous_deployed_aum: u64,
+    new_deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct ManagementFeeCharged<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    fee: u64,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct PerformanceFeeCharged<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    fee: u64,
+    high_watermark: u128,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct FeesCollected<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    paid: u64,
+    remaining: u64,
+    total_assets: u128,
+    total_supply: u64,
+}
+
+public struct ConfigUpdated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    action: String,
+}
+
+public struct Paused<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+}
+
+public struct Unpaused<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+}
+
+public struct AllowListUpdated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    addr: address,
+    allowed: bool,
+}
+
+public struct SubaccountRegistered<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    subaccount: address,
+}
+
+public struct SubaccountDeregistered<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    subaccount: address,
+}
+
+public struct OwnerNominated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+}
+
+public struct OwnerAccepted<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    previous_owner: address,
+    new_owner: address,
+}
+
+public struct QueueAttached<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+}
+
+public struct QueueReleased<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+}
+
+public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    owner: address,
+    is_pas: bool,
+    share_offset: u64,
+}
+
+public struct ChangeScheduled<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    action: String,
+    ready_at_ms: u64,
+}
+
+public struct ChangeExecuted<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    action: String,
+}
+
+public struct ChangeCancelled<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    action: String,
+}
+
+public struct RoleGranted has copy, drop {
+    scope_id: ID,
+    role: TypeName,
+    addr: address,
+}
+
+public struct RoleRevoked has copy, drop {
+    scope_id: ID,
+    role: TypeName,
+    addr: address,
+}
+
+public struct VersionBlocked has copy, drop {
+    registry_id: ID,
+    version: u64,
+}
+
+public struct VersionUnblocked has copy, drop {
+    registry_id: ID,
+    version: u64,
+}
+
+public(package) fun emit_deposited<Asset, Share>(
+    _vault_id: ID,
+    _payer: address,
+    _receiver: address,
+    _assets: u64,
+    _shares: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_redeemed<Asset, Share>(
+    _vault_id: ID,
+    _holder: address,
+    _recipient: address,
+    _shares: u64,
+    _gross_assets: u64,
+    _net_assets: u64,
+    _fee: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_withdrawal_requested<Asset, Share>(
+    _vault_id: ID,
+    _request_id: ID,
+    _owner: address,
+    _payout: address,
+    _finalizer: Option<address>,
+    _shares: u64,
+    _eligible_at_ms: u64,
+    _expires_at_ms: Option<u64>,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_withdrawal_finalized<Asset, Share>(
+    _vault_id: ID,
+    _request_id: ID,
+    _owner: address,
+    _payout: address,
+    _shares: u64,
+    _assets: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_withdrawal_cancelled<Asset, Share>(
+    _vault_id: ID,
+    _request_id: ID,
+    _owner: address,
+    _shares: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_operator_withdrew<Asset, Share>(
+    _vault_id: ID,
+    _subaccount: address,
+    _assets: u64,
+    _deployed_aum: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_operator_deposited<Asset, Share>(
+    _vault_id: ID,
+    _subaccount: address,
+    _assets: u64,
+    _deployed_aum: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_aum_updated<Asset, Share>(
+    _vault_id: ID,
+    _previous_deployed_aum: u64,
+    _new_deployed_aum: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_management_fee_charged<Asset, Share>(
+    _vault_id: ID,
+    _fee: u64,
+    _charged_at_ms: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_performance_fee_charged<Asset, Share>(
+    _vault_id: ID,
+    _fee: u64,
+    _high_watermark: u128,
+    _charged_at_ms: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_fees_collected<Asset, Share>(
+    _vault_id: ID,
+    _paid: u64,
+    _remaining: u64,
+    _total_assets: u128,
+    _total_supply: u64,
+) {
+    abort
+}
+
+public(package) fun emit_config_updated<Asset, Share>(_vault_id: ID, _action: String) {
+    abort
+}
+
+public(package) fun emit_paused<Asset, Share>(_vault_id: ID) {
+    abort
+}
+
+public(package) fun emit_unpaused<Asset, Share>(_vault_id: ID) {
+    abort
+}
+
+public(package) fun emit_allow_list_updated<Asset, Share>(
+    _vault_id: ID,
+    _addr: address,
+    _allowed: bool,
+) {
+    abort
+}
+
+public(package) fun emit_subaccount_registered<Asset, Share>(_vault_id: ID, _subaccount: address) {
+    abort
+}
+
+public(package) fun emit_subaccount_deregistered<Asset, Share>(
+    _vault_id: ID,
+    _subaccount: address,
+) {
+    abort
+}
+
+public(package) fun emit_owner_nominated<Asset, Share>(
+    _vault_id: ID,
+    _nominee: address,
+    _expires_at_ms: u64,
+) {
+    abort
+}
+
+public(package) fun emit_owner_accepted<Asset, Share>(
+    _vault_id: ID,
+    _previous_owner: address,
+    _new_owner: address,
+) {
+    abort
+}
+
+public(package) fun emit_queue_attached<Asset, Share>(_vault_id: ID) {
+    abort
+}
+
+public(package) fun emit_queue_released<Asset, Share>(_vault_id: ID) {
+    abort
+}
+
+public(package) fun emit_vault_created<Asset, Share>(
+    _vault_id: ID,
+    _owner: address,
+    _is_pas: bool,
+    _share_offset: u64,
+) {
+    abort
+}
+
+public(package) fun emit_change_scheduled<Asset, Share>(
+    _vault_id: ID,
+    _action: String,
+    _ready_at_ms: u64,
+) {
+    abort
+}
+
+public(package) fun emit_change_executed<Asset, Share>(_vault_id: ID, _action: String) {
+    abort
+}
+
+public(package) fun emit_change_cancelled<Asset, Share>(_vault_id: ID, _action: String) {
+    abort
+}
+
+public(package) fun emit_role_granted(_scope_id: ID, _role: TypeName, _addr: address) {
+    abort
+}
+
+public(package) fun emit_role_revoked(_scope_id: ID, _role: TypeName, _addr: address) {
+    abort
+}
+
+public(package) fun emit_version_blocked(_registry_id: ID, _version: u64) {
+    abort
+}
+
+public(package) fun emit_version_unblocked(_registry_id: ID, _version: u64) {
+    abort
+}
