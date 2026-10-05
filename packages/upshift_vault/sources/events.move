@@ -201,19 +201,10 @@ public struct RoleRevoked has copy, drop {
     addr: address,
 }
 
-public struct VersionBlocked has copy, drop {
+public struct MinVersionRaised has copy, drop {
     registry_id: ID,
-    version: u64,
-}
-
-public struct VersionUnblocked has copy, drop {
-    registry_id: ID,
-    version: u64,
-}
-
-public struct UpgradeCapBound has copy, drop {
-    registry_id: ID,
-    upgrade_cap_id: ID,
+    previous_min_version: u64,
+    min_version: u64,
 }
 
 public(package) fun emit_deposited<Asset, Share>(
@@ -436,14 +427,10 @@ public(package) fun emit_role_revoked(scope_id: ID, role: TypeName, addr: addres
     sui::event::emit(RoleRevoked { scope_id, role, addr });
 }
 
-public(package) fun emit_version_blocked(registry_id: ID, version: u64) {
-    sui::event::emit(VersionBlocked { registry_id, version });
-}
-
-public(package) fun emit_version_unblocked(registry_id: ID, version: u64) {
-    sui::event::emit(VersionUnblocked { registry_id, version });
-}
-
-public(package) fun emit_upgrade_cap_bound(registry_id: ID, upgrade_cap_id: ID) {
-    sui::event::emit(UpgradeCapBound { registry_id, upgrade_cap_id });
+public(package) fun emit_min_version_raised(
+    registry_id: ID,
+    previous_min_version: u64,
+    min_version: u64,
+) {
+    sui::event::emit(MinVersionRaised { registry_id, previous_min_version, min_version });
 }

@@ -1,11 +1,11 @@
 #[test_only]
 module upshift_vault::registry_tests;
 
-use std::{type_name, unit_test::{assert_eq, destroy}};
-use sui::{event, package::{Self, UpgradeCap}, test_scenario::{Self, Scenario}};
+use std::unit_test::assert_eq;
+use sui::{event, test_scenario::{Self, Scenario}};
 use upshift_vault::{
     auth,
-    events::{RoleGranted, RoleRevoked, VersionBlocked, VersionUnblocked, UpgradeCapBound},
+    events::{RoleGranted, RoleRevoked, MinVersionRaised},
     registry::{Self, Registry},
     roles::{Self, ProtocolAdminRole, VaultCreatorRole, OwnerRole, OperatorRole},
     versioning,
@@ -18,15 +18,9 @@ fun setup(): Scenario {
     scenario
 }
 
-fun matching_cap(ctx: &mut TxContext): UpgradeCap {
-    package::test_publish(type_name::original_id<Registry>().to_id(), ctx)
-}
-
-fun bind_cap_and_block_current_version(registry: &mut Registry, ctx: &mut TxContext) {
-    let cap = matching_cap(ctx);
-    registry.bind_upgrade_cap(&cap);
-    registry.block_version(&cap, versioning::breaking_version!());
-    destroy(cap);
+/// Put the Registry in the state a later package leaves behind after retiring this one.
+fun retire_current_version(registry: &mut Registry) {
+    registry.set_min_version_for_testing(versioning::breaking_version!() + 1);
 }
 
 #[test]
@@ -42,8 +36,7 @@ fun publication_grants_only_protocol_admin_and_shares_registry() {
     assert!(!registry.roles().has_role<OperatorRole>(@0xA));
     assert_eq!(registry.roles().owner(), option::none());
     assert_eq!(registry.protocol_admin_count(), 1);
-    assert_eq!(registry.upgrade_cap_id(), option::none());
-    assert_eq!(registry.blocked_versions().length(), 0);
+    assert_eq!(registry.min_version(), versioning::breaking_version!());
     assert_eq!(registry.auth<ProtocolAdminRole>(scenario.ctx()).addr(), @0xA);
     test_scenario::return_shared(registry);
     scenario.end();
@@ -98,29 +91,42 @@ fun revoked_admin_authorization_keeps_its_transaction_snapshot() {
 }
 
 #[test]
-fun bound_cap_can_recover_blocked_versions_without_duplicate_events() {
+fun anyone_can_retire_older_versions_without_duplicate_events() {
     let mut scenario = setup();
+    scenario.next_tx(@0xB);
     let mut registry = scenario.take_shared<Registry>();
-    let cap = matching_cap(scenario.ctx());
-    let cap_id = object::id(&cap);
-    registry.bind_upgrade_cap(&cap);
-    assert_eq!(registry.upgrade_cap_id(), option::some(cap_id));
     let current = versioning::breaking_version!();
-    registry.block_version(&cap, current);
-    registry.block_version(&cap, current);
-    registry.block_version(&cap, current + 1);
-    assert_eq!(registry.blocked_versions().length(), 2);
+    registry.set_min_version_for_testing(current - 1);
+    registry.retire_older_versions();
+    registry.retire_older_versions();
+    assert_eq!(registry.min_version(), current);
+    registry.assert_valid_version();
+    assert_eq!(event::events_by_type<MinVersionRaised>().length(), 1);
+    assert_eq!(registry.protocol_admin_count(), 1);
+    assert!(!registry.roles().has_role<ProtocolAdminRole>(@0xB));
+    test_scenario::return_shared(registry);
+    scenario.end();
+}
+
+#[test]
+fun retiring_at_the_current_minimum_changes_nothing() {
+    let scenario = setup();
+    let mut registry = scenario.take_shared<Registry>();
+    registry.retire_older_versions();
+    assert_eq!(registry.min_version(), versioning::breaking_version!());
+    assert_eq!(event::events_by_type<MinVersionRaised>().length(), 0);
+    test_scenario::return_shared(registry);
+    scenario.end();
+}
+
+#[test]
+fun retired_version_keeps_reads_available() {
+    let scenario = setup();
+    let mut registry = scenario.take_shared<Registry>();
+    retire_current_version(&mut registry);
+    assert_eq!(registry.min_version(), versioning::breaking_version!() + 1);
     assert_eq!(registry.protocol_admin_count(), 1);
     assert!(registry.roles().has_role<ProtocolAdminRole>(@0xA));
-    registry.unblock_version(&cap, current);
-    registry.unblock_version(&cap, current);
-    registry.assert_valid_version();
-    assert_eq!(registry.blocked_versions().length(), 1);
-    assert!(registry.blocked_versions().contains(&(current + 1)));
-    assert_eq!(event::events_by_type<UpgradeCapBound>().length(), 1);
-    assert_eq!(event::events_by_type<VersionBlocked>().length(), 2);
-    assert_eq!(event::events_by_type<VersionUnblocked>().length(), 1);
-    destroy(cap);
     test_scenario::return_shared(registry);
     scenario.end();
 }
@@ -194,120 +200,71 @@ fun zero_vault_creator_is_rejected() {
     abort
 }
 
-#[test, expected_failure(abort_code = registry::EWrongUpgradeCap, location = registry)]
-fun another_packages_cap_cannot_be_bound() {
-    let mut scenario = setup();
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_retire_older_versions() {
+    let scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
-    let cap = package::test_publish(@0xBAD.to_id(), scenario.ctx());
-    registry.bind_upgrade_cap(&cap);
+    retire_current_version(&mut registry);
+    registry.retire_older_versions();
     abort
 }
 
-#[test, expected_failure(abort_code = registry::EUpgradeCapAlreadyBound, location = registry)]
-fun cap_binding_cannot_be_overwritten() {
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_issue_authorization() {
     let mut scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
-    let cap = matching_cap(scenario.ctx());
-    registry.bind_upgrade_cap(&cap);
-    registry.bind_upgrade_cap(&cap);
-    abort
-}
-
-#[test, expected_failure(abort_code = registry::EUpgradeCapNotBound, location = registry)]
-fun an_unbound_cap_cannot_block_versions() {
-    let mut scenario = setup();
-    let mut registry = scenario.take_shared<Registry>();
-    let cap = matching_cap(scenario.ctx());
-    registry.block_version(&cap, 1);
-    abort
-}
-
-#[test, expected_failure(abort_code = registry::EUpgradeCapNotBound, location = registry)]
-fun an_unbound_cap_cannot_unblock_versions() {
-    let mut scenario = setup();
-    let mut registry = scenario.take_shared<Registry>();
-    let cap = matching_cap(scenario.ctx());
-    registry.unblock_version(&cap, 1);
-    abort
-}
-
-#[test, expected_failure(abort_code = registry::EWrongUpgradeCap, location = registry)]
-fun another_cap_for_the_same_package_cannot_manage_versions() {
-    let mut scenario = setup();
-    let mut registry = scenario.take_shared<Registry>();
-    let cap = matching_cap(scenario.ctx());
-    registry.bind_upgrade_cap(&cap);
-    let other_cap = matching_cap(scenario.ctx());
-    registry.block_version(&other_cap, 1);
-    abort
-}
-
-#[test, expected_failure(abort_code = registry::EWrongUpgradeCap, location = registry)]
-fun another_packages_cap_cannot_recover_a_blocked_version() {
-    let mut scenario = setup();
-    let mut registry = scenario.take_shared<Registry>();
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
-    let other_cap = package::test_publish(@0xBAD.to_id(), scenario.ctx());
-    registry.unblock_version(&other_cap, versioning::breaking_version!());
-    abort
-}
-
-#[test, expected_failure(abort_code = versioning::EVersionBlocked, location = versioning)]
-fun blocked_version_cannot_issue_authorization() {
-    let mut scenario = setup();
-    let mut registry = scenario.take_shared<Registry>();
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
+    retire_current_version(&mut registry);
     registry.auth<ProtocolAdminRole>(scenario.ctx());
     abort
 }
 
-#[test, expected_failure(abort_code = versioning::EVersionBlocked, location = versioning)]
-fun blocked_version_cannot_grant_admin_with_existing_authorization() {
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_grant_admin_with_existing_authorization() {
     let mut scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
+    retire_current_version(&mut registry);
     registry.grant_protocol_admin(&authorization, @0xB);
     abort
 }
 
-#[test, expected_failure(abort_code = versioning::EVersionBlocked, location = versioning)]
-fun blocked_version_cannot_revoke_admin_with_existing_authorization() {
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_revoke_admin_with_existing_authorization() {
     let mut scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
     registry.grant_protocol_admin(&authorization, @0xB);
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
+    retire_current_version(&mut registry);
     registry.revoke_protocol_admin(&authorization, @0xB);
     abort
 }
 
-#[test, expected_failure(abort_code = versioning::EVersionBlocked, location = versioning)]
-fun blocked_version_cannot_grant_creator_with_existing_authorization() {
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_grant_creator_with_existing_authorization() {
     let mut scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
+    retire_current_version(&mut registry);
     registry.grant_vault_creator(&authorization, @0xB);
     abort
 }
 
-#[test, expected_failure(abort_code = versioning::EVersionBlocked, location = versioning)]
-fun blocked_version_cannot_revoke_creator_with_existing_authorization() {
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_revoke_creator_with_existing_authorization() {
     let mut scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
     registry.grant_vault_creator(&authorization, @0xB);
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
+    retire_current_version(&mut registry);
     registry.revoke_vault_creator(&authorization, @0xB);
     abort
 }
 
-#[test, expected_failure(abort_code = versioning::EVersionBlocked, location = versioning)]
-fun blocked_version_cannot_borrow_uid_for_vault_creation() {
-    let mut scenario = setup();
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_borrow_uid_for_vault_creation() {
+    let scenario = setup();
     let mut registry = scenario.take_shared<Registry>();
-    bind_cap_and_block_current_version(&mut registry, scenario.ctx());
+    retire_current_version(&mut registry);
     registry.uid_mut();
     abort
 }

@@ -3,7 +3,6 @@
 module upshift_vault::registry;
 
 use std::type_name;
-use sui::{package::UpgradeCap, vec_set::VecSet};
 use upshift_vault::{
     auth::{Self, Auth},
     events,
@@ -12,22 +11,14 @@ use upshift_vault::{
 };
 
 #[error(code = 0)]
-const EWrongUpgradeCap: vector<u8> = b"UpgradeCap does not authorize this Registry's package";
-#[error(code = 1)]
-const EUpgradeCapAlreadyBound: vector<u8> = b"Registry UpgradeCap has already been bound";
-#[error(code = 2)]
-const EUpgradeCapNotBound: vector<u8> = b"Bind the package UpgradeCap before managing versions";
-#[error(code = 3)]
 const ELastProtocolAdmin: vector<u8> = b"Cannot revoke the last protocol administrator";
 
 /// Singleton shared across vaults; protocol roles have no vault Owner.
-/// The bound UpgradeCap ID stays constant when its package ID changes on upgrade.
 public struct Registry has key {
     id: UID,
     versioning: Versioning,
     roles: Roles,
     protocol_admin_count: u64,
-    upgrade_cap_id: Option<ID>,
 }
 
 /// Create the singleton and grant only ProtocolAdminRole to the publisher.
@@ -39,7 +30,6 @@ fun init(ctx: &mut TxContext) {
         versioning: versioning::new(),
         roles,
         protocol_admin_count: 1,
-        upgrade_cap_id: option::none(),
     };
     events::emit_role_granted(
         object::id(&registry),
@@ -64,14 +54,14 @@ public fun auth<Role: drop>(registry: &Registry, ctx: &TxContext): Auth<Registry
     auth::new(&registry.roles, ctx.sender())
 }
 
-/// Aborts if the current package compatibility version is blocked.
+/// Aborts if this package's compatibility version has been retired.
 public fun assert_valid_version(registry: &Registry) {
     registry.versioning.assert_valid_version();
 }
 
-/// Reads remain available even while the current version is blocked.
-public fun blocked_versions(registry: &Registry): &VecSet<u64> {
-    registry.versioning.blocked_versions()
+/// Reads remain available after this package's version has been retired.
+public fun min_version(registry: &Registry): u64 {
+    registry.versioning.min_version()
 }
 
 public fun roles(registry: &Registry): &Roles {
@@ -82,36 +72,19 @@ public fun protocol_admin_count(registry: &Registry): u64 {
     registry.protocol_admin_count
 }
 
-public fun upgrade_cap_id(registry: &Registry): Option<ID> {
-    registry.upgrade_cap_id
-}
-
-/// Bind this package's UpgradeCap once, before the first package upgrade.
-/// Its current package must still be the original package defining Registry.
-/// Possession of the matching cap authorizes binding; ProtocolAdminRole alone does not.
-public fun bind_upgrade_cap(registry: &mut Registry, cap: &UpgradeCap) {
-    assert!(registry.upgrade_cap_id.is_none(), EUpgradeCapAlreadyBound);
-    assert!(cap.package().to_address() == type_name::original_id<Registry>(), EWrongUpgradeCap);
-    let cap_id = object::id(cap);
-    registry.upgrade_cap_id = option::some(cap_id);
-    events::emit_upgrade_cap_bound(object::id(registry), cap_id);
-}
-
-/// Manage versions with the bound UpgradeCap, including while this version is blocked.
-/// Repeated blocks do not change state or emit an event.
-public fun block_version(registry: &mut Registry, cap: &UpgradeCap, version: u64) {
-    registry.assert_upgrade_cap(cap);
-    if (registry.versioning.block_version(version)) {
-        events::emit_version_blocked(object::id(registry), version);
-    };
-}
-
-/// Allow recovery with the bound UpgradeCap while this version is blocked.
-/// Unblocking an absent version does not change state or emit an event.
-public fun unblock_version(registry: &mut Registry, cap: &UpgradeCap, version: u64) {
-    registry.assert_upgrade_cap(cap);
-    if (registry.versioning.unblock_version(version)) {
-        events::emit_version_unblocked(object::id(registry), version);
+/// Retire every compatibility version older than the package being called; anyone may call.
+/// Publishing a package with a higher version is the authorization, and only the holder of
+/// the package's UpgradeCap can do that. The called package always remains valid.
+/// A call that retires nothing changes no state and emits no event.
+public fun retire_older_versions(registry: &mut Registry) {
+    registry.assert_valid_version();
+    let previous = registry.versioning.min_version();
+    if (registry.versioning.retire_older_versions()) {
+        events::emit_min_version_raised(
+            object::id(registry),
+            previous,
+            registry.versioning.min_version(),
+        );
     };
 }
 
@@ -181,12 +154,12 @@ fun revoke_role<Role: drop>(registry: &mut Registry, addr: address): bool {
     revoked
 }
 
-fun assert_upgrade_cap(registry: &Registry, cap: &UpgradeCap) {
-    assert!(registry.upgrade_cap_id.is_some(), EUpgradeCapNotBound);
-    assert!(registry.upgrade_cap_id == option::some(object::id(cap)), EWrongUpgradeCap);
-}
-
 #[test_only]
 public fun init_for_testing(ctx: &mut TxContext) {
     init(ctx);
+}
+
+#[test_only]
+public fun set_min_version_for_testing(registry: &mut Registry, min_version: u64) {
+    registry.versioning.set_min_version_for_testing(min_version);
 }

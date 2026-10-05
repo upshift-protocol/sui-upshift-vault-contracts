@@ -126,7 +126,7 @@ public fun derive_address<Share>(_registry: &Registry): address {
     abort
 }
 
-/// Issue vault-scoped authorization; aborts for a blocked version or missing sender role.
+/// Issue vault-scoped authorization; aborts for a retired version or missing sender role.
 public fun auth<Asset, Share, Role: drop>(
     _vault: &Vault<Asset, Share>,
     _registry: &Registry,
@@ -551,7 +551,7 @@ public(package) fun cancel_withdrawal<Asset, Share>(
 }
 
 /// Check sender and recipient when permissioning is enabled; vault pause does not block P2P.
-/// Aborts for a blocked version or missing required membership; roles provide no bypass.
+/// Aborts for a retired version or missing required membership; roles provide no bypass.
 public(package) fun assert_transfer_allowed<Asset, Share>(
     _vault: &Vault<Asset, Share>,
     _registry: &Registry,
@@ -562,7 +562,7 @@ public(package) fun assert_transfer_allowed<Asset, Share>(
 }
 
 /// Check holder and recipient when permissioning is enabled.
-/// Aborts for a blocked version or missing required membership; roles provide no bypass.
+/// Aborts for a retired version or missing required membership; roles provide no bypass.
 public(package) fun assert_unlock_allowed<Asset, Share>(
     _vault: &Vault<Asset, Share>,
     _registry: &Registry,

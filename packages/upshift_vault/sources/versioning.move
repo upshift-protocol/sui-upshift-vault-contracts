@@ -1,58 +1,55 @@
 /// Defines compatibility-version state stored inside the protocol Registry.
-/// Provides package-only version checks and block-list updates.
+/// Provides package-only version checks and retirement of earlier versions.
 module upshift_vault::versioning;
 
-use sui::vec_set::{Self, VecSet};
-
 #[error(code = 0)]
-const EVersionBlocked: vector<u8> = b"Package compatibility version is blocked";
+const EVersionRetired: vector<u8> = b"Package compatibility version is retired";
 
-/// Registry-owned block list shared by all vaults and withdrawal requests.
+/// Registry-owned minimum version shared by all vaults and withdrawal requests.
+/// It only increases, so a retired version never becomes valid again.
 public struct Versioning has store {
-    blocked_versions: VecSet<u64>,
+    min_version: u64,
 }
 
-/// Create an empty compatibility-version block list.
+/// Start at this package's compatibility version; the original package retires nothing.
 public(package) fun new(): Versioning {
-    Versioning { blocked_versions: vec_set::empty() }
+    Versioning { min_version: breaking_version!() }
 }
 
 /// Expand the package compatibility marker at the call site.
-/// Increment only when an upgrade must allow retiring earlier code.
+/// Once an upgrade with a higher marker is published, anyone can retire all earlier code,
+/// so increment it only when earlier code must stop running.
 public macro fun breaking_version(): u64 {
     1
 }
 
-/// Return whether the supplied compatibility version is absent from the block list.
+/// Return whether the supplied compatibility version is at or above the minimum.
 public(package) fun is_valid_version(versioning: &Versioning, version: u64): bool {
-    !versioning.blocked_versions.contains(&version)
+    version >= versioning.min_version
 }
 
-/// Aborts if this package's compatibility version is blocked.
+/// Aborts if this package's compatibility version has been retired.
 public(package) fun assert_valid_version(versioning: &Versioning) {
-    assert!(versioning.is_valid_version(breaking_version!()), EVersionBlocked);
+    assert!(versioning.is_valid_version(breaking_version!()), EVersionRetired);
 }
 
-public(package) fun blocked_versions(versioning: &Versioning): &VecSet<u64> {
-    &versioning.blocked_versions
+public(package) fun min_version(versioning: &Versioning): u64 {
+    versioning.min_version
 }
 
-/// Block a compatibility version after Registry authorization; duplicates are a no-op.
-/// Returns whether the block list changed.
-public(package) fun block_version(versioning: &mut Versioning, version: u64): bool {
-    let blocked = versioning.is_valid_version(version);
-    if (blocked) {
-        versioning.blocked_versions.insert(version);
+/// Raise the minimum to this package's compatibility version, retiring every earlier one.
+/// Takes no version argument: a caller can retire neither the package it calls nor a later one.
+/// Returns whether the minimum changed.
+public(package) fun retire_older_versions(versioning: &mut Versioning): bool {
+    let version = breaking_version!();
+    let raised = version > versioning.min_version;
+    if (raised) {
+        versioning.min_version = version;
     };
-    blocked
+    raised
 }
 
-/// Unblock after Registry authorization, including while the current version is blocked.
-/// An absent version is a no-op. Returns whether the block list changed.
-public(package) fun unblock_version(versioning: &mut Versioning, version: u64): bool {
-    let unblocked = !versioning.is_valid_version(version);
-    if (unblocked) {
-        versioning.blocked_versions.remove(&version);
-    };
-    unblocked
+#[test_only]
+public fun set_min_version_for_testing(versioning: &mut Versioning, min_version: u64) {
+    versioning.min_version = min_version;
 }

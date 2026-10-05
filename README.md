@@ -19,11 +19,41 @@ Comments in stubbed modules describe intended behavior. Unused-field and selecte
 
 Publishing creates one shared Registry and grants only `ProtocolAdminRole` to the publisher. The protocol has no vault Owner. Vault creation requires an explicit `VaultCreatorRole` grant; protocol administration does not imply it. Administrators can grant and revoke either protocol role, but cannot revoke the last protocol administrator. Repeated grants and revocations of absent members leave state unchanged and emit no event.
 
-Obtain `Auth<Registry, ProtocolAdminRole>` through `registry::auth` and use it in the same PTB for role changes. Authorization records membership at issuance: revoking a role prevents new authorization but does not invalidate an already-issued value within that transaction. Both issuance and role mutations check the current compatibility version.
+Obtain `Auth<Registry, ProtocolAdminRole>` through `registry::auth` and use it in the same PTB for role changes. Authorization records membership at issuance: revoking a role prevents new authorization but does not invalidate an already-issued value within that transaction. Both issuance and role mutations check the compatibility version described under [Upgrade package](#upgrade-package).
 
-Before the **first package upgrade**, the package UpgradeCap holder must call `registry::bind_upgrade_cap` with the Registry and its UpgradeCap. Binding verifies that the cap's current package ID matches the original package defining Registry and records the cap's object ID permanently. The Registry stores the ID, not the capability itself, so custody remains with its holder. Binding can happen only once; a package upgraded before binding no longer satisfies the initial package-ID check.
+## Upgrade package
 
-Only the bound UpgradeCap can block or unblock compatibility versions. Its object ID stays stable across upgrades, even though its package ID changes. Version management and read APIs remain available while the current compatibility version is blocked, allowing the holder to recover through `unblock_version`. Role changes, new authorization and the internal vault-creation UID accessor are blocked. Compatibility markers advance only for upgrades that must allow retiring earlier code, rather than for every package upgrade.
+Each published version of the core package carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes and the internal vault-creation UID accessor check it; read APIs do not.
+
+To upgrade:
+
+1. Decide whether earlier code must stop running. If it must, increase the marker in `packages/upshift_vault/sources/versioning.move`. Otherwise leave it: the upgrade then retires nothing, and both packages keep working.
+2. Upgrade the package with its UpgradeCap.
+
+   ```sh
+   sui client upgrade --upgrade-capability <UPGRADE_CAP_ID> packages/upshift_vault
+   ```
+
+3. If the marker was increased, call `retire_older_versions` on the **new** package right after the upgrade. Both packages work until this call; from then on the earlier code aborts with `EVersionRetired`.
+
+   ```sh
+   sui client call --package <NEW_PACKAGE_ID> --module registry \
+     --function retire_older_versions --args <REGISTRY_ID>
+   ```
+
+What the code guarantees:
+
+- `retire_older_versions` takes no version, capability or authorization, and anyone may call it. It raises the minimum to the marker of the package being called. Publishing a package with a higher marker is the authorization, and only the holder of the package's UpgradeCap can do that.
+- The minimum never decreases. The package being called always stays valid, and a retired version cannot be enabled again.
+- A call that retires nothing changes no state and emits no event. A call on a retired package aborts.
+- A change emits `MinVersionRaised` with the previous and the new minimum.
+
+Limits to plan for:
+
+- Step 3 is a separate transaction, so the earlier code runs until it is sent. Make the call part of the upgrade procedure.
+- Once a package with a higher marker is published, anyone can retire the earlier code. Switch front ends to the new package ID at upgrade time.
+- The newest version cannot be stopped on its own. Fix it with another upgrade, and use the vault pause to stop user operations in the meantime.
+- The Registry neither stores nor checks the UpgradeCap; custody stays with its holder.
 
 ## Share creation
 
@@ -48,4 +78,4 @@ node scripts/test_share_publish.mjs
 node scripts/test_registry_publish.mjs
 ```
 
-The authorization script builds temporary external packages to check visibility, Scope/Role separation, Registry role-management boundaries and non-copyable/non-storable proofs. The publish scripts use temporary genesis accounts and explicit local client configs, then shut down their local networks. The share script verifies two independent share currencies, metadata and capability references, and mint/burn supply changes. The Registry script verifies publication, Admin-only bootstrap, role and version events, UpgradeCap binding, real package upgrades, rejection of blocked code and recovery. These scripts do not use the user's wallet or a public Sui network.
+The authorization script builds temporary external packages to check visibility, Scope/Role separation, Registry role-management boundaries and non-copyable/non-storable proofs. The publish scripts use temporary genesis accounts and explicit local client configs, then shut down their local networks. The share script verifies two independent share currencies, metadata and capability references, and mint/burn supply changes. The Registry script verifies publication, Admin-only bootstrap, role and version events, a real package upgrade, retirement of the earlier package by an address holding no role, and rejection of retired code. These scripts do not use the user's wallet or a public Sui network.
