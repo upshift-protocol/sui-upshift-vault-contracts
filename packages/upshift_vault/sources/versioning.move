@@ -5,20 +5,18 @@ module upshift_vault::versioning;
 #[error(code = 0)]
 const EVersionRetired: vector<u8> = b"Package compatibility version is retired";
 
-/// Registry-owned minimum version shared by all vaults and withdrawal requests.
-/// It only increases, so a retired version never becomes valid again.
+/// Registry-owned minimum compatibility version; it only increases.
 public struct Versioning has store {
     min_version: u64,
 }
 
-/// Start at this package's compatibility version; the original package retires nothing.
+/// Start at this package's compatibility version.
 public(package) fun new(): Versioning {
     Versioning { min_version: breaking_version!() }
 }
 
 /// Expand the package compatibility marker at the call site.
-/// Once an upgrade with a higher marker is published, anyone can retire all earlier code,
-/// so increment it only when earlier code must stop running.
+/// Increment only when earlier code must stop running.
 public macro fun breaking_version(): u64 {
     1
 }
@@ -37,8 +35,7 @@ public(package) fun min_version(versioning: &Versioning): u64 {
     versioning.min_version
 }
 
-/// Raise the minimum to this package's compatibility version, retiring every earlier one.
-/// Takes no version argument: a caller can retire neither the package it calls nor a later one.
+/// Raise the minimum to this package's version, retiring all earlier ones.
 /// Returns whether the minimum changed.
 public(package) fun retire_older_versions(versioning: &mut Versioning): bool {
     let version = breaking_version!();

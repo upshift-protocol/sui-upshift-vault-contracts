@@ -18,7 +18,7 @@ fun setup(): Scenario {
     scenario
 }
 
-/// Put the Registry in the state a later package leaves behind after retiring this one.
+/// Simulate a later package having retired this one.
 fun retire_current_version(registry: &mut Registry) {
     registry.set_min_version_for_testing(versioning::breaking_version!() + 1);
 }

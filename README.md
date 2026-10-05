@@ -23,35 +23,25 @@ Obtain `Auth<Registry, ProtocolAdminRole>` through `registry::auth` and use it i
 
 ## Upgrade package
 
-Each published version of the core package carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes and the internal vault-creation UID accessor check it; read APIs do not.
+Each published version of the core package carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes and the vault-creation UID accessor check it; reads do not.
 
-To upgrade:
-
-1. Decide whether earlier code must stop running. If it must, increase the marker in `packages/upshift_vault/sources/versioning.move`. Otherwise leave it: the upgrade then retires nothing, and both packages keep working.
+1. If earlier code must stop running, increase the marker in `packages/upshift_vault/sources/versioning.move`. Otherwise leave it, and both packages keep working.
 2. Upgrade the package with its UpgradeCap.
 
    ```sh
    sui client upgrade --upgrade-capability <UPGRADE_CAP_ID> packages/upshift_vault
    ```
 
-3. If the marker was increased, call `retire_older_versions` on the **new** package right after the upgrade. Both packages work until this call; from then on the earlier code aborts with `EVersionRetired`.
+3. If the marker was increased, call `retire_older_versions` on the **new** package right after the upgrade. Earlier code keeps running until this call and aborts with `EVersionRetired` after it.
 
    ```sh
    sui client call --package <NEW_PACKAGE_ID> --module registry \
      --function retire_older_versions --args <REGISTRY_ID>
    ```
 
-What the code guarantees:
+`retire_older_versions` takes no version, capability or authorization, and anyone may call it: publishing a package with a higher marker is the authorization. It raises the minimum to the marker of the package being called, so that package always stays valid. The minimum never decreases, and a retired version cannot be enabled again.
 
-- `retire_older_versions` takes no version, capability or authorization, and anyone may call it. It raises the minimum to the marker of the package being called. Publishing a package with a higher marker is the authorization, and only the holder of the package's UpgradeCap can do that.
-- The minimum never decreases. The package being called always stays valid, and a retired version cannot be enabled again.
-- A call that retires nothing changes no state and emits no event. A call on a retired package aborts.
-- A change emits `MinVersionRaised` with the previous and the new minimum.
-
-Limits to plan for:
-
-- Step 3 is a separate transaction, so the earlier code runs until it is sent. Make the call part of the upgrade procedure.
-- Once a package with a higher marker is published, anyone can retire the earlier code. Switch front ends to the new package ID at upgrade time.
+- Anyone can retire earlier code once a higher marker is published. Switch front ends to the new package ID at upgrade time.
 - The newest version cannot be stopped on its own. Fix it with another upgrade, and use the vault pause to stop user operations in the meantime.
 - The Registry neither stores nor checks the UpgradeCap; custody stays with its holder.
 

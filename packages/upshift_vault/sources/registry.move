@@ -72,10 +72,8 @@ public fun protocol_admin_count(registry: &Registry): u64 {
     registry.protocol_admin_count
 }
 
-/// Retire every compatibility version older than the package being called; anyone may call.
-/// Publishing a package with a higher version is the authorization, and only the holder of
-/// the package's UpgradeCap can do that. The called package always remains valid.
-/// A call that retires nothing changes no state and emits no event.
+/// Retire every version older than the package being called. Anyone may call:
+/// publishing a higher version is the authorization. No-op calls emit no event.
 public fun retire_older_versions(registry: &mut Registry) {
     registry.assert_valid_version();
     let previous = registry.versioning.min_version();

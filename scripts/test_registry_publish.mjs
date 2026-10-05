@@ -119,7 +119,7 @@ async function verifyRegistry({ client, reject, temporary }) {
   assert(!upgraded.objectChanges.some(
     (change) => change.type === "created" && change.objectType === `${original}::registry::Registry`,
   ));
-  // Publishing the upgrade retires nothing; both packages work until the older one is retired.
+  // The upgrade alone retires nothing; both packages work.
   assert.equal(await minVersion(), 1n);
   await call("assert_valid_version");
   await call("assert_valid_version", { target: latest });
@@ -127,7 +127,7 @@ async function verifyRegistry({ client, reject, temporary }) {
   assert.deepEqual(raised(await call("retire_older_versions")), []);
   assert.equal(await minVersion(), 1n);
 
-  // An address holding no role and no UpgradeCap retires the original through the later package.
+  // Any address can retire the original through the later package.
   const known = JSON.stringify(await client("addresses")).match(/0x[0-9a-f]{64}/g) ?? [];
   const outsider = known.find((address) => address !== sender);
   assert(outsider, "Genesis keystore has no second address");
@@ -140,7 +140,7 @@ async function verifyRegistry({ client, reject, temporary }) {
   assert.equal(await minVersion(), 2n);
   assert.deepEqual(raised(await call("retire_older_versions", { target: latest })), []);
 
-  // Retired code can neither authorize nor change state, and cannot retire anything itself.
+  // Retired code cannot authorize, change state or retire anything.
   await rejectCall("versioning::EVersionRetired", "assert_valid_version");
   await rejectCall("versioning::EVersionRetired", "auth", { typeArgs: [adminType] });
   await rejectCall("versioning::EVersionRetired", "retire_older_versions");
