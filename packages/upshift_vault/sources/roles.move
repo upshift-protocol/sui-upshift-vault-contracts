@@ -1,13 +1,27 @@
 /// Stores which addresses hold each role in a Vault or Registry.
 /// Manages vault Owner replacement through nomination and acceptance.
-
+///
+/// Membership sources:
+///   OwnerRole  -> owner == Some(addr)
+///   other Role -> members contains RoleKey<Role>(addr)
+/// Owner is never stored in members; ownership does not imply another role.
+///
+/// Owner handover, shown as (owner, pending_owner):
+///   (Some(A), None) -- nominate(B, t) --> (Some(A), Some(B, t + 24h))
+///   (Some(A), Some(B, deadline)) -- accept(B, now <= deadline) --> (Some(B), None)
+/// A replacement nomination overwrites the pending nominee and restarts the deadline.
+/// Expiry leaves Owner and nomination unchanged; protocol state has no Owner.
+///
+/// Package callers authorize mutations; this module checks state and target addresses.
+/// addr/nominee identify targets. For acceptance, callers supply ctx.sender().
+/// Nomination/acceptance timestamps must come from Clock at the public API boundary.
 module upshift_vault::roles;
 
 use std::type_name;
 use sui::bag::{Self, Bag};
 
-const OWNER_ACCEPTANCE_WINDOW_MS: u64 = 86_400_000;
-const MAX_U64: u64 = 18_446_744_073_709_551_615;
+const OWNER_ACCEPTANCE_WINDOW_MS: u64 = 86_400_000; // 24 hours
+const MAX_U64: u64 = 18_446_744_073_709_551_615; // 2^64 - 1
 
 #[error(code = 0)]
 const EZeroAddress: vector<u8> = b"Role holder must not be the zero address";
@@ -42,6 +56,7 @@ public struct OwnerNomination has copy, drop, store {
 
 /// Identifies membership by role type and address.
 public struct RoleKey<phantom Role>(address) has copy, drop, store;
+
 /// Role for managing protocol role assignments.
 /// Pending: bootstrap and role-management authority.
 public struct ProtocolAdminRole has drop {}

@@ -75,13 +75,15 @@ def verify_share(client, temporary, label):
                       if change["type"] == "published")
     share_type = f"{package_id}::share::SHARE"
     sender = published["transaction"]["data"]["sender"]
+    creator = created(published, f"{package_id}::share::ShareCreatorCap")
+    assert creator["owner"] == {"AddressOwner": sender}
     assert not any(change.get("objectType") in {
         f"0x2::coin::TreasuryCap<{share_type}>",
         f"0x2::coin_registry::MetadataCap<{share_type}>",
         f"0x2::coin_registry::Currency<{share_type}>",
     } for change in published["objectChanges"])
     registered = client("ptb", "--move-call", f"{package_id}::share::create_share",
-                        "@0xC", "--assign", "caps",
+                        f"@{creator['objectId']}", "@0xC", "--assign", "caps",
                         "--transfer-objects", "[caps.0, caps.1]", f"@{sender}",
                         "--gas-budget", GAS_BUDGET, "--json")
     treasury = created(registered, f"0x2::coin::TreasuryCap<{share_type}>")
@@ -90,6 +92,8 @@ def verify_share(client, temporary, label):
     assert treasury["owner"] == {"AddressOwner": sender}
     assert metadata["owner"] == {"AddressOwner": sender}
     assert "Shared" in currency["owner"]
+    assert any(change["type"] == "deleted" and change["objectId"] == creator["objectId"]
+               for change in registered["objectChanges"])
 
     def supply():
         return int(client("object", treasury["objectId"])["content"]["total_supply"]["value"])
@@ -100,7 +104,7 @@ def verify_share(client, temporary, label):
     assert fields["symbol"] == "UPSHARE"
     assert fields["name"] == "Upshift Share"
     assert fields["description"] == "Upshift vault share currency"
-    assert fields["icon_url"] == ""
+    assert fields["icon_url"] == "https://example.com/icon.png"
     assert fields["regulated"] == {"@variant": "Unregulated"}
     assert fields["supply"] == {"@variant": "Unknown"}
     assert fields["treasury_cap_id"] == treasury["objectId"]

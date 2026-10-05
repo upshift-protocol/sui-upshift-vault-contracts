@@ -13,13 +13,11 @@ Coin and PAS shares use the same vault, ledger, fee and withdrawal types. PAS is
 
 PAS interfaces are included in this package. Whether PAS is included in the Phase 1 release remains undecided.
 
-Create vault inputs with `vault_config::new`, then pass the returned `VaultConfig` to the Coin or PAS creation interface. `vault.move` owns the vault state and is organized by creation, governance, capital, fees, user flows and reads.
-
 Comments in stubbed modules describe intended behavior. Unused-field and selected unused-type/function warnings are allowed while those bodies are stubs.
 
 ## Share creation
 
-Set the template metadata and match `DECIMALS` to the deposit asset before publishing a share package per vault. After publishing, call `share::create_share` with the shared CoinRegistry in a PTB. It registers and shares the Currency, and returns `TreasuryCap<SHARE>` and `MetadataCap<SHARE>` with zero initial supply. Pass the returned capabilities into vault creation or transfer them to their intended custodian. Creation is currently public: the first caller obtains both capabilities. Creation authorization, publishing authority and production capability custody must be confirmed before production use.
+Set the template metadata and match `DECIMALS` to the deposit asset before publishing a share package per vault. Publishing transfers a one-use `ShareCreatorCap` to the publisher. Its holder can call `share::create_share` with that capability and the shared CoinRegistry in a PTB. The call consumes the creator capability, registers and shares the Currency, and returns `TreasuryCap<SHARE>` and `MetadataCap<SHARE>` with zero initial supply. Pass the returned capabilities into vault creation or transfer them to their intended custodian. Publishing authority and production capability custody remain requirements to confirm.
 
 ## Build
 
