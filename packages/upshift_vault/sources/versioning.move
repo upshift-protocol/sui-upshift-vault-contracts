@@ -38,16 +38,21 @@ public(package) fun blocked_versions(versioning: &Versioning): &VecSet<u64> {
 }
 
 /// Block a compatibility version after Registry authorization; duplicates are a no-op.
-public(package) fun block_version(versioning: &mut Versioning, version: u64) {
-    if (versioning.is_valid_version(version)) {
+/// Returns whether the block list changed.
+public(package) fun block_version(versioning: &mut Versioning, version: u64): bool {
+    let blocked = versioning.is_valid_version(version);
+    if (blocked) {
         versioning.blocked_versions.insert(version);
     };
+    blocked
 }
 
 /// Unblock after Registry authorization, including while the current version is blocked.
-/// An absent version is a no-op.
-public(package) fun unblock_version(versioning: &mut Versioning, version: u64) {
-    if (!versioning.is_valid_version(version)) {
+/// An absent version is a no-op. Returns whether the block list changed.
+public(package) fun unblock_version(versioning: &mut Versioning, version: u64): bool {
+    let unblocked = !versioning.is_valid_version(version);
+    if (unblocked) {
         versioning.blocked_versions.remove(&version);
     };
+    unblocked
 }

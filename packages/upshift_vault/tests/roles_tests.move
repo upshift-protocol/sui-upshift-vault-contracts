@@ -11,17 +11,17 @@ fun typed_membership_is_independent_and_updates_are_idempotent() {
     assert!(state.has_role<OwnerRole>(@0xA));
     assert!(!state.has_role<OperatorRole>(@0xA));
 
-    state.grant<OperatorRole>(@0xA);
-    state.grant<OperatorRole>(@0xB);
-    state.grant<OperatorRole>(@0xB);
+    assert!(state.grant<OperatorRole>(@0xA));
+    assert!(state.grant<OperatorRole>(@0xB));
+    assert!(!state.grant<OperatorRole>(@0xB));
     assert!(state.has_role<OperatorRole>(@0xB));
     assert!(!state.has_role<OwnerRole>(@0xB));
     assert!(!state.has_role<ProtocolAdminRole>(@0xB));
     assert!(!state.has_role<OperatorRole>(@0xC));
 
-    state.revoke<OperatorRole>(@0xA);
-    state.revoke<OperatorRole>(@0xA);
-    state.revoke<OperatorRole>(@0xC);
+    assert!(state.revoke<OperatorRole>(@0xA));
+    assert!(!state.revoke<OperatorRole>(@0xA));
+    assert!(!state.revoke<OperatorRole>(@0xC));
     assert!(!state.has_role<OperatorRole>(@0xA));
     assert!(state.has_role<OwnerRole>(@0xA));
     assert!(state.has_role<OperatorRole>(@0xB));
@@ -92,6 +92,21 @@ fun expired_nomination_can_be_replaced() {
     destroy(state);
 }
 
+#[test]
+fun cancelled_nomination_is_cleared_and_can_be_replaced() {
+    let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
+    state.nominate_owner(@0xB, 0);
+    let cancelled = state.cancel_owner_nomination();
+    assert_eq!(cancelled.nominee(), @0xB);
+    assert_eq!(cancelled.expires_at_ms(), 86_400_000);
+    assert_eq!(state.pending_owner(), option::none());
+    assert_eq!(state.owner(), option::some(@0xA));
+    state.nominate_owner(@0xC, 1);
+    state.accept_owner(@0xC, 2);
+    assert_eq!(state.owner(), option::some(@0xC));
+    destroy(state);
+}
+
 #[test, expected_failure(abort_code = roles::EZeroAddress, location = roles)]
 fun zero_initial_owner_aborts() {
     let _state = roles::new(option::some(@0x0), &mut tx_context::dummy());
@@ -154,6 +169,22 @@ fun accepting_without_nomination_aborts() {
     abort
 }
 
+#[test, expected_failure(abort_code = roles::ENoNomination, location = roles)]
+fun cancelling_without_nomination_aborts() {
+    let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
+    state.cancel_owner_nomination();
+    abort
+}
+
+#[test, expected_failure(abort_code = roles::ENoNomination, location = roles)]
+fun cancelled_nominee_cannot_accept() {
+    let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
+    state.nominate_owner(@0xB, 0);
+    state.cancel_owner_nomination();
+    state.accept_owner(@0xB, 1);
+    abort
+}
+
 #[test, expected_failure(abort_code = roles::ENotNominee, location = roles)]
 fun accepting_as_wrong_sender_aborts() {
     let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
@@ -182,6 +213,6 @@ fun accepting_after_deadline_aborts() {
 #[test, expected_failure(abort_code = roles::EDeadlineOverflow, location = roles)]
 fun overflowing_deadline_aborts() {
     let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
-    state.nominate_owner(@0xB, 18_446_744_073_709_551_615);
+    state.nominate_owner(@0xB, std::u64::max_value!());
     abort
 }

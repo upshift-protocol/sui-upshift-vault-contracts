@@ -12,16 +12,16 @@ fun block_and_unblock_preserve_other_versions() {
     assert_eq!(state.blocked_versions().length(), 0);
     state.assert_valid_version();
 
-    state.block_version(current + 1);
-    state.block_version(current + 1);
+    assert!(state.block_version(current + 1));
+    assert!(!state.block_version(current + 1));
     assert_eq!(state.blocked_versions().length(), 1);
     assert!(!state.is_valid_version(current + 1));
     state.assert_valid_version();
 
     state.block_version(current);
     assert!(!state.is_valid_version(current));
-    state.unblock_version(current);
-    state.unblock_version(current);
+    assert!(state.unblock_version(current));
+    assert!(!state.unblock_version(current));
     state.assert_valid_version();
     assert!(!state.is_valid_version(current + 1));
     state.unblock_version(current + 1);

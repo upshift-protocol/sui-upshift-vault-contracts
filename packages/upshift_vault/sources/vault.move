@@ -166,6 +166,15 @@ public fun nominate_owner<Asset, Share>(
     abort
 }
 
+/// Cancel the pending nomination, expired or not; the current Owner is unchanged.
+public fun cancel_owner_nomination<Asset, Share>(
+    _vault: &mut Vault<Asset, Share>,
+    _registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+) {
+    abort
+}
+
 /// Accept ownership atomically; aborts for a non-nominee sender or expired nomination.
 public fun accept_owner<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,

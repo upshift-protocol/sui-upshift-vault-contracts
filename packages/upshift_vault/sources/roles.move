@@ -9,6 +9,7 @@
 /// Owner handover, shown as (owner, pending_owner):
 ///   (Some(A), None) -- nominate(B, t) --> (Some(A), Some(B, t + 24h))
 ///   (Some(A), Some(B, deadline)) -- accept(B, now <= deadline) --> (Some(B), None)
+///   (Some(A), Some(B, deadline)) -- cancel --> (Some(A), None)
 /// A replacement nomination overwrites the pending nominee and restarts the deadline.
 /// Expiry leaves Owner and nomination unchanged; protocol state has no Owner.
 ///
@@ -21,7 +22,6 @@ use std::type_name;
 use sui::bag::{Self, Bag};
 
 const OWNER_ACCEPTANCE_WINDOW_MS: u64 = 86_400_000; // 24 hours
-const MAX_U64: u64 = 18_446_744_073_709_551_615; // 2^64 - 1
 
 #[error(code = 0)]
 const EZeroAddress: vector<u8> = b"Role holder must not be the zero address";
@@ -58,10 +58,10 @@ public struct OwnerNomination has copy, drop, store {
 public struct RoleKey<phantom Role>(address) has copy, drop, store;
 
 /// Role for managing protocol role assignments.
-/// Pending: bootstrap and role-management authority.
+/// Registry grants it to the publisher and preserves at least one administrator.
 public struct ProtocolAdminRole has drop {}
 /// Role for creating vaults.
-/// Pending: creation and activation authority.
+/// Assigned explicitly by protocol administrators; creation/activation remains pending.
 public struct VaultCreatorRole has drop {}
 /// Role for configuring and administering a vault; held by exactly one address.
 public struct OwnerRole has drop {}
@@ -103,23 +103,29 @@ public fun expires_at_ms(nomination: &OwnerNomination): u64 {
 
 /// Add ordinary typed membership; Owner replacement uses the handover path.
 /// Repeated grants are a no-op. Authorization is checked by the enclosing object.
-public(package) fun grant<Role: drop>(roles: &mut Roles, addr: address) {
+/// Returns whether membership changed.
+public(package) fun grant<Role: drop>(roles: &mut Roles, addr: address): bool {
     assert!(!is_owner_role<Role>(), EOwnerHandoverRequired);
     assert!(addr != @0x0, EZeroAddress);
     let key = RoleKey<Role>(addr);
-    if (!roles.members.contains(key)) {
+    let granted = !roles.members.contains(key);
+    if (granted) {
         roles.members.add(key, true);
     };
+    granted
 }
 
 /// Remove ordinary typed membership; do not remove the sole Owner.
 /// Revoking absent ordinary membership is a no-op.
-public(package) fun revoke<Role: drop>(roles: &mut Roles, addr: address) {
+/// Returns whether membership changed.
+public(package) fun revoke<Role: drop>(roles: &mut Roles, addr: address): bool {
     assert!(!is_owner_role<Role>(), EOwnerHandoverRequired);
     let key = RoleKey<Role>(addr);
-    if (roles.members.contains(key)) {
+    let revoked = roles.members.contains(key);
+    if (revoked) {
         let _: bool = roles.members.remove(key);
     };
+    revoked
 }
 
 /// Nominate a successor with a 24-hour acceptance deadline; preserve the current Owner.
@@ -128,12 +134,18 @@ public(package) fun nominate_owner(roles: &mut Roles, nominee: address, now_ms: 
     assert!(roles.owner.is_some(), ENoOwner);
     assert!(nominee != @0x0, EZeroAddress);
     assert!(roles.owner != option::some(nominee), EAlreadyOwner);
-    assert!(now_ms <= MAX_U64 - OWNER_ACCEPTANCE_WINDOW_MS, EDeadlineOverflow);
+    assert!(now_ms <= std::u64::max_value!() - OWNER_ACCEPTANCE_WINDOW_MS, EDeadlineOverflow);
     roles.pending_owner =
         option::some(OwnerNomination {
             nominee,
             expires_at_ms: now_ms + OWNER_ACCEPTANCE_WINDOW_MS,
         });
+}
+
+/// Clear and return the pending nomination, expired or not; preserve the current Owner.
+public(package) fun cancel_owner_nomination(roles: &mut Roles): OwnerNomination {
+    assert!(roles.pending_owner.is_some(), ENoNomination);
+    roles.pending_owner.extract()
 }
 
 /// Atomically replace Owner membership and clear the nomination.
