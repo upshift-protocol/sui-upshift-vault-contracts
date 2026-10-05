@@ -1,3 +1,6 @@
 [package]
 name = "upshift_vault"
 edition = "2024"
+
+[dependencies]
+pas = { git = "https://github.com/MystenLabs/pas.git", subdir = "packages/pas", rev = "3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be" }
