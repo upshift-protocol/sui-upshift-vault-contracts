@@ -1,4 +1,4 @@
-/// Defines fee configuration, accounting state and calculation interfaces.
+/// Defines fee creation inputs, accounting state and calculation interfaces.
 /// Separates management, performance and instant-redemption fees.
 ///
 /// Units: management and instant-redemption rates are basis points (10,000 = 100%);
@@ -39,7 +39,8 @@ public struct Collector has copy, drop, store {
 
 /// Initial fee rates, watermark window and recipient lists.
 /// Management/instant rates use basis points; performance rates use millionths.
-public struct FeeConfig has copy, drop, store {
+/// Consumed by new_state at vault creation; the vault keeps a FeeState, not this value.
+public struct FeeParams has copy, drop, store {
     management_fee_bps: u64,
     /// Performance rate in millionths (1,000,000 = 100%).
     performance_fee_rate: u64,
@@ -77,20 +78,20 @@ public fun collector(addr: address, pct: u64): Collector {
 /// Construct initial rates, watermark timing and fee recipient lists.
 /// A list may be empty until its first update; a nonempty list must total 1,000,000.
 /// Aborts for any rate above 100%.
-public fun new_config(
+public fun new_params(
     management_fee_bps: u64,
     performance_fee_rate: u64,
     instant_redemption_fee_bps: u64,
     watermark_window_ms: u64,
     fee_collectors: vector<Collector>,
     performance_fee_recipients: vector<Collector>,
-): FeeConfig {
+): FeeParams {
     assert_management_fee_bps(management_fee_bps);
     assert_performance_fee_rate(performance_fee_rate);
     assert_instant_redemption_fee_bps(instant_redemption_fee_bps);
     if (!fee_collectors.is_empty()) validate_collectors(&fee_collectors);
     if (!performance_fee_recipients.is_empty()) validate_collectors(&performance_fee_recipients);
-    FeeConfig {
+    FeeParams {
         management_fee_bps,
         performance_fee_rate,
         instant_redemption_fee_bps,
@@ -101,15 +102,15 @@ public fun new_config(
 }
 
 /// Initialize accrual timing and the gross high watermark from creation inputs.
-public(package) fun new_state(config: FeeConfig, initial_price: u128, now_ms: u64): FeeState {
-    let FeeConfig {
+public(package) fun new_state(params: FeeParams, initial_price: u128, now_ms: u64): FeeState {
+    let FeeParams {
         management_fee_bps,
         performance_fee_rate,
         instant_redemption_fee_bps,
         watermark_window_ms,
         fee_collectors,
         performance_fee_recipients,
-    } = config;
+    } = params;
     FeeState {
         management_fee_bps,
         fees_timestamp_ms: now_ms,
@@ -240,10 +241,7 @@ public(package) fun set_fee_collectors(state: &mut FeeState, value: vector<Colle
     state.fee_collectors = value;
 }
 
-public(package) fun set_performance_fee_recipients(
-    state: &mut FeeState,
-    value: vector<Collector>,
-) {
+public(package) fun set_performance_fee_recipients(state: &mut FeeState, value: vector<Collector>) {
     validate_collectors(&value);
     state.performance_fee_recipients = value;
 }

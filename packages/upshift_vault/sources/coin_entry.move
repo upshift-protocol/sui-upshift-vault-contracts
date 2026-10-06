@@ -8,7 +8,7 @@ use upshift_vault::{
     registry::Registry,
     roles::VaultCreatorRole,
     vault::Vault,
-    vault_config::VaultConfig,
+    vault_params::VaultParams,
     withdrawal::WithdrawalRequest
 };
 
@@ -21,7 +21,7 @@ public fun create_vault<Asset, Share>(
     _asset_currency: &Currency<Asset>,
     _share_currency: &Currency<Share>,
     _auth: &Auth<Registry, VaultCreatorRole>,
-    _config: VaultConfig,
+    _params: VaultParams,
     _clock: &Clock,
     _ctx: &mut TxContext,
 ): Vault<Asset, Share> {
@@ -43,7 +43,7 @@ public fun create_vault_and_share<Asset, Share>(
     _asset_currency: &Currency<Asset>,
     _share_currency: &Currency<Share>,
     _auth: &Auth<Registry, VaultCreatorRole>,
-    _config: VaultConfig,
+    _params: VaultParams,
     _clock: &Clock,
     _ctx: &mut TxContext,
 ): ID {

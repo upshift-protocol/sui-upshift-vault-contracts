@@ -1,12 +1,13 @@
 /// Defines the creation inputs shared by Coin and PAS vaults.
 /// Provides a public constructor and package-only reads for vault initialization.
-module upshift_vault::vault_config;
+module upshift_vault::vault_params;
 
-use upshift_vault::fees::FeeConfig;
+use upshift_vault::fees::FeeParams;
 
 /// Creation inputs; amounts use asset base units and durations use milliseconds.
+/// The vault copies them into its own state at creation and does not keep this value.
 /// Pending: final configuration and activation authority.
-public struct VaultConfig has copy, drop, store {
+public struct VaultParams has copy, drop, store {
     owner: address,
     operators: vector<address>,
     /// Immutable virtual offset; a power of ten from 1,000 through 1,000,000.
@@ -22,7 +23,7 @@ public struct VaultConfig has copy, drop, store {
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
     timelock_delay_ms: u64,
-    fees: FeeConfig,
+    fees: FeeParams,
 }
 
 /// Construct vault creation inputs; validation occurs when the vault is created.
@@ -41,9 +42,9 @@ public fun new(
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
     timelock_delay_ms: u64,
-    fees: FeeConfig,
-): VaultConfig {
-    VaultConfig {
+    fees: FeeParams,
+): VaultParams {
+    VaultParams {
         owner,
         operators,
         share_offset,
@@ -64,62 +65,62 @@ public fun new(
 
 // === Vault initialization inputs ===
 
-public(package) fun owner(config: &VaultConfig): address {
-    config.owner
+public(package) fun owner(params: &VaultParams): address {
+    params.owner
 }
 
-public(package) fun operators(config: &VaultConfig): &vector<address> {
-    &config.operators
+public(package) fun operators(params: &VaultParams): &vector<address> {
+    &params.operators
 }
 
-public(package) fun share_offset(config: &VaultConfig): u64 {
-    config.share_offset
+public(package) fun share_offset(params: &VaultParams): u64 {
+    params.share_offset
 }
 
-public(package) fun min_deposit(config: &VaultConfig): u64 {
-    config.min_deposit
+public(package) fun min_deposit(params: &VaultParams): u64 {
+    params.min_deposit
 }
 
-public(package) fun deposit_cap(config: &VaultConfig): u64 {
-    config.deposit_cap
+public(package) fun deposit_cap(params: &VaultParams): u64 {
+    params.deposit_cap
 }
 
-public(package) fun max_deposit_amount(config: &VaultConfig): u64 {
-    config.max_deposit_amount
+public(package) fun max_deposit_amount(params: &VaultParams): u64 {
+    params.max_deposit_amount
 }
 
-public(package) fun max_withdrawal_amount(config: &VaultConfig): u64 {
-    config.max_withdrawal_amount
+public(package) fun max_withdrawal_amount(params: &VaultParams): u64 {
+    params.max_withdrawal_amount
 }
 
-public(package) fun aum_increase_limit_bps(config: &VaultConfig): u64 {
-    config.aum_increase_limit_bps
+public(package) fun aum_increase_limit_bps(params: &VaultParams): u64 {
+    params.aum_increase_limit_bps
 }
 
-public(package) fun aum_decrease_limit_bps(config: &VaultConfig): u64 {
-    config.aum_decrease_limit_bps
+public(package) fun aum_decrease_limit_bps(params: &VaultParams): u64 {
+    params.aum_decrease_limit_bps
 }
 
-public(package) fun allow_list_enabled(config: &VaultConfig): bool {
-    config.allow_list_enabled
+public(package) fun allow_list_enabled(params: &VaultParams): bool {
+    params.allow_list_enabled
 }
 
-public(package) fun allowed_addresses(config: &VaultConfig): &vector<address> {
-    &config.allowed_addresses
+public(package) fun allowed_addresses(params: &VaultParams): &vector<address> {
+    &params.allowed_addresses
 }
 
-public(package) fun cooldown_ms(config: &VaultConfig): u64 {
-    config.cooldown_ms
+public(package) fun cooldown_ms(params: &VaultParams): u64 {
+    params.cooldown_ms
 }
 
-public(package) fun fulfillment_window_ms(config: &VaultConfig): u64 {
-    config.fulfillment_window_ms
+public(package) fun fulfillment_window_ms(params: &VaultParams): u64 {
+    params.fulfillment_window_ms
 }
 
-public(package) fun timelock_delay_ms(config: &VaultConfig): u64 {
-    config.timelock_delay_ms
+public(package) fun timelock_delay_ms(params: &VaultParams): u64 {
+    params.timelock_delay_ms
 }
 
-public(package) fun fees(config: &VaultConfig): &FeeConfig {
-    &config.fees
+public(package) fun fees(params: &VaultParams): &FeeParams {
+    &params.fees
 }

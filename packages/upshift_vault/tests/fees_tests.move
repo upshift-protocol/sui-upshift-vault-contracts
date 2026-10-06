@@ -16,7 +16,7 @@ fun two_collectors(): vector<Collector> {
 
 /// 2% management, 20% performance, 0.5% instant, 30-day window, created at t = 1,000.
 fun new_state(): FeeState {
-    let config = fees::new_config(
+    let params = fees::new_params(
         200,
         200_000,
         50,
@@ -24,10 +24,10 @@ fun new_state(): FeeState {
         two_collectors(),
         vector[fees::collector(@0xC, 1_000_000)],
     );
-    fees::new_state(config, PAR, 1_000)
+    fees::new_state(params, PAR, 1_000)
 }
 
-// === Collectors and configuration ===
+// === Collectors and creation params ===
 
 #[test]
 fun collector_records_address_and_percentage() {
@@ -86,7 +86,7 @@ fun collector_list_above_the_whole_is_rejected() {
 }
 
 #[test]
-fun state_starts_from_the_configuration_at_the_creation_time() {
+fun state_starts_from_the_params_at_the_creation_time() {
     let state = new_state();
     assert_eq!(state.management_fee_bps(), 200);
     assert_eq!(state.performance_fee_rate(), 200_000);
@@ -101,9 +101,9 @@ fun state_starts_from_the_configuration_at_the_creation_time() {
 }
 
 #[test]
-fun configuration_accepts_empty_lists_and_full_rates() {
-    let config = fees::new_config(10_000, 1_000_000, 10_000, 0, vector[], vector[]);
-    let state = fees::new_state(config, PAR, 0);
+fun params_accept_empty_lists_and_full_rates() {
+    let params = fees::new_params(10_000, 1_000_000, 10_000, 0, vector[], vector[]);
+    let state = fees::new_state(params, PAR, 0);
     assert!(state.fee_collectors().is_empty());
     assert!(state.performance_fee_recipients().is_empty());
     assert_eq!(state.management_fee_bps(), 10_000);
@@ -113,28 +113,28 @@ fun configuration_accepts_empty_lists_and_full_rates() {
 }
 
 #[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
-fun configuration_rejects_a_nonempty_list_below_the_whole() {
-    fees::new_config(0, 0, 0, 0, vector[fees::collector(@0xA, 999_999)], vector[]);
+fun params_reject_a_nonempty_list_below_the_whole() {
+    fees::new_params(0, 0, 0, 0, vector[fees::collector(@0xA, 999_999)], vector[]);
 }
 
 #[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
-fun configuration_rejects_a_nonempty_recipient_list_below_the_whole() {
-    fees::new_config(0, 0, 0, 0, vector[], vector[fees::collector(@0xA, 999_999)]);
+fun params_reject_a_nonempty_recipient_list_below_the_whole() {
+    fees::new_params(0, 0, 0, 0, vector[], vector[fees::collector(@0xA, 999_999)]);
 }
 
 #[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
-fun configuration_rejects_a_management_rate_above_full() {
-    fees::new_config(10_001, 0, 0, 0, vector[], vector[]);
+fun params_reject_a_management_rate_above_full() {
+    fees::new_params(10_001, 0, 0, 0, vector[], vector[]);
 }
 
 #[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
-fun configuration_rejects_a_performance_rate_above_full() {
-    fees::new_config(0, 1_000_001, 0, 0, vector[], vector[]);
+fun params_reject_a_performance_rate_above_full() {
+    fees::new_params(0, 1_000_001, 0, 0, vector[], vector[]);
 }
 
 #[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
-fun configuration_rejects_an_instant_rate_above_full() {
-    fees::new_config(0, 0, 10_001, 0, vector[], vector[]);
+fun params_reject_an_instant_rate_above_full() {
+    fees::new_params(0, 0, 10_001, 0, vector[], vector[]);
 }
 
 // === Calculations ===
