@@ -7,7 +7,7 @@ Sui Move vault foundations and asset/function interfaces for Upshift.
 - `packages/upshift_vault`: core vault package.
 - `packages/upshift_share_template`: share package template, published separately for each vault. Its package name is `upshift_share`.
 
-The `versioning`, `roles`, `auth` and `registry` modules are implemented, along with Registry event emission and share currency creation in the share template. The core package can be published to create its shared Registry. Vault operations and the remaining core modules still contain interface stubs with bare `abort`.
+The `versioning`, `roles`, `auth`, `registry`, `share_math`, `fees`, `timelock`, `withdrawal` and `vault_config` modules are implemented, along with Registry event emission and share currency creation in the share template. The core package can be published to create its shared Registry. Vault operations, the Coin and PAS entry modules and the remaining event emitters still contain interface stubs with bare `abort`.
 
 Coin and PAS shares use the same vault, ledger, fee and withdrawal types. PAS is pinned to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`.
 
