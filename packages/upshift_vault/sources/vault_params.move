@@ -6,8 +6,9 @@ use upshift_vault::fees::FeeParams;
 
 /// Creation inputs; amounts use asset base units and durations use milliseconds.
 /// The vault copies them into its own state at creation and does not keep this value.
+/// Without store, no object can hold it: it lasts only for the creating transaction.
 /// Pending: final configuration and activation authority.
-public struct VaultParams has copy, drop, store {
+public struct VaultParams has copy, drop {
     owner: address,
     operators: vector<address>,
     /// Immutable virtual offset; a power of ten from 1,000 through 1,000,000.

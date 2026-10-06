@@ -40,7 +40,8 @@ public struct Collector has copy, drop, store {
 /// Initial fee rates, watermark window and recipient lists.
 /// Management/instant rates use basis points; performance rates use millionths.
 /// Consumed by new_state at vault creation; the vault keeps a FeeState, not this value.
-public struct FeeParams has copy, drop, store {
+/// Without store, no object can hold it: it lasts only for the creating transaction.
+public struct FeeParams has copy, drop {
     management_fee_bps: u64,
     /// Performance rate in millionths (1,000,000 = 100%).
     performance_fee_rate: u64,
