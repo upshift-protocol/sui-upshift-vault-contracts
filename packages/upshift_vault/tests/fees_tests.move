@@ -1,7 +1,7 @@
 #[test_only]
 module upshift_vault::fees_tests;
 
-use std::{u64, unit_test::{assert_eq, destroy}};
+use std::{u128, u64, unit_test::{assert_eq, destroy}};
 use upshift_vault::fees::{Self, Collector, FeeState};
 
 const MS_PER_YEAR: u64 = 31_536_000_000;
@@ -180,13 +180,7 @@ fun performance_fee_is_zero_without_a_gain() {
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun performance_fee_watermark_value_above_u128_aborts() {
-    fees::performance_fee(
-        1,
-        u64::max_value!(),
-        340_282_366_920_938_463_463_374_607_431_768_211_455,
-        6,
-        1,
-    );
+    fees::performance_fee(1, u64::max_value!(), u128::max_value!(), 6, 1);
 }
 
 #[test]

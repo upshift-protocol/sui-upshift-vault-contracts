@@ -2,7 +2,7 @@
 module upshift_vault::withdrawal_tests;
 
 use std::{u64, unit_test::assert_eq};
-use sui::{balance, clock::{Self, Clock}, derived_object, test_scenario};
+use sui::{balance, clock::{Self, Clock}, derived_object, test_scenario as ts};
 use upshift_vault::withdrawal::{Self, WithdrawalRequest};
 
 const OWNER: address = @0xA;
@@ -121,7 +121,7 @@ fun request_address_is_derived_from_vault_owner_and_request_id() {
 
 #[test]
 fun shared_request_can_be_taken_and_destroyed_by_another_sender() {
-    let mut scenario = test_scenario::begin(OWNER);
+    let mut scenario = ts::begin(OWNER);
     let mut clock = clock::create_for_testing(scenario.ctx());
     clock.set_for_testing(1_000);
     let mut vault_uid = object::new(scenario.ctx());
