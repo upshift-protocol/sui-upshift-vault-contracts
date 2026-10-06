@@ -76,7 +76,7 @@ public fun collector(addr: address, pct: u64): Collector {
 
 /// Construct initial rates, watermark timing and fee recipient lists.
 /// A list may be empty until its first update; a nonempty list must total 1,000,000.
-/// Aborts for a performance or instant-redemption rate above 100%.
+/// Aborts for any rate above 100%.
 public fun new_config(
     management_fee_bps: u64,
     performance_fee_rate: u64,
@@ -85,6 +85,7 @@ public fun new_config(
     fee_collectors: vector<Collector>,
     performance_fee_recipients: vector<Collector>,
 ): FeeConfig {
+    assert_management_fee_bps(management_fee_bps);
     assert_performance_fee_rate(performance_fee_rate);
     assert_instant_redemption_fee_bps(instant_redemption_fee_bps);
     if (!fee_collectors.is_empty()) validate_collectors(&fee_collectors);
@@ -220,6 +221,7 @@ public(package) fun crystallize_performance_fee(
 }
 
 public(package) fun set_management_fee_bps(state: &mut FeeState, value: u64) {
+    assert_management_fee_bps(value);
     state.management_fee_bps = value;
 }
 
@@ -285,6 +287,12 @@ public fun performance_fee_recipients(state: &FeeState): &vector<Collector> {
 }
 
 // === Private helpers ===
+
+/// A management fee above 100% per year could accrue more than the assets it is charged on,
+/// and an extreme rate would make accrual abort, blocking the change that corrects it.
+fun assert_management_fee_bps(rate_bps: u64) {
+    assert!(rate_bps <= BPS_DENOMINATOR, ERateAboveFull);
+}
 
 /// A performance fee above 100% would pay out more than the gain.
 fun assert_performance_fee_rate(rate: u64) {

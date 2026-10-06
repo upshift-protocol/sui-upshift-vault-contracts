@@ -102,10 +102,11 @@ fun state_starts_from_the_configuration_at_the_creation_time() {
 
 #[test]
 fun configuration_accepts_empty_lists_and_full_rates() {
-    let config = fees::new_config(0, 1_000_000, 10_000, 0, vector[], vector[]);
+    let config = fees::new_config(10_000, 1_000_000, 10_000, 0, vector[], vector[]);
     let state = fees::new_state(config, PAR, 0);
     assert!(state.fee_collectors().is_empty());
     assert!(state.performance_fee_recipients().is_empty());
+    assert_eq!(state.management_fee_bps(), 10_000);
     assert_eq!(state.performance_fee_rate(), 1_000_000);
     assert_eq!(state.instant_redemption_fee_bps(), 10_000);
     destroy(state);
@@ -119,6 +120,11 @@ fun configuration_rejects_a_nonempty_list_below_the_whole() {
 #[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
 fun configuration_rejects_a_nonempty_recipient_list_below_the_whole() {
     fees::new_config(0, 0, 0, 0, vector[], vector[fees::collector(@0xA, 999_999)]);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun configuration_rejects_a_management_rate_above_full() {
+    fees::new_config(10_001, 0, 0, 0, vector[], vector[]);
 }
 
 #[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
@@ -298,17 +304,24 @@ fun crystallization_at_the_watermark_aborts() {
 #[test]
 fun setters_replace_rates_and_recipient_lists() {
     let mut state = new_state();
-    state.set_management_fee_bps(MAX_U64);
+    state.set_management_fee_bps(10_000);
     state.set_performance_fee_rate(1_000_000);
     state.set_instant_redemption_fee_bps(10_000);
     state.set_fee_collectors(vector[fees::collector(@0xD, 1_000_000)]);
     state.set_performance_fee_recipients(two_collectors());
-    assert_eq!(state.management_fee_bps(), MAX_U64);
+    assert_eq!(state.management_fee_bps(), 10_000);
     assert_eq!(state.performance_fee_rate(), 1_000_000);
     assert_eq!(state.instant_redemption_fee_bps(), 10_000);
     assert_eq!(*state.fee_collectors(), vector[fees::collector(@0xD, 1_000_000)]);
     assert_eq!(*state.performance_fee_recipients(), two_collectors());
     destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun management_rate_cannot_be_set_above_full() {
+    let mut state = new_state();
+    state.set_management_fee_bps(10_001);
+    abort
 }
 
 #[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
