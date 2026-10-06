@@ -59,9 +59,9 @@ public(package) fun new<Share>(
     let expires_at_ms = if (fulfillment_window_ms == 0) {
         option::none()
     } else {
-        option::some(
-            eligible_at_ms.checked_add(fulfillment_window_ms).destroy_or!(abort ETimingOverflow),
-        )
+        option::some(eligible_at_ms
+            .checked_add(fulfillment_window_ms)
+            .destroy_or!(abort ETimingOverflow))
     };
     let vault_id = vault_uid.to_inner();
     WithdrawalRequest {

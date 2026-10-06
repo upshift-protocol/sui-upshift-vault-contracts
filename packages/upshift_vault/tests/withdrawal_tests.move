@@ -1,11 +1,10 @@
 #[test_only]
 module upshift_vault::withdrawal_tests;
 
-use std::unit_test::assert_eq;
+use std::{u64, unit_test::assert_eq};
 use sui::{balance, clock::{Self, Clock}, derived_object, test_scenario};
 use upshift_vault::withdrawal::{Self, WithdrawalRequest};
 
-const MAX_U64: u64 = 18_446_744_073_709_551_615;
 const OWNER: address = @0xA;
 const PAYOUT: address = @0xB;
 const FINALIZER: address = @0xC;
@@ -140,10 +139,13 @@ fun shared_request_can_be_taken_and_destroyed_by_another_sender() {
     scenario.end();
 }
 
-#[test, expected_failure(
-    abort_code = derived_object::EObjectAlreadyExists,
-    location = derived_object,
-)]
+#[
+    test,
+    expected_failure(
+        abort_code = derived_object::EObjectAlreadyExists,
+        location = derived_object,
+    ),
+]
 fun live_request_key_cannot_be_claimed_again() {
     let (mut vault_uid, clock) = setup(1_000);
     let _first = new_request(&mut vault_uid, OWNER, 7, 0, 0, &clock);
@@ -151,10 +153,13 @@ fun live_request_key_cannot_be_claimed_again() {
     abort
 }
 
-#[test, expected_failure(
-    abort_code = derived_object::EObjectAlreadyExists,
-    location = derived_object,
-)]
+#[
+    test,
+    expected_failure(
+        abort_code = derived_object::EObjectAlreadyExists,
+        location = derived_object,
+    ),
+]
 fun destroyed_request_key_cannot_be_claimed_again() {
     let (mut vault_uid, clock) = setup(1_000);
     destroy_request(new_request(&mut vault_uid, OWNER, 7, 0, 0, &clock));
@@ -165,22 +170,22 @@ fun destroyed_request_key_cannot_be_claimed_again() {
 #[test, expected_failure(abort_code = withdrawal::ETimingOverflow, location = withdrawal)]
 fun eligibility_beyond_u64_aborts() {
     let (mut vault_uid, clock) = setup(1_000);
-    let _request = new_request(&mut vault_uid, OWNER, 7, MAX_U64 - 999, 0, &clock);
+    let _request = new_request(&mut vault_uid, OWNER, 7, u64::max_value!() - 999, 0, &clock);
     abort
 }
 
 #[test, expected_failure(abort_code = withdrawal::ETimingOverflow, location = withdrawal)]
 fun expiry_beyond_u64_aborts() {
     let (mut vault_uid, clock) = setup(1_000);
-    let _request = new_request(&mut vault_uid, OWNER, 7, 300, MAX_U64 - 1_299, &clock);
+    let _request = new_request(&mut vault_uid, OWNER, 7, 300, u64::max_value!() - 1_299, &clock);
     abort
 }
 
 #[test]
 fun timing_at_the_u64_limit_is_accepted() {
     let (mut vault_uid, clock) = setup(1_000);
-    let request = new_request(&mut vault_uid, OWNER, 7, 300, MAX_U64 - 1_300, &clock);
-    assert_eq!(request.expires_at_ms(), option::some(MAX_U64));
+    let request = new_request(&mut vault_uid, OWNER, 7, 300, u64::max_value!() - 1_300, &clock);
+    assert_eq!(request.expires_at_ms(), option::some(u64::max_value!()));
     destroy_request(request);
     teardown(vault_uid, clock);
 }

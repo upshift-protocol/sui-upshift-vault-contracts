@@ -1,12 +1,11 @@
 #[test_only]
 module upshift_vault::fees_tests;
 
-use std::unit_test::{assert_eq, destroy};
+use std::{u64, unit_test::{assert_eq, destroy}};
 use upshift_vault::fees::{Self, Collector, FeeState};
 
 const MS_PER_YEAR: u64 = 31_536_000_000;
 const MS_PER_DAY: u64 = 86_400_000;
-const MAX_U64: u64 = 18_446_744_073_709_551_615;
 /// Par price for a 6-decimal share.
 const PAR: u128 = 1_000_000;
 
@@ -58,10 +57,9 @@ fun collector_lists_totalling_the_whole_are_valid() {
     fees::validate_collectors(&two_collectors());
     fees::validate_collectors(&vector[fees::collector(@0xA, 1_000_000)]);
     // The same address may appear more than once.
-    fees::validate_collectors(&vector[
-        fees::collector(@0xA, 500_000),
-        fees::collector(@0xA, 500_000),
-    ]);
+    fees::validate_collectors(
+        &vector[fees::collector(@0xA, 500_000), fees::collector(@0xA, 500_000)],
+    );
 }
 
 #[test, expected_failure(abort_code = fees::ENoCollectors, location = fees)]
@@ -71,18 +69,16 @@ fun empty_collector_list_is_not_a_valid_replacement() {
 
 #[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
 fun collector_list_below_the_whole_is_rejected() {
-    fees::validate_collectors(&vector[
-        fees::collector(@0xA, 333_333),
-        fees::collector(@0xB, 666_666),
-    ]);
+    fees::validate_collectors(
+        &vector[fees::collector(@0xA, 333_333), fees::collector(@0xB, 666_666)],
+    );
 }
 
 #[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
 fun collector_list_above_the_whole_is_rejected() {
-    fees::validate_collectors(&vector[
-        fees::collector(@0xA, 333_334),
-        fees::collector(@0xB, 666_667),
-    ]);
+    fees::validate_collectors(
+        &vector[fees::collector(@0xA, 333_334), fees::collector(@0xB, 666_667)],
+    );
 }
 
 #[test]
@@ -155,12 +151,12 @@ fun management_fee_is_annualized_and_rounds_down() {
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun management_fee_above_u64_aborts() {
-    fees::management_fee(MAX_U64 as u128, 10_000, 2 * MS_PER_YEAR);
+    fees::management_fee(u64::max_value!() as u128, 10_000, 2 * MS_PER_YEAR);
 }
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun management_fee_product_above_u128_aborts() {
-    fees::management_fee(MAX_U64 as u128, MAX_U64, MAX_U64);
+    fees::management_fee(u64::max_value!() as u128, u64::max_value!(), u64::max_value!());
 }
 
 #[test]
@@ -184,7 +180,13 @@ fun performance_fee_is_zero_without_a_gain() {
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun performance_fee_watermark_value_above_u128_aborts() {
-    fees::performance_fee(1, MAX_U64, 340_282_366_920_938_463_463_374_607_431_768_211_455, 6, 1);
+    fees::performance_fee(
+        1,
+        u64::max_value!(),
+        340_282_366_920_938_463_463_374_607_431_768_211_455,
+        6,
+        1,
+    );
 }
 
 #[test]
@@ -196,12 +198,12 @@ fun instant_redemption_fee_rounds_up() {
     assert_eq!(fees::instant_redemption_fee(0, 50), 0);
     assert_eq!(fees::instant_redemption_fee(1_000_000, 0), 0);
     // At 100% the fee is the whole gross amount, never more.
-    assert_eq!(fees::instant_redemption_fee(MAX_U64, 10_000), MAX_U64);
+    assert_eq!(fees::instant_redemption_fee(u64::max_value!(), 10_000), u64::max_value!());
 }
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun instant_redemption_fee_above_u64_aborts() {
-    fees::instant_redemption_fee(MAX_U64, 10_001);
+    fees::instant_redemption_fee(u64::max_value!(), 10_001);
 }
 
 #[test]
@@ -212,14 +214,14 @@ fun split_rounds_each_payout_down_and_leaves_dust() {
     assert_eq!(fees::split_fee(1, &two_collectors()), vector[0, 0]);
     assert_eq!(fees::split_fee(100, &vector[]), vector[]);
     assert_eq!(
-        fees::split_fee(MAX_U64, &vector[fees::collector(@0xA, 1_000_000)]),
-        vector[MAX_U64],
+        fees::split_fee(u64::max_value!(), &vector[fees::collector(@0xA, 1_000_000)]),
+        vector[u64::max_value!()],
     );
 }
 
 #[test]
 fun split_never_pays_out_more_than_the_amount() {
-    let amounts = vector[0, 1, 2, 3, 99, 1_000_003, MAX_U64];
+    let amounts = vector[0, 1, 2, 3, 99, 1_000_003, u64::max_value!()];
     amounts.destroy!(|amount| {
         let mut paid = 0u128;
         fees::split_fee(amount, &two_collectors()).destroy!(|payout| {

@@ -1,12 +1,11 @@
 #[test_only]
 module upshift_vault::share_math_tests;
 
-use std::unit_test::assert_eq;
+use std::{u64, unit_test::assert_eq};
 use upshift_vault::share_math;
 
 /// Offset used by the reference vectors; the largest value a vault may choose.
 const K: u64 = 1_000_000;
-const MAX_U64: u64 = 18_446_744_073_709_551_615;
 
 #[test]
 fun total_assets_nets_collectable_fees_and_floors_at_zero() {
@@ -15,8 +14,8 @@ fun total_assets_nets_collectable_fees_and_floors_at_zero() {
     assert_eq!(share_math::total_assets(5, 7, 13), 0);
     assert_eq!(share_math::total_assets(0, 0, 0), 0);
     assert_eq!(
-        share_math::total_assets(MAX_U64, MAX_U64, 0),
-        2 * (MAX_U64 as u128),
+        share_math::total_assets(u64::max_value!(), u64::max_value!(), 0),
+        2 * (u64::max_value!() as u128),
     );
 }
 
@@ -24,7 +23,7 @@ fun total_assets_nets_collectable_fees_and_floors_at_zero() {
 fun first_deposit_mints_one_share_per_asset_unit() {
     assert_eq!(share_math::shares_for_deposit(1_000_000, 0, 0, K), 1_000_000);
     assert_eq!(share_math::shares_for_deposit(1, 0, 0, K), 1);
-    assert_eq!(share_math::shares_for_deposit(MAX_U64, 0, 0, K), MAX_U64);
+    assert_eq!(share_math::shares_for_deposit(u64::max_value!(), 0, 0, K), u64::max_value!());
     assert_eq!(share_math::shares_for_deposit(500_000, 0, 0, 1_000), 500_000);
 }
 
@@ -126,8 +125,8 @@ fun deposit_then_redeem_never_returns_more_than_deposited() {
         vector[123_456, 789_012, 12_345],
         vector[1, 1_000_000_000, 1_000],
         vector[1_000_000_000, 1, 100],
-        vector[MAX_U64 / 2, MAX_U64 / 2, 1],
-        vector[0, 0, MAX_U64 / 4],
+        vector[u64::max_value!() / 2, u64::max_value!() / 2, 1],
+        vector[0, 0, u64::max_value!() / 4],
         vector[1_000_000, 500_000, 500_000],
         vector[2_166_176_445, 1_083_088_222, 500_000_000],
     ];
@@ -172,10 +171,7 @@ fun share_price_is_the_redemption_value_of_one_whole_share() {
     assert_eq!(share_math::share_price(0, 0, K, 9), 1_000_000_000);
     assert_eq!(share_math::share_price(0, 0, 1_000, 6), 1_000_000);
     // Above par the offset term binds.
-    assert_eq!(
-        share_math::share_price(2_000_000_000_000, 1_000_000_000_000, K, 9),
-        1_999_999_000,
-    );
+    assert_eq!(share_math::share_price(2_000_000_000_000, 1_000_000_000_000, K, 9), 1_999_999_000);
     // Below par the pro-rata term binds.
     assert_eq!(share_math::share_price(500_000, 1_000_000, K, 6), 500_000);
     // Leftover assets with no supply are priced by the offset term alone.
@@ -204,20 +200,20 @@ fun share_price_with_zero_assets_and_outstanding_shares_aborts() {
 
 #[test, expected_failure(abort_code = share_math::EOutputOverflow, location = share_math)]
 fun deposit_result_above_u64_aborts() {
-    share_math::shares_for_deposit(1_000_000, MAX_U64, 1, K);
+    share_math::shares_for_deposit(1_000_000, u64::max_value!(), 1, K);
 }
 
 #[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
 fun deposit_product_above_u128_aborts() {
-    share_math::shares_for_deposit(MAX_U64, MAX_U64, 1, K);
+    share_math::shares_for_deposit(u64::max_value!(), u64::max_value!(), 1, K);
 }
 
 #[test, expected_failure(abort_code = share_math::EOutputOverflow, location = share_math)]
 fun redemption_result_above_u64_aborts() {
-    share_math::assets_for_redemption(1_000_000, 0, MAX_U64 as u128, K);
+    share_math::assets_for_redemption(1_000_000, 0, u64::max_value!() as u128, K);
 }
 
 #[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
 fun redemption_product_above_u128_aborts() {
-    share_math::assets_for_redemption(MAX_U64, 0, MAX_U64 as u128, K);
+    share_math::assets_for_redemption(u64::max_value!(), 0, u64::max_value!() as u128, K);
 }

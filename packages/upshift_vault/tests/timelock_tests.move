@@ -1,11 +1,9 @@
 #[test_only]
 module upshift_vault::timelock_tests;
 
-use std::unit_test::assert_eq;
+use std::{u64, unit_test::assert_eq};
 use sui::clock::{Self, Clock};
 use upshift_vault::timelock;
-
-const MAX_U64: u64 = 18_446_744_073_709_551_615;
 
 public struct RateKey() has copy, drop, store;
 public struct OtherKey() has copy, drop, store;
@@ -41,7 +39,7 @@ fun scheduled_change_executes_at_its_ready_time() {
 fun scheduled_change_never_expires() {
     let (mut parent, mut clock) = setup(1_000);
     timelock::schedule(&mut parent, RateKey(), 250u64, 500, &clock);
-    clock.set_for_testing(MAX_U64);
+    clock.set_for_testing(u64::max_value!());
     let value: u64 = timelock::execute(&mut parent, RateKey(), &clock);
     assert_eq!(value, 250);
     teardown(parent, clock);
@@ -153,6 +151,6 @@ fun cancelling_without_a_scheduled_change_aborts() {
 #[test, expected_failure(abort_code = timelock::EReadyTimeOverflow, location = timelock)]
 fun ready_time_beyond_u64_aborts() {
     let (mut parent, clock) = setup(1_000);
-    timelock::schedule(&mut parent, RateKey(), 250u64, MAX_U64 - 999, &clock);
+    timelock::schedule(&mut parent, RateKey(), 250u64, u64::max_value!() - 999, &clock);
     abort
 }
