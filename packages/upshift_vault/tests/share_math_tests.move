@@ -1,7 +1,7 @@
 #[test_only]
 module upshift_vault::share_math_tests;
 
-use std::{u64, unit_test::assert_eq};
+use std::{u128, u64, unit_test::assert_eq};
 use upshift_vault::share_math;
 
 /// Offset used by the reference vectors; the largest value a vault may choose.
@@ -216,4 +216,40 @@ fun redemption_result_above_u64_aborts() {
 #[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
 fun redemption_product_above_u128_aborts() {
     share_math::assets_for_redemption(u64::max_value!(), 0, u64::max_value!() as u128, K);
+}
+
+#[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
+fun deposit_total_assets_at_the_u128_limit_aborts() {
+    share_math::shares_for_deposit(1, 1, u128::max_value!(), K);
+}
+
+#[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
+fun redemption_total_assets_at_the_u128_limit_aborts() {
+    share_math::assets_for_redemption(1, 1, u128::max_value!(), K);
+}
+
+#[test]
+fun share_price_accepts_the_largest_power_of_ten_in_u128() {
+    assert_eq!(share_math::share_price(0, 0, 1, 38), 10u128.pow(38));
+}
+
+#[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
+fun share_price_unit_above_u128_aborts() {
+    share_math::share_price(1, 1, K, 39);
+}
+
+#[test, expected_failure(abort_code = share_math::EZeroShareOffset, location = share_math)]
+fun deposit_with_a_zero_offset_aborts() {
+    share_math::shares_for_deposit(1, 0, 0, 0);
+}
+
+#[test, expected_failure(abort_code = share_math::EZeroShareOffset, location = share_math)]
+fun redemption_with_a_zero_offset_aborts() {
+    // The offset is required even where the pro-rata term alone would be defined.
+    share_math::assets_for_redemption(1, 1, 1, 0);
+}
+
+#[test, expected_failure(abort_code = share_math::EZeroShareOffset, location = share_math)]
+fun share_price_with_a_zero_offset_aborts() {
+    share_math::share_price(0, 0, 0, 6);
 }
