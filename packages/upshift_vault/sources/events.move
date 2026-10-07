@@ -5,6 +5,7 @@
 module upshift_vault::events;
 
 use std::{string::String, type_name::TypeName};
+use sui::event;
 
 public struct Deposited<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
@@ -420,11 +421,11 @@ public(package) fun emit_change_cancelled<Asset, Share>(_vault_id: ID, _action: 
 }
 
 public(package) fun emit_role_granted(scope_id: ID, role: TypeName, addr: address) {
-    sui::event::emit(RoleGranted { scope_id, role, addr });
+    event::emit(RoleGranted { scope_id, role, addr });
 }
 
 public(package) fun emit_role_revoked(scope_id: ID, role: TypeName, addr: address) {
-    sui::event::emit(RoleRevoked { scope_id, role, addr });
+    event::emit(RoleRevoked { scope_id, role, addr });
 }
 
 public(package) fun emit_min_version_raised(
@@ -432,5 +433,5 @@ public(package) fun emit_min_version_raised(
     previous_min_version: u64,
     min_version: u64,
 ) {
-    sui::event::emit(MinVersionRaised { registry_id, previous_min_version, min_version });
+    event::emit(MinVersionRaised { registry_id, previous_min_version, min_version });
 }

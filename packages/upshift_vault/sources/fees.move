@@ -12,7 +12,7 @@ module upshift_vault::fees;
 const BPS_DENOMINATOR: u64 = 10_000;
 const RATE_DENOMINATOR: u64 = 1_000_000;
 /// 365 days in milliseconds.
-const MS_PER_YEAR: u128 = 31_536_000_000;
+const MS_PER_YEAR: u128 = 31_536_000_000; // 365 days * 24 hours * 60 minutes * 60 seconds * 1000 milliseconds
 
 #[error(code = 0)]
 const EZeroAddress: vector<u8> = b"Fee recipient must not be the zero address";
