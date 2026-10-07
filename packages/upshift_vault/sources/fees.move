@@ -9,10 +9,15 @@
 /// nonempty and total 1,000,000; each Collector is valid by construction.
 module upshift_vault::fees;
 
+use upshift_vault::share_math;
+
 const BPS_DENOMINATOR: u64 = 10_000;
 const RATE_DENOMINATOR: u64 = 1_000_000;
 /// 365 days in milliseconds.
 const MS_PER_YEAR: u128 = 31_536_000_000; // 365 days * 24 hours * 60 minutes * 60 seconds * 1000 milliseconds
+/// Longest watermark window: 365 days. The window has no setter, so an unreachable value
+/// would disable the performance fee for good.
+const MAX_WATERMARK_WINDOW_MS: u64 = 31_536_000_000;
 
 #[error(code = 0)]
 const EZeroAddress: vector<u8> = b"Fee recipient must not be the zero address";
@@ -30,6 +35,10 @@ const EFeeOverflow: vector<u8> = b"Fee calculation overflows";
 const EWatermarkWindowNotElapsed: vector<u8> = b"Watermark window has not elapsed";
 #[error(code = 7)]
 const ENoGainAboveWatermark: vector<u8> = b"Share price is not above the high watermark";
+#[error(code = 8)]
+const EWatermarkWindowTooLong: vector<u8> = b"Watermark window must not exceed 365 days";
+#[error(code = 9)]
+const ENoSharesOutstanding: vector<u8> = b"No shares are outstanding";
 
 /// Recipient and proportional payout weight; percentages are measured in millionths.
 public struct Collector has copy, drop, store {
@@ -78,7 +87,7 @@ public fun collector(addr: address, pct: u64): Collector {
 
 /// Construct initial rates, watermark timing and fee recipient lists.
 /// A list may be empty until its first update; a nonempty list must total 1,000,000.
-/// Aborts for any rate above 100%.
+/// Aborts for any rate above 100% or a watermark window above 365 days.
 public fun new_params(
     management_fee_bps: u64,
     performance_fee_rate: u64,
@@ -90,6 +99,7 @@ public fun new_params(
     assert_management_fee_bps(management_fee_bps);
     assert_performance_fee_rate(performance_fee_rate);
     assert_instant_redemption_fee_bps(instant_redemption_fee_bps);
+    assert!(watermark_window_ms <= MAX_WATERMARK_WINDOW_MS, EWatermarkWindowTooLong);
     if (!fee_collectors.is_empty()) validate_collectors(&fee_collectors);
     if (!performance_fee_recipients.is_empty()) validate_collectors(&performance_fee_recipients);
     FeeParams {
@@ -134,6 +144,15 @@ public fun validate_collectors(collectors: &vector<Collector>) {
     assert!(total == RATE_DENOMINATOR, EInvalidPercentageTotal);
 }
 
+/// Abort unless the management rate is at most 100% per year.
+/// A management fee above 100% per year could accrue more than the assets it is charged on,
+/// and an extreme rate would make accrual abort, blocking the change that corrects it.
+/// Package-visible so that a scheduled rate is rejected when it is scheduled, not only when
+/// the setter runs after the delay.
+public(package) fun assert_management_fee_bps(rate_bps: u64) {
+    assert!(rate_bps <= BPS_DENOMINATOR, ERateAboveFull);
+}
+
 public fun addr(collector: &Collector): address {
     collector.addr
 }
@@ -176,9 +195,7 @@ public fun instant_redemption_fee(gross_assets: u64, rate_bps: u64): u64 {
 
 /// Return rounded-down payouts in collector order; leave dust in the collectable pool.
 public fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
-    collectors.map_ref!(|collector| {
-        ((amount as u128) * (collector.pct as u128) / (RATE_DENOMINATOR as u128)) as u64
-    })
+    collectors.map_ref!(|collector| amount.mul_div(collector.pct, RATE_DENOMINATOR))
 }
 
 // === State changes ===
@@ -196,12 +213,16 @@ public(package) fun accrue_management_fee(
 }
 
 /// Calculate performance fees and advance the watermark to the gross pre-fee price.
-/// Aborts before the watermark window elapses or without a price above the watermark.
+/// The price is derived here from the totals the gain is measured on, so the two cannot disagree.
+/// With no shares outstanding there is no holder whose gain to charge: what the last holder
+/// left behind is priced above par by the offset alone and would otherwise count as gain.
+/// Aborts before the watermark window elapses, with no shares outstanding, without a price
+/// above the watermark, or where share_math::share_price aborts.
 public(package) fun crystallize_performance_fee(
     state: &mut FeeState,
     total_assets: u128,
     total_supply: u64,
-    share_price: u128,
+    share_offset: u64,
     decimals: u8,
     now_ms: u64,
 ): u64 {
@@ -209,6 +230,8 @@ public(package) fun crystallize_performance_fee(
         now_ms - state.watermark_updated_ms >= state.watermark_window_ms,
         EWatermarkWindowNotElapsed,
     );
+    assert!(total_supply > 0, ENoSharesOutstanding);
+    let share_price = share_math::share_price(total_assets, total_supply, share_offset, decimals);
     assert!(share_price > state.high_watermark, ENoGainAboveWatermark);
     let fee = performance_fee(
         total_assets,
@@ -286,12 +309,6 @@ public fun performance_fee_recipients(state: &FeeState): &vector<Collector> {
 }
 
 // === Private helpers ===
-
-/// A management fee above 100% per year could accrue more than the assets it is charged on,
-/// and an extreme rate would make accrual abort, blocking the change that corrects it.
-fun assert_management_fee_bps(rate_bps: u64) {
-    assert!(rate_bps <= BPS_DENOMINATOR, ERateAboveFull);
-}
 
 /// A performance fee above 100% would pay out more than the gain.
 fun assert_performance_fee_rate(rate: u64) {

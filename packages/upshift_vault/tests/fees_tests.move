@@ -8,6 +8,8 @@ const MS_PER_YEAR: u64 = 31_536_000_000;
 const MS_PER_DAY: u64 = 86_400_000;
 /// Par price for a 6-decimal share.
 const PAR: u128 = 1_000_000;
+/// Smallest share offset a vault may choose.
+const OFFSET: u64 = 1_000;
 
 fun two_collectors(): vector<Collector> {
     vector[fees::collector(@0xA, 333_333), fees::collector(@0xB, 666_667)]
@@ -131,6 +133,30 @@ fun params_reject_a_performance_rate_above_full() {
 #[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
 fun params_reject_an_instant_rate_above_full() {
     fees::new_params(0, 0, 10_001, 0, vector[], vector[]);
+}
+
+#[test]
+fun management_rate_validator_accepts_rates_up_to_full() {
+    fees::assert_management_fee_bps(0);
+    fees::assert_management_fee_bps(10_000);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun management_rate_validator_rejects_a_rate_above_full() {
+    fees::assert_management_fee_bps(10_001);
+}
+
+#[test]
+fun params_accept_a_one_year_watermark_window() {
+    let params = fees::new_params(0, 0, 0, MS_PER_YEAR, vector[], vector[]);
+    let state = fees::new_state(params, PAR, 0);
+    assert_eq!(state.watermark_window_ms(), MS_PER_YEAR);
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowTooLong, location = fees)]
+fun params_reject_a_watermark_window_above_one_year() {
+    fees::new_params(0, 0, 0, MS_PER_YEAR + 1, vector[], vector[]);
 }
 
 // === Calculations ===
@@ -257,9 +283,10 @@ fun accrual_before_a_rate_change_uses_the_old_rate() {
 fun crystallization_charges_the_gain_and_moves_the_watermark_to_the_gross_price() {
     let mut state = new_state();
     let at = 1_000 + 30 * MS_PER_DAY;
-    let fee = state.crystallize_performance_fee(1_200_000, 1_000_000, 1_200_000, 6, at);
+    let fee = state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, at);
     assert_eq!(fee, 40_000);
-    assert_eq!(state.high_watermark(), 1_200_000);
+    // The offset-based price of the same totals: 1e6 * 1,201,000 / 1,001,000.
+    assert_eq!(state.high_watermark(), 1_199_800);
     assert_eq!(state.watermark_updated_ms(), at);
     destroy(state);
 }
@@ -269,15 +296,15 @@ fun crystallization_with_a_zero_rate_still_moves_the_watermark() {
     let mut state = new_state();
     state.set_performance_fee_rate(0);
     let at = 1_000 + 30 * MS_PER_DAY;
-    assert_eq!(state.crystallize_performance_fee(1_200_000, 1_000_000, 1_200_000, 6, at), 0);
-    assert_eq!(state.high_watermark(), 1_200_000);
+    assert_eq!(state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, at), 0);
+    assert_eq!(state.high_watermark(), 1_199_800);
     destroy(state);
 }
 
 #[test, expected_failure(abort_code = fees::EWatermarkWindowNotElapsed, location = fees)]
 fun crystallization_before_the_window_elapses_aborts() {
     let mut state = new_state();
-    state.crystallize_performance_fee(1_200_000, 1_000_000, 1_200_000, 6, 999 + 30 * MS_PER_DAY);
+    state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, 999 + 30 * MS_PER_DAY);
     abort
 }
 
@@ -285,15 +312,23 @@ fun crystallization_before_the_window_elapses_aborts() {
 fun crystallization_restarts_the_window() {
     let mut state = new_state();
     let at = 1_000 + 30 * MS_PER_DAY;
-    state.crystallize_performance_fee(1_200_000, 1_000_000, 1_200_000, 6, at);
-    state.crystallize_performance_fee(1_500_000, 1_000_000, 1_500_000, 6, at + 1);
+    state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, at);
+    state.crystallize_performance_fee(1_500_000, 1_000_000, OFFSET, 6, at + 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoSharesOutstanding, location = fees)]
+fun crystallization_without_outstanding_shares_aborts() {
+    let mut state = new_state();
+    // What the last holder left behind is priced above par by the offset alone.
+    state.crystallize_performance_fee(1_000, 0, OFFSET, 6, 1_000 + 30 * MS_PER_DAY);
     abort
 }
 
 #[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
 fun crystallization_at_the_watermark_aborts() {
     let mut state = new_state();
-    state.crystallize_performance_fee(1_000_000, 1_000_000, PAR, 6, 1_000 + 30 * MS_PER_DAY);
+    state.crystallize_performance_fee(1_000_000, 1_000_000, OFFSET, 6, 1_000 + 30 * MS_PER_DAY);
     abort
 }
 
