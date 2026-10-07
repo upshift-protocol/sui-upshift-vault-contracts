@@ -9,6 +9,7 @@
 /// The delay is fixed when the change is scheduled. A scheduled change never expires.
 ///
 /// Callers authorize every operation and use each key with a single value type.
+/// Naming another value type while a change is pending aborts EValueTypeMismatch.
 module upshift_vault::timelock;
 
 use sui::{clock::Clock, dynamic_field as df};
@@ -19,6 +20,8 @@ const ENotScheduled: vector<u8> = b"No change is scheduled for this action";
 const ENotReady: vector<u8> = b"Scheduled change is still timelocked";
 #[error(code = 2)]
 const EReadyTimeOverflow: vector<u8> = b"Scheduled execution time overflows";
+#[error(code = 3)]
+const EValueTypeMismatch: vector<u8> = b"Scheduled change has a different value type";
 
 /// Dynamic-field value with a fixed earliest execution time in Unix milliseconds.
 public struct PendingChange<Value: store + drop> has drop, store {
@@ -28,19 +31,25 @@ public struct PendingChange<Value: store + drop> has drop, store {
 
 /// Store one pending change per action key.
 /// A change already pending under the key is replaced and its delay restarts.
+/// Returns the ready time in Unix milliseconds and the value that was replaced, if any.
 public(package) fun schedule<Key: copy + drop + store, Value: store + drop>(
     parent: &mut UID,
     key: Key,
     value: Value,
     delay_ms: u64,
     clock: &Clock,
-) {
+): (u64, Option<Value>) {
     let ready_at_ms = clock
         .timestamp_ms()
         .checked_add(delay_ms)
         .destroy_or!(abort EReadyTimeOverflow);
-    df::remove_opt<Key, PendingChange<Value>>(parent, key);
-    df::add(parent, key, PendingChange { value, ready_at_ms });
+    assert_value_type<Key, Value>(parent, key);
+    let replaced = df::replace<_, _, PendingChange<Value>>(
+        parent,
+        key,
+        PendingChange { value, ready_at_ms },
+    );
+    (ready_at_ms, replaced.map!(|PendingChange { value, .. }| value))
 }
 
 /// Consume the scheduled value; aborts if absent or its timelock has not elapsed.
@@ -50,8 +59,7 @@ public(package) fun execute<Key: copy + drop + store, Value: store + drop>(
     key: Key,
     clock: &Clock,
 ): Value {
-    assert!(df::exists(parent, key), ENotScheduled);
-    let PendingChange<Value> { value, ready_at_ms } = df::remove(parent, key);
+    let PendingChange { value, ready_at_ms } = remove<Key, Value>(parent, key);
     assert!(clock.timestamp_ms() >= ready_at_ms, ENotReady);
     value
 }
@@ -61,8 +69,7 @@ public(package) fun cancel<Key: copy + drop + store, Value: store + drop>(
     parent: &mut UID,
     key: Key,
 ) {
-    assert!(df::exists(parent, key), ENotScheduled);
-    df::remove<Key, PendingChange<Value>>(parent, key);
+    remove<Key, Value>(parent, key);
 }
 
 /// Return the scheduled Unix execution time in milliseconds, or None if absent.
@@ -70,8 +77,13 @@ public(package) fun ready_at_ms<Key: copy + drop + store, Value: store + drop>(
     parent: &UID,
     key: Key,
 ): Option<u64> {
-    if (!df::exists(parent, key)) return option::none();
-    option::some(df::borrow<Key, PendingChange<Value>>(parent, key).ready_at_ms)
+    assert_value_type<Key, Value>(parent, key);
+    df::get_fold!<_, PendingChange<Value>, _>(
+        parent,
+        key,
+        option::none(),
+        |change| option::some(change.ready_at_ms),
+    )
 }
 
 /// Return a copy of the scheduled value, or None if absent.
@@ -79,6 +91,28 @@ public(package) fun pending_value<Key: copy + drop + store, Value: copy + store 
     parent: &UID,
     key: Key,
 ): Option<Value> {
-    if (!df::exists(parent, key)) return option::none();
-    option::some(df::borrow<Key, PendingChange<Value>>(parent, key).value)
+    assert_value_type<Key, Value>(parent, key);
+    df::get_fold!<_, PendingChange<Value>, _>(
+        parent,
+        key,
+        option::none(),
+        |change| option::some(change.value),
+    )
+}
+
+/// Remove the pending change; aborts if absent.
+fun remove<Key: copy + drop + store, Value: store + drop>(
+    parent: &mut UID,
+    key: Key,
+): PendingChange<Value> {
+    assert_value_type<Key, Value>(parent, key);
+    df::remove_opt(parent, key).destroy_or!(abort ENotScheduled)
+}
+
+/// Abort if the key holds a pending change of another value type.
+fun assert_value_type<Key: copy + drop + store, Value: store + drop>(parent: &UID, key: Key) {
+    assert!(
+        !df::exists(parent, key) || df::exists_with_type<Key, PendingChange<Value>>(parent, key),
+        EValueTypeMismatch,
+    );
 }

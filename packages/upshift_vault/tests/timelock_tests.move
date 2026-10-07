@@ -36,6 +36,15 @@ fun scheduled_change_executes_at_its_ready_time() {
 }
 
 #[test]
+fun scheduling_returns_the_ready_time_and_no_replaced_change() {
+    let (mut parent, clock) = setup(1_000);
+    let (ready_at_ms, replaced) = timelock::schedule(&mut parent, RateKey(), 250u64, 500, &clock);
+    assert_eq!(ready_at_ms, 1_500);
+    assert_eq!(replaced, option::none());
+    teardown(parent, clock);
+}
+
+#[test]
 fun scheduled_change_never_expires() {
     let (mut parent, mut clock) = setup(1_000);
     timelock::schedule(&mut parent, RateKey(), 250u64, 500, &clock);
@@ -59,7 +68,9 @@ fun rescheduling_replaces_the_value_and_restarts_the_delay() {
     let (mut parent, mut clock) = setup(1_000);
     timelock::schedule(&mut parent, RateKey(), 250u64, 500, &clock);
     clock.set_for_testing(1_400);
-    timelock::schedule(&mut parent, RateKey(), 300u64, 500, &clock);
+    let (ready_at_ms, replaced) = timelock::schedule(&mut parent, RateKey(), 300u64, 500, &clock);
+    assert_eq!(ready_at_ms, 1_900);
+    assert_eq!(replaced, option::some(250));
     assert_eq!(timelock::ready_at_ms<_, u64>(&parent, RateKey()), option::some(1_900));
     assert_eq!(timelock::pending_value<_, u64>(&parent, RateKey()), option::some(300));
 
@@ -152,5 +163,45 @@ fun cancelling_without_a_scheduled_change_aborts() {
 fun ready_time_beyond_u64_aborts() {
     let (mut parent, clock) = setup(1_000);
     timelock::schedule(&mut parent, RateKey(), 250u64, u64::max_value!() - 999, &clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::EValueTypeMismatch, location = timelock)]
+fun rescheduling_with_another_value_type_aborts() {
+    let (mut parent, clock) = setup(1_000);
+    timelock::schedule(&mut parent, RateKey(), 250u64, 0, &clock);
+    timelock::schedule(&mut parent, RateKey(), true, 0, &clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::EValueTypeMismatch, location = timelock)]
+fun executing_with_another_value_type_aborts() {
+    let (mut parent, clock) = setup(1_000);
+    timelock::schedule(&mut parent, RateKey(), 250u64, 0, &clock);
+    timelock::execute<_, bool>(&mut parent, RateKey(), &clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::EValueTypeMismatch, location = timelock)]
+fun cancelling_with_another_value_type_aborts() {
+    let (mut parent, clock) = setup(1_000);
+    timelock::schedule(&mut parent, RateKey(), 250u64, 0, &clock);
+    timelock::cancel<_, bool>(&mut parent, RateKey());
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::EValueTypeMismatch, location = timelock)]
+fun reading_the_ready_time_with_another_value_type_aborts() {
+    let (mut parent, clock) = setup(1_000);
+    timelock::schedule(&mut parent, RateKey(), 250u64, 0, &clock);
+    timelock::ready_at_ms<_, bool>(&parent, RateKey());
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::EValueTypeMismatch, location = timelock)]
+fun reading_the_pending_value_with_another_value_type_aborts() {
+    let (mut parent, clock) = setup(1_000);
+    timelock::schedule(&mut parent, RateKey(), 250u64, 0, &clock);
+    timelock::pending_value<_, bool>(&parent, RateKey());
     abort
 }
