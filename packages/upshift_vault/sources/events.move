@@ -375,7 +375,10 @@ public(package) fun emit_owner_nominated<Asset, Share>(
     abort
 }
 
-public(package) fun emit_owner_nomination_cancelled<Asset, Share>(_vault_id: ID, _nominee: address) {
+public(package) fun emit_owner_nomination_cancelled<Asset, Share>(
+    _vault_id: ID,
+    _nominee: address,
+) {
     abort
 }
 
