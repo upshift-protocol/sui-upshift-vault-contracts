@@ -13,7 +13,3 @@ The protocol Registry, authorization and lower-level accounting modules are impl
 | `scripts` | External-package compilation checks and disposable local-network integration tests. | [Scripts README](scripts/README.md) — each script's checks, requirements, execution and cleanup. |
 
 Build and test commands are maintained in each component README. Its command examples run from the repository root.
-
-## Local design documentation
-
-[docs/README.md](docs/README.md) identifies the current requirements/design document, API details and historical implementation plans. These local documents are excluded from Git through `.git/info/exclude`.

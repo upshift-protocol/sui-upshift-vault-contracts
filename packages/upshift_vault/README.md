@@ -28,7 +28,7 @@ Comments in stubbed modules describe intended behavior. Unused-field and selecte
 
 Coin and PAS share the same Vault, ledger, fee and withdrawal types. [Move.toml](Move.toml) pins PAS to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`.
 
-The 2026-10-06 Upshift meeting prioritized permissioned PAS vaults for initial delivery. PAS entry bodies remain stubs, and revised delivery dates still require stakeholder confirmation. Local requirements and pending policy decisions are maintained through the [documentation index](../../docs/README.md).
+PAS entry bodies remain stubs, and revised delivery dates still require stakeholder confirmation.
 
 ## Roles and authorization
 
