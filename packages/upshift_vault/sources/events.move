@@ -165,7 +165,7 @@ public struct QueueAttached<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
-public struct QueueReleased<phantom Asset, phantom Share> has copy, drop {
+public struct QueueDetached<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
@@ -443,8 +443,8 @@ public(package) fun emit_queue_attached<Asset, Share>(vault_id: ID) {
     event::emit(QueueAttached<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_queue_released<Asset, Share>(vault_id: ID) {
-    event::emit(QueueReleased<Asset, Share> { vault_id });
+public(package) fun emit_queue_detached<Asset, Share>(vault_id: ID) {
+    event::emit(QueueDetached<Asset, Share> { vault_id });
 }
 
 public(package) fun emit_vault_created<Asset, Share>(

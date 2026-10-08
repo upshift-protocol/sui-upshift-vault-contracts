@@ -19,7 +19,7 @@ use upshift_vault::{
         Deposited,
         Paused,
         QueueAttached,
-        QueueReleased,
+        QueueDetached,
         Redeemed,
         RoleGranted,
         Unpaused,
@@ -331,10 +331,10 @@ fun owner_attaches_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE
     env.scenario.next_tx(ALICE);
 }
 
-/// The Owner releases the withdrawal queue; ALICE is the next sender.
-fun owner_releases_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>) {
+/// The Owner detaches the withdrawal queue; ALICE is the next sender.
+fun owner_detaches_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>) {
     let auth = env.owner_auth(vault);
-    vault.release_vault(&env.registry, &auth);
+    vault.detach_withdrawal_queue(&env.registry, &auth);
     env.scenario.next_tx(ALICE);
 }
 
@@ -1480,7 +1480,7 @@ fun unpause_through_a_retired_version_is_rejected() {
 // === Queue attachment ===
 
 #[test]
-fun owner_attaches_and_releases_the_queue_with_one_event_each() {
+fun owner_attaches_and_detaches_the_queue_with_one_event_each() {
     let (mut env, mut vault) = setup_vault(config());
     let auth = env.owner_auth(&vault);
     vault.attach_withdrawal_queue(&env.registry, &auth);
@@ -1488,20 +1488,20 @@ fun owner_attaches_and_releases_the_queue_with_one_event_each() {
     assert_eq!(event::events_by_type<QueueAttached<TEST_ASSET, TEST_SHARE>>().length(), 1);
 
     env.scenario.next_tx(OWNER);
-    vault.release_vault(&env.registry, &auth);
+    vault.detach_withdrawal_queue(&env.registry, &auth);
     assert!(!vault.queue_attached());
-    assert_eq!(event::events_by_type<QueueReleased<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    assert_eq!(event::events_by_type<QueueDetached<TEST_ASSET, TEST_SHARE>>().length(), 1);
     destroy(vault);
     env.teardown();
 }
 
 #[test]
-fun repeated_attach_and_release_change_nothing_and_emit_nothing() {
+fun repeated_attach_and_detach_change_nothing_and_emit_nothing() {
     let (mut env, mut vault) = setup_vault(config());
     let auth = env.owner_auth(&vault);
-    vault.release_vault(&env.registry, &auth);
+    vault.detach_withdrawal_queue(&env.registry, &auth);
     assert!(!vault.queue_attached());
-    assert_eq!(event::events_by_type<QueueReleased<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    assert_eq!(event::events_by_type<QueueDetached<TEST_ASSET, TEST_SHARE>>().length(), 0);
     vault.attach_withdrawal_queue(&env.registry, &auth);
 
     env.scenario.next_tx(OWNER);
@@ -1522,12 +1522,12 @@ fun attach_through_a_retired_version_is_rejected() {
 }
 
 #[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
-fun release_through_a_retired_version_is_rejected() {
+fun detach_through_a_retired_version_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let auth = env.owner_auth(&vault);
     vault.attach_withdrawal_queue(&env.registry, &auth);
     env.retire_current_version();
-    vault.release_vault(&env.registry, &auth);
+    vault.detach_withdrawal_queue(&env.registry, &auth);
     abort
 }
 
@@ -1652,9 +1652,9 @@ fun request_without_an_attached_queue_is_rejected() {
 }
 
 #[test, expected_failure(abort_code = vault::EQueueNotAttached, location = vault)]
-fun request_after_the_queue_is_released_is_rejected() {
+fun request_after_the_queue_is_detached_is_rejected() {
     let (mut env, mut vault, shares) = setup_queue(config());
-    env.owner_releases_queue(&mut vault);
+    env.owner_detaches_queue(&mut vault);
     let _request = env.request(&mut vault, shares, 1);
     abort
 }
@@ -1865,10 +1865,10 @@ fun cancellation_works_after_expiry() {
 }
 
 #[test]
-fun cancellation_works_after_the_queue_is_released() {
+fun cancellation_works_after_the_queue_is_detached() {
     let (mut env, mut vault, shares) = setup_queue(config());
     let request = env.request(&mut vault, shares, 1);
-    env.owner_releases_queue(&mut vault);
+    env.owner_detaches_queue(&mut vault);
     let returned = env.cancel(&mut vault, request);
     assert_eq!(returned.value(), 1_000_000);
     destroy(returned);
@@ -2182,10 +2182,10 @@ fun finalization_through_a_retired_version_is_rejected() {
 }
 
 #[test]
-fun finalization_still_works_after_the_queue_is_released() {
+fun finalization_still_works_after_the_queue_is_detached() {
     let (mut env, mut vault, shares) = setup_queue(config());
     let request = env.request(&mut vault, shares, 1);
-    env.owner_releases_queue(&mut vault);
+    env.owner_detaches_queue(&mut vault);
     env.advance_to(MS_PER_DAY);
     env.finalize(&mut vault, request);
     assert_eq!(vault.pending_requests(), 0);

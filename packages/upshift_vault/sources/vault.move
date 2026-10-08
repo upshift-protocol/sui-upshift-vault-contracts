@@ -447,7 +447,7 @@ public fun attach_withdrawal_queue<Asset, Share>(
 
 /// Detach the queue for new requests; preserve existing finalize/cancel paths.
 /// Only the Owner may call it; the queue can be attached again later.
-public fun release_vault<Asset, Share>(
+public fun detach_withdrawal_queue<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
@@ -455,7 +455,7 @@ public fun release_vault<Asset, Share>(
     registry.assert_valid_version();
     if (vault.queue_attached) {
         vault.queue_attached = false;
-        events::emit_queue_released<Asset, Share>(vault.id.to_inner());
+        events::emit_queue_detached<Asset, Share>(vault.id.to_inner());
     };
 }
 
