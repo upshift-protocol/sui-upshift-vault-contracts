@@ -5,22 +5,46 @@
 module upshift_vault::vault;
 
 use pas::policy::PolicyCap;
-use std::string::String;
+use std::{string::String, type_name};
 use sui::{
-    balance::Balance,
+    balance::{Self, Balance},
     clock::Clock,
     coin::{Coin, TreasuryCap},
     coin_registry::{Currency, MetadataCap},
-    table::Table
+    derived_object,
+    dynamic_object_field as dof,
+    table::{Self, Table}
 };
 use upshift_vault::{
     auth::Auth,
-    fees::{Collector, FeeState},
+    events,
+    fees::{Self, Collector, FeeState},
     registry::Registry,
-    roles::{Roles, OwnerRole, OperatorRole, VaultCreatorRole},
+    roles::{Self, Roles, OwnerRole, OperatorRole, VaultCreatorRole},
+    share_math,
     vault_params::VaultParams,
     withdrawal::WithdrawalRequest
 };
+
+const MAX_BPS: u64 = 10_000;
+const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
+const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
+
+#[error(code = 0)]
+const EDecimalsMismatch: vector<u8> = b"Asset and share currencies must have the same decimals";
+#[error(code = 1)]
+const ENonzeroShareSupply: vector<u8> = b"Share supply must be zero at vault creation";
+#[error(code = 2)]
+const EInvalidShareOffset: vector<u8> =
+    b"Share offset must be a power of ten from 1,000 through 1,000,000";
+#[error(code = 3)]
+const EAumLimitAboveFull: vector<u8> = b"AUM report bounds must not exceed 10,000 basis points";
+#[error(code = 4)]
+const ECooldownTooLong: vector<u8> = b"Cooldown must not exceed 30 days";
+#[error(code = 5)]
+const EFulfillmentWindowTooLong: vector<u8> = b"Fulfillment window must be zero or at most 90 days";
+#[error(code = 6)]
+const EAllowListNotSupported: vector<u8> = b"Coin shares do not support an allow-list";
 
 // === Types ===
 
@@ -82,17 +106,80 @@ public struct Vault<phantom Asset, phantom Share> has key {
 /// Aborts for nonzero supply, mismatched decimals or an invalid immutable offset.
 /// Pending: creation authority and activation prerequisites.
 public(package) fun new_coin<Asset, Share>(
-    _registry: &mut Registry,
-    _treasury_cap: TreasuryCap<Share>,
-    _metadata_cap: MetadataCap<Share>,
-    _asset_currency: &Currency<Asset>,
-    _share_currency: &Currency<Share>,
+    registry: &mut Registry,
+    treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
     _auth: &Auth<Registry, VaultCreatorRole>,
-    _params: VaultParams,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Vault<Asset, Share> {
-    abort
+    registry.assert_valid_version();
+    let decimals = share_currency.decimals();
+    assert!(asset_currency.decimals() == decimals, EDecimalsMismatch);
+    assert!(treasury_cap.total_supply() == 0, ENonzeroShareSupply);
+    let share_offset = params.share_offset();
+    assert!(is_valid_share_offset(share_offset), EInvalidShareOffset);
+    assert!(
+        params.aum_increase_limit_bps() <= MAX_BPS && params.aum_decrease_limit_bps() <= MAX_BPS,
+        EAumLimitAboveFull,
+    );
+    assert_cooldown(params.cooldown_ms());
+    assert_fulfillment_window(params.fulfillment_window_ms());
+    // Coin shares move freely, so a list checked only at the vault could not restrict them.
+    assert!(
+        !params.allow_list_enabled() && params.allowed_addresses().is_empty(),
+        EAllowListNotSupported,
+    );
+
+    let mut id = derived_object::claim(registry.uid_mut(), VaultKey<Share>());
+    let vault_id = id.to_inner();
+    dof::add(&mut id, TreasuryCapKey(), treasury_cap);
+    dof::add(&mut id, MetadataCapKey(), metadata_cap);
+    let owner = params.owner();
+    let mut roles = roles::new(option::some(owner), ctx);
+    events::emit_vault_created<Asset, Share>(vault_id, owner, false, share_offset);
+    params.operators().do_ref!(|operator| {
+        if (roles.grant<OperatorRole>(*operator)) {
+            events::emit_role_granted(
+                vault_id,
+                type_name::with_original_ids<OperatorRole>(),
+                *operator,
+            );
+        };
+    });
+    // An empty vault prices one whole share at par.
+    let initial_price = share_math::share_price(0, 0, share_offset, decimals);
+    Vault {
+        id,
+        roles,
+        mode: ShareMode::Coin,
+        share_offset,
+        decimals,
+        idle: balance::zero(),
+        deployed_aum: 0,
+        total_collectable_fees: 0,
+        min_deposit: params.min_deposit(),
+        deposit_cap: params.deposit_cap(),
+        max_deposit_amount: params.max_deposit_amount(),
+        max_withdrawal_amount: params.max_withdrawal_amount(),
+        aum_increase_limit_bps: params.aum_increase_limit_bps(),
+        aum_decrease_limit_bps: params.aum_decrease_limit_bps(),
+        paused: false,
+        allow_list_enabled: false,
+        allow_list: table::new(ctx),
+        subaccounts: table::new(ctx),
+        subaccount_count: 0,
+        queue_attached: false,
+        cooldown_ms: params.cooldown_ms(),
+        fulfillment_window_ms: params.fulfillment_window_ms(),
+        pending_requests: 0,
+        pending_shares: 0,
+        fee_state: fees::new_state(*params.fees(), initial_price, clock.timestamp_ms()),
+        timelock_delay_ms: params.timelock_delay_ms(),
+    }
 }
 
 /// Create a derived PAS vault with share capabilities attached as dynamic object fields.
@@ -116,14 +203,13 @@ public(package) fun new_pas<Asset, Share>(
 
 /// Share a new vault internally after entry-layer mode and Policy checks.
 /// Both required capability fields must already be attached.
-public(package) fun share<Asset, Share>(_vault: Vault<Asset, Share>) {
-    abort
+public(package) fun share<Asset, Share>(vault: Vault<Asset, Share>) {
+    transfer::share_object(vault);
 }
 
 /// Derive a vault address from the Registry ID and share type without creating it.
-#[allow(unused_type_parameter)]
-public fun derive_address<Share>(_registry: &Registry): address {
-    abort
+public fun derive_address<Share>(registry: &Registry): address {
+    derived_object::derive_address(object::id(registry), VaultKey<Share>())
 }
 
 /// Issue vault-scoped authorization; aborts for a retired version or missing sender role.
@@ -575,121 +661,129 @@ public(package) fun assert_unlock_allowed<Asset, Share>(
 // === Reads and previews ===
 
 /// Return max(0, idle + deployed AUM - collectable fees) in asset base units.
-public fun total_assets<Asset, Share>(_vault: &Vault<Asset, Share>): u128 {
-    abort
+public fun total_assets<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
+    share_math::total_assets(vault.idle.value(), vault.deployed_aum, vault.total_collectable_fees)
 }
 
 /// Return minted share supply, including shares escrowed in pending requests.
-public fun total_supply<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun total_supply<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.borrow_treasury_cap().total_supply()
 }
 
 /// Return the TreasuryCap object ID for lookup; aborts if the required field is missing.
-public fun treasury_cap_id<Asset, Share>(_vault: &Vault<Asset, Share>): ID {
-    abort
+public fun treasury_cap_id<Asset, Share>(vault: &Vault<Asset, Share>): ID {
+    object::id(vault.borrow_treasury_cap())
 }
 
 /// Return the MetadataCap object ID for lookup; aborts if the required field is missing.
-public fun metadata_cap_id<Asset, Share>(_vault: &Vault<Asset, Share>): ID {
-    abort
+public fun metadata_cap_id<Asset, Share>(vault: &Vault<Asset, Share>): ID {
+    object::id(vault.borrow_metadata_cap())
 }
 
 /// Return the current share price in asset base units per 10^decimals shares.
-public fun share_price<Asset, Share>(_vault: &Vault<Asset, Share>): u128 {
-    abort
+public fun share_price<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
+    share_math::share_price(
+        vault.total_assets(),
+        vault.total_supply(),
+        vault.share_offset,
+        vault.decimals,
+    )
 }
 
-public fun idle_assets<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun idle_assets<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.idle.value()
 }
 
-public fun deployed_aum<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun deployed_aum<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.deployed_aum
 }
 
-public fun total_collectable_fees<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun total_collectable_fees<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.total_collectable_fees
 }
 
-public fun share_offset<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun share_offset<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.share_offset
 }
 
-public fun decimals<Asset, Share>(_vault: &Vault<Asset, Share>): u8 {
-    abort
+public fun decimals<Asset, Share>(vault: &Vault<Asset, Share>): u8 {
+    vault.decimals
 }
 
-public fun is_pas<Asset, Share>(_vault: &Vault<Asset, Share>): bool {
-    abort
+public fun is_pas<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    match (&vault.mode) {
+        ShareMode::Coin => false,
+        ShareMode::Pas { .. } => true,
+    }
 }
 
-public fun paused<Asset, Share>(_vault: &Vault<Asset, Share>): bool {
-    abort
+public fun paused<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    vault.paused
 }
 
-public fun queue_attached<Asset, Share>(_vault: &Vault<Asset, Share>): bool {
-    abort
+public fun queue_attached<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    vault.queue_attached
 }
 
-public fun allow_list_enabled<Asset, Share>(_vault: &Vault<Asset, Share>): bool {
-    abort
+public fun allow_list_enabled<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    vault.allow_list_enabled
 }
 
-public fun roles<Asset, Share>(_vault: &Vault<Asset, Share>): &Roles {
-    abort
+public fun roles<Asset, Share>(vault: &Vault<Asset, Share>): &Roles {
+    &vault.roles
 }
 
-public fun fee_state<Asset, Share>(_vault: &Vault<Asset, Share>): &FeeState {
-    abort
+public fun fee_state<Asset, Share>(vault: &Vault<Asset, Share>): &FeeState {
+    &vault.fee_state
 }
 
-public fun min_deposit<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun min_deposit<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.min_deposit
 }
 
-public fun deposit_cap<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun deposit_cap<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.deposit_cap
 }
 
-public fun max_deposit_amount<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun max_deposit_amount<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.max_deposit_amount
 }
 
-public fun max_withdrawal_amount<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun max_withdrawal_amount<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.max_withdrawal_amount
 }
 
-public fun aum_increase_limit_bps<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun aum_increase_limit_bps<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.aum_increase_limit_bps
 }
 
-public fun aum_decrease_limit_bps<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun aum_decrease_limit_bps<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.aum_decrease_limit_bps
 }
 
-public fun subaccount_count<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun subaccount_count<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.subaccount_count
 }
 
-public fun cooldown_ms<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun cooldown_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.cooldown_ms
 }
 
-public fun fulfillment_window_ms<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun fulfillment_window_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.fulfillment_window_ms
 }
 
-public fun pending_requests<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun pending_requests<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.pending_requests
 }
 
 /// Return the share balance escrowed across all live requests for this vault.
-public fun pending_shares<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun pending_shares<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.pending_shares
 }
 
-public fun timelock_delay_ms<Asset, Share>(_vault: &Vault<Asset, Share>): u64 {
-    abort
+public fun timelock_delay_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.timelock_delay_ms
 }
 
 /// Return the scheduled management-fee rate in basis points, or None if absent.
@@ -703,12 +797,12 @@ public fun management_fee_ready_at_ms<Asset, Share>(_vault: &Vault<Asset, Share>
 }
 
 /// Check current allow-list membership; membership and the enabled flag are separate state.
-public fun is_allowed<Asset, Share>(_vault: &Vault<Asset, Share>, _addr: address): bool {
-    abort
+public fun is_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    vault.allow_list.contains(addr) && vault.allow_list[addr]
 }
 
-public fun is_subaccount<Asset, Share>(_vault: &Vault<Asset, Share>, _addr: address): bool {
-    abort
+public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    vault.subaccounts.contains(addr) && vault.subaccounts[addr]
 }
 
 /// Preview shares minted for an asset amount using the current ledger.
@@ -730,21 +824,35 @@ public fun preview_redemption<Asset, Share>(
 // === Capability access ===
 
 /// Borrow the required TreasuryCap dynamic object field for internal supply reads.
-#[allow(unused_function)]
-fun borrow_treasury_cap<Asset, Share>(_vault: &Vault<Asset, Share>): &TreasuryCap<Share> {
-    abort
+fun borrow_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): &TreasuryCap<Share> {
+    dof::borrow(&vault.id, TreasuryCapKey())
 }
 
 /// Borrow the required TreasuryCap dynamic object field for internal minting and burning.
 #[allow(unused_function)]
 fun borrow_treasury_cap_mut<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
+    vault: &mut Vault<Asset, Share>,
 ): &mut TreasuryCap<Share> {
-    abort
+    dof::borrow_mut(&mut vault.id, TreasuryCapKey())
 }
 
 /// Keep MetadataCap authorization internal, including immutable references.
-#[allow(unused_function)]
-fun borrow_metadata_cap<Asset, Share>(_vault: &Vault<Asset, Share>): &MetadataCap<Share> {
-    abort
+fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap<Share> {
+    dof::borrow(&vault.id, MetadataCapKey())
+}
+
+// === Private helpers ===
+
+fun is_valid_share_offset(share_offset: u64): bool {
+    share_offset == 1_000 || share_offset == 10_000 || share_offset == 100_000 ||
+    share_offset == 1_000_000
+}
+
+fun assert_cooldown(cooldown_ms: u64) {
+    assert!(cooldown_ms <= MAX_COOLDOWN_MS, ECooldownTooLong);
+}
+
+/// Zero means a request never expires.
+fun assert_fulfillment_window(window_ms: u64) {
+    assert!(window_ms <= MAX_FULFILLMENT_WINDOW_MS, EFulfillmentWindowTooLong);
 }

@@ -7,47 +7,74 @@ use upshift_vault::{
     auth::Auth,
     registry::Registry,
     roles::VaultCreatorRole,
-    vault::Vault,
+    vault::{Self, Vault},
     vault_params::VaultParams,
     withdrawal::WithdrawalRequest
 };
 
+#[error(code = 0)]
+const EPasVault: vector<u8> = b"Vault uses PAS shares";
+
 /// Create a Coin vault; share the returned object in the same PTB.
 /// Pending: creation authority and activation prerequisites.
 public fun create_vault<Asset, Share>(
-    _registry: &mut Registry,
-    _treasury_cap: TreasuryCap<Share>,
-    _metadata_cap: MetadataCap<Share>,
-    _asset_currency: &Currency<Asset>,
-    _share_currency: &Currency<Share>,
-    _auth: &Auth<Registry, VaultCreatorRole>,
-    _params: VaultParams,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    registry: &mut Registry,
+    treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Vault<Asset, Share> {
-    abort
+    vault::new_coin(
+        registry,
+        treasury_cap,
+        metadata_cap,
+        asset_currency,
+        share_currency,
+        auth,
+        params,
+        clock,
+        ctx,
+    )
 }
 
 /// Share a newly created Coin vault in the creation PTB.
 /// Aborts for PAS mode; both capability fields must already be attached.
-public fun share_vault<Asset, Share>(_vault: Vault<Asset, Share>) {
-    abort
+public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>) {
+    assert!(!vault.is_pas(), EPasVault);
+    vault.share();
 }
 
 /// Create and share a Coin vault atomically; return its object ID.
 /// Pending: creation authority and activation prerequisites.
 public fun create_vault_and_share<Asset, Share>(
-    _registry: &mut Registry,
-    _treasury_cap: TreasuryCap<Share>,
-    _metadata_cap: MetadataCap<Share>,
-    _asset_currency: &Currency<Asset>,
-    _share_currency: &Currency<Share>,
-    _auth: &Auth<Registry, VaultCreatorRole>,
-    _params: VaultParams,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    registry: &mut Registry,
+    treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): ID {
-    abort
+    let vault = create_vault(
+        registry,
+        treasury_cap,
+        metadata_cap,
+        asset_currency,
+        share_currency,
+        auth,
+        params,
+        clock,
+        ctx,
+    );
+    let vault_id = object::id(&vault);
+    share_vault(vault);
+    vault_id
 }
 
 /// Deposit assets and return shares for PTB composition.

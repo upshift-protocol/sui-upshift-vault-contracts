@@ -399,12 +399,12 @@ public(package) fun emit_queue_released<Asset, Share>(_vault_id: ID) {
 }
 
 public(package) fun emit_vault_created<Asset, Share>(
-    _vault_id: ID,
-    _owner: address,
-    _is_pas: bool,
-    _share_offset: u64,
+    vault_id: ID,
+    owner: address,
+    is_pas: bool,
+    share_offset: u64,
 ) {
-    abort
+    event::emit(VaultCreated<Asset, Share> { vault_id, owner, is_pas, share_offset });
 }
 
 public(package) fun emit_change_scheduled<Asset, Share>(
@@ -437,4 +437,14 @@ public(package) fun emit_min_version_raised(
     min_version: u64,
 ) {
     event::emit(MinVersionRaised { registry_id, previous_min_version, min_version });
+}
+
+#[test_only]
+public fun vault_created_for_testing<Asset, Share>(
+    vault_id: ID,
+    owner: address,
+    is_pas: bool,
+    share_offset: u64,
+): VaultCreated<Asset, Share> {
+    VaultCreated { vault_id, owner, is_pas, share_offset }
 }
