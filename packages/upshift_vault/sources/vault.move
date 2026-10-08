@@ -648,8 +648,7 @@ public fun finalize_withdrawal<Asset, Share>(
     let now_ms = clock.timestamp_ms();
     assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
-    let owner = request.owner();
-    let payout = request.payout();
+    let (owner, payout) = (request.owner(), request.payout());
     vault.assert_allowed(owner);
     vault.assert_allowed(payout);
     let burned = request.shares();
@@ -830,9 +829,8 @@ public(package) fun cancel_withdrawal<Asset, Share>(
     sender: address,
 ): Balance<Share> {
     registry.assert_valid_version();
-    let owner = request.owner();
+    let (owner, request_id) = (request.owner(), object::id(&request));
     assert!(sender == owner, ENotRequestOwner);
-    let request_id = object::id(&request);
     let shares = request.destroy();
     vault.close_request(shares.value());
     events::emit_withdrawal_cancelled<Asset, Share>(

@@ -43,9 +43,7 @@ public fun shares_for_deposit(
 ): u64 {
     assert!(share_offset > 0, EZeroShareOffset);
     assert!(total_assets > 0 || total_supply == 0, ESharePriceUndefined);
-    let assets = assets as u128;
-    let supply = total_supply as u128;
-    let offset = share_offset as u128;
+    let (assets, supply, offset) = (assets as u128, total_supply as u128, share_offset as u128);
     let with_offset = mul_div(assets, supply + offset, add(total_assets, offset));
     let shares = if (total_assets == 0) {
         with_offset
@@ -84,8 +82,7 @@ public fun share_price(
 fun redemption_value(shares: u128, total_supply: u64, total_assets: u128, share_offset: u64): u128 {
     assert!(share_offset > 0, EZeroShareOffset);
     assert!(total_assets > 0 || total_supply == 0, ESharePriceUndefined);
-    let supply = total_supply as u128;
-    let offset = share_offset as u128;
+    let (supply, offset) = (total_supply as u128, share_offset as u128);
     let with_offset = mul_div(shares, add(total_assets, offset), supply + offset);
     if (supply == 0) {
         with_offset

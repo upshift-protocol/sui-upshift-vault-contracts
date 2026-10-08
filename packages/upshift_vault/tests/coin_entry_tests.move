@@ -401,8 +401,7 @@ fun finalize(
 #[test]
 fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
     let (mut env, treasury, metadata) = setup(DECIMALS);
-    let treasury_id = object::id(&treasury);
-    let metadata_id = object::id(&metadata);
+    let (treasury_id, metadata_id) = (object::id(&treasury), object::id(&metadata));
     let vault_id = env.create_and_share(treasury, metadata, config());
     assert_eq!(vault_id.to_address(), vault::derive_address<TEST_SHARE>(&env.registry));
     assert_eq!(
