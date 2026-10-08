@@ -12,6 +12,7 @@ Core Sui Move package for Upshift single-asset vaults: the shared protocol Regis
 | [auth](sources/auth.move) | Transaction-scoped `Auth<Scope, Role>` values. |
 | [share_math](sources/share_math.move) | NAV, share conversion and pricing. |
 | [fees](sources/fees.move) | Fee parameters, calculations and accrual state. |
+| [aum_limits](sources/aum_limits.move) | Bounds on AUM reports and their 24-hour window. |
 | [timelock](sources/timelock.move) | Scheduled changes. |
 | [withdrawal](sources/withdrawal.move) | Withdrawal requests with escrowed shares. |
 | [vault_params](sources/vault_params.move) | Vault creation inputs. |
@@ -52,6 +53,15 @@ The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. Whi
 3. The request owner can take the shares back at any time with `coin_entry::cancel_withdrawal`.
 
 `vault::pause` blocks deposits, instant redemption, new requests and finalization. Cancellation stays available. Owner calls take an `Auth<Share, OwnerRole>` from `vault::auth`.
+
+### Capital movement and AUM reports
+
+The Owner registers capital destinations with `vault::register_subaccount`. Operator calls take an `Auth<Share, OperatorRole>` from `vault::auth`.
+
+- `vault::operator_withdraw` sends idle capital to a registered subaccount's address balance, and `vault::operator_deposit` returns it. Neither changes total assets, and both stay available while the vault is paused.
+- `vault::operator_update_aum` reports the value of the deployed capital, which moves the share price. A return above deployed AUM aborts, so a gain is reported before it is returned.
+- A report may move deployed AUM by at most the per-report bound, and reports within 24 hours share a cumulative bound that starts at +10% / -5%. The Owner sets them with `vault::set_aum_limits` and `vault::set_aum_cumulative_limits`. While the vault is paused, a report cannot raise deployed AUM.
+- A subaccount's principal is the capital sent to it and not yet returned. It is a reconciliation record outside total assets, and a subaccount can be deregistered only once it is zero.
 
 ## Roles and authorization
 

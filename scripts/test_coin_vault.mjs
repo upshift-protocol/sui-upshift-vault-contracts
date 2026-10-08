@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Create a Coin vault on an isolated local Sui network, then deposit, redeem and queue withdrawals.
+// Create a Coin vault on an isolated local Sui network, then deposit, redeem, queue withdrawals
+// and move capital to a subaccount and back.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import {
@@ -161,15 +162,18 @@ async function verifyCoinVault({ client, reject, temporary }) {
   assert.equal(BigInt(drained.total_collectable_fees), fee);
   console.log("PASS Coin instant redemption: shares burned, net assets paid, fee retained");
 
-  // The Owner attaches the queue. From then on withdrawals go through requests.
-  const asOwner = (name) => client(
+  // Owner and Operator calls take authorization issued earlier in the same transaction.
+  const withAuth = (role, name, ...args) => [
     "ptb", "--move-call",
-    `${core}::vault::auth<${asset.type},${share.type},${core}::roles::OwnerRole>`,
+    `${core}::vault::auth<${asset.type},${share.type},${core}::roles::${role}>`,
     `@${vaultId}`, `@${registryId}`, "--assign", "authorization",
-    "--move-call", `${core}::vault::${name}${types}`,
-    `@${vaultId}`, `@${registryId}`, "authorization",
+    "--move-call", `${core}::vault::${name}${types}`, `@${vaultId}`, `@${registryId}`, ...args,
     "--gas-budget", GAS_BUDGET, "--json",
-  );
+  ];
+  const ownerCall = (name, ...args) => withAuth("OwnerRole", name, "authorization", ...args);
+  const asOwner = (name, ...args) => client(...ownerCall(name, ...args));
+
+  // The Owner attaches the queue. From then on withdrawals go through requests.
   assert.equal(emitted(await asOwner("attach_withdrawal_queue"), core, "QueueAttached").length, 1);
   const queued = created(
     await client(...depositOf(await mint(asset, DEPOSIT))), `0x2::coin::Coin<${share.type}>`,
@@ -256,6 +260,67 @@ async function verifyCoinVault({ client, reject, temporary }) {
   assert.equal(BigInt(settled.pending_requests), 0n);
   assert.equal(BigInt(settled.pending_shares), 0n);
   console.log("PASS Queued withdrawal: a third party finalizes to the payout, the owner cancels");
+
+  // The sender holds both roles; the subaccount is an address that holds none.
+  const subaccount = `0x${"0".repeat(61)}5ab`;
+  const deployOf = (amount) => withAuth(
+    "OperatorRole", "operator_withdraw", "authorization", `@${subaccount}`, String(amount),
+  );
+  const reportOf = (value) => withAuth(
+    "OperatorRole", "operator_update_aum", "authorization", String(value), CLOCK,
+  );
+  const returnOf = (payment) => withAuth(
+    "OperatorRole", "operator_deposit", `@${payment}`, "authorization", `@${subaccount}`,
+  );
+  await reject("vault::ESubaccountNotRegistered", ...deployOf(500_000n));
+  assert.deepEqual(
+    emitted(await asOwner("register_subaccount", `@${subaccount}`), core, "SubaccountRegistered"),
+    [{ vault_id: vaultId, subaccount }],
+  );
+  // Idle is 605,000: the unredeemed 600,000 and the 5,000 fee. Deploying leaves the price alone.
+  const deployed = await client(...deployOf(500_000n));
+  assert.deepEqual(emitted(deployed, core, "OperatorWithdrew"), [{
+    vault_id: vaultId, subaccount, assets: "500000", principal: "500000",
+    deployed_aum: "500000", total_assets: "600000", total_supply: "600000",
+  }]);
+  // The capital arrives in the subaccount's address balance; no Coin object is created.
+  assert.deepEqual(
+    deployed.balanceChanges
+      .filter((change) => change.coinType === asset.type)
+      .map((change) => [change.owner.AddressOwner, change.amount]),
+    [[subaccount, "500000"]],
+  );
+  assert(!deployed.objectChanges.some((change) => change.type === "created"));
+  const [sent] = (await client("balance", subaccount))[0];
+  assert.equal(sent.balance.addressBalance, "500000");
+  assert.equal(BigInt((await vault()).idle), 105_000n);
+  console.log("PASS Deployment: the Operator sends idle capital to a registered subaccount");
+
+  // A gain is returned only after it is reported, and a report is bounded at +10%.
+  const proceeds = await mint(asset, 550_000n);
+  await reject("vault::EReturnExceedsDeployedAum", ...returnOf(proceeds));
+  await reject("aum_limits::EChangeAboveLimit", ...reportOf(550_001n));
+  assert.deepEqual(emitted(await client(...reportOf(550_000n)), core, "AumUpdated"), [{
+    vault_id: vaultId, previous_deployed_aum: "500000", new_deployed_aum: "550000",
+    total_assets: "650000", total_supply: "600000",
+  }]);
+  console.log("PASS AUM report: a gain within the bound raises total assets");
+
+  await reject("vault::ESubaccountHasPrincipal", ...ownerCall("deregister_subaccount", `@${subaccount}`));
+  assert.deepEqual(emitted(await client(...returnOf(proceeds)), core, "OperatorDeposited"), [{
+    vault_id: vaultId, subaccount, assets: "550000", principal: "0",
+    deployed_aum: "0", total_assets: "650000", total_supply: "600000",
+  }]);
+  const recalled = await vault();
+  assert.equal(BigInt(recalled.idle), 655_000n);
+  assert.equal(BigInt(recalled.deployed_aum), 0n);
+  assert.equal(BigInt(recalled.deployed_principal), 0n);
+  assert.deepEqual(
+    emitted(await asOwner("deregister_subaccount", `@${subaccount}`), core, "SubaccountDeregistered"),
+    [{ vault_id: vaultId, subaccount }],
+  );
+  assert.equal(BigInt((await vault()).subaccount_count), 0n);
+  console.log("PASS Capital return: principal repaid, then the Owner deregisters the subaccount");
 
   // Capabilities sit with their holder between create_share and vault creation.
   // Shares minted in that gap make creation abort.
