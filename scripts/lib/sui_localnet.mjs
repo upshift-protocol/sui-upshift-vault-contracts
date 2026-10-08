@@ -70,6 +70,31 @@ export function created(transaction, objectType) {
   return matches[0];
 }
 
+// The ID of the one package a publish or upgrade produced that contains `module`.
+export function publishedPackage(transaction, module) {
+  const matches = transaction.objectChanges.filter(
+    (change) => change.type === "published" && change.modules.includes(module),
+  );
+  assert.equal(matches.length, 1, JSON.stringify(matches));
+  return matches[0].packageId;
+}
+
+// Events of exactly this type from the package's events module, with or without type arguments.
+export function emitted(transaction, packageAddress, name) {
+  const type = `${packageAddress}::events::${name}`;
+  return (transaction.events ?? [])
+    .filter((event) => event.type === type || event.type.startsWith(`${type}<`))
+    .map((event) => event.parsedJson);
+}
+
+// A genesis address other than `sender`: it holds gas but no role.
+export async function otherAddress(client, sender) {
+  const known = JSON.stringify(await client("addresses")).match(/0x[0-9a-f]{64}/g) ?? [];
+  const other = known.find((address) => address !== sender);
+  assert(other, "Genesis keystore has no second address");
+  return other;
+}
+
 export function copyPackage(source, destination) {
   return cp(source, destination, {
     recursive: true,

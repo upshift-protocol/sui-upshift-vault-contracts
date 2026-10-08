@@ -2,21 +2,17 @@
 // Create a Coin vault on an isolated local Sui network, then deposit, redeem and queue withdrawals.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { ROOT, copyPackage, created, withLocalNetwork } from "./lib/sui_localnet.mjs";
+import {
+  ROOT, copyPackage, created, emitted, otherAddress, publishedPackage, withLocalNetwork,
+} from "./lib/sui_localnet.mjs";
 
 const GAS_BUDGET = "500000000";
 const CLOCK = "@0x6";
 const COIN_REGISTRY = "@0xC";
-const U64_MAX = "18446744073709551615";
+const U64_MAX = String(2n ** 64n - 1n);
 const SHARE_OFFSET = 1_000n;
 const INSTANT_FEE_BPS = 50n;
 const DEPOSIT = 1_000_000n;
-
-function emitted(transaction, packageAddress, name) {
-  return (transaction.events ?? [])
-    .filter((event) => event.type.startsWith(`${packageAddress}::events::${name}`))
-    .map((event) => event.parsedJson);
-}
 
 async function verifyCoinVault({ client, reject, temporary }) {
   const publish = (path, label, ...options) => client(
@@ -28,9 +24,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const corePath = join(temporary, "core");
   await copyPackage(join(ROOT, "packages/upshift_vault"), corePath);
   const published = await publish(corePath, "core", "--publish-unpublished-deps");
-  const core = published.objectChanges.find(
-    (change) => change.type === "published" && change.modules.includes("registry"),
-  ).packageId;
+  const core = publishedPackage(published, "registry");
   const sender = published.transaction.data.sender;
   const registryId = created(published, `${core}::registry::Registry`).objectId;
   await client(
@@ -46,7 +40,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
     const path = join(temporary, `currency_${label}`);
     await copyPackage(join(ROOT, "packages/upshift_share_template"), path);
     const template = await publish(path, label);
-    const packageId = template.objectChanges.find((change) => change.type === "published").packageId;
+    const packageId = publishedPackage(template, "share");
     const type = `${packageId}::share::SHARE`;
     const creator = created(template, `${packageId}::share::ShareCreatorCap`);
     const registered = await client(
@@ -213,9 +207,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   console.log("PASS Withdrawal queue: attach turns instant redemption off, requests escrow shares");
 
   // Anyone may finalize a request that names no finalizer; use an address with no role.
-  const known = JSON.stringify(await client("addresses")).match(/0x[0-9a-f]{64}/g) ?? [];
-  const outsider = known.find((address) => address !== sender);
-  assert(outsider, "Genesis keystore has no second address");
+  const outsider = await otherAddress(client, sender);
   const finalizeOf = (requestId) => [
     "call", "--package", core, "--module", "vault", "--function", "finalize_withdrawal",
     "--type-args", asset.type, share.type,

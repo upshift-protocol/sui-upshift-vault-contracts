@@ -75,7 +75,7 @@ Publishes the core package and three share templates on a disposable local netwo
 
 [lib/sui_localnet.mjs](lib/sui_localnet.mjs) provides:
 
-- `ROOT`, command execution with argument arrays and timeouts, and an exact created-object lookup helper.
+- `ROOT`, command execution with argument arrays and timeouts, and lookups for an exact created object, a published package, emitted events and a second genesis address.
 - Package copying that excludes `build` and `Published.toml`.
 - Temporary genesis/key/client configuration, an available localhost RPC port, node startup and readiness checks.
 - Client calls that assert successful transaction effects, plus `reject` checks for the exact expected `module::EConstant` abort.
