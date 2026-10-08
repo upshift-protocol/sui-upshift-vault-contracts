@@ -62,11 +62,57 @@ The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. Whi
 | OwnerRole | Vault's unique Share type | Configure the vault and manage Operators. |
 | OperatorRole | Vault's unique Share type | Move capital and report AUM. |
 
+Arrows show who assigns each role:
+
+```mermaid
+flowchart TB
+    publisher([Publisher])
+
+    subgraph registry["Registry scope: Auth#lt;Registry, Role#gt; from registry::auth"]
+        admin[ProtocolAdminRole]
+        creator[VaultCreatorRole]
+    end
+
+    subgraph vault["Vault scope: Auth#lt;Share, Role#gt; from vault::auth"]
+        owner[OwnerRole]
+        operator[OperatorRole]
+        nominee([Nominee])
+    end
+
+    publisher -- publish --> admin
+    admin -- grant / revoke --> admin
+    admin -- grant / revoke --> creator
+    creator -- "create vault: set Owner and Operators" --> owner
+    owner -- grant / revoke --> operator
+    owner -- nominate --> nominee
+    nominee -- "accept within 24h" --> owner
+```
+
 ### Registry administration
 
 Publishing creates one shared Registry and grants `ProtocolAdminRole` to the publisher only. Vault creation needs a separate `VaultCreatorRole` grant. Administrators grant and revoke both protocol roles; the last administrator cannot be revoked.
 
-Get `Auth<Registry, Role>` from `registry::auth` and use it in the same PTB. It records membership at issuance, so revoking a role does not invalidate a value already issued in that transaction.
+### Authorization flow
+
+Get `Auth<Registry, Role>` from `registry::auth`, or `Auth<Share, Role>` from `vault::auth`, and use it in the same PTB.
+
+```mermaid
+sequenceDiagram
+    participant S as Sender (PTB)
+    participant I as registry::auth<br/>vault::auth
+    participant R as Roles
+    participant F as Restricted function
+
+    S->>I: auth#lt;Role#gt;(ctx)
+    I->>I: version check
+    I->>R: has_role#lt;Role#gt;(sender)
+    R-->>I: true, otherwise abort ENotAuthorized
+    I-->>S: Auth#lt;Scope, Role#gt;
+    S->>F: call(&Auth#lt;Scope, Role#gt;, ...)
+    Note over S,F: Auth has only drop, so it cannot outlive the transaction
+```
+
+`Auth` records membership at issuance, so revoking a role does not invalidate a value already issued in that transaction.
 
 ## Upgrade package
 
