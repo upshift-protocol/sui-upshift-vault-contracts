@@ -64,6 +64,15 @@ const EBelowOpeningDeposit: vector<u8> =
 const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
 #[error(code = 14)]
 const EZeroShares: vector<u8> = b"Deposit mints no shares";
+#[error(code = 15)]
+const EZeroAssets: vector<u8> = b"Redemption pays no assets";
+#[error(code = 16)]
+const EQueueAttached: vector<u8> =
+    b"Instant redemption is unavailable while a withdrawal queue is attached";
+#[error(code = 17)]
+const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-transaction maximum";
+#[error(code = 18)]
+const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient for the payout";
 
 // === Types ===
 
@@ -651,16 +660,50 @@ public(package) fun deposit<Asset, Share>(
 
 /// Burn shares for a net Balance; credit the instant fee to the collectable pool.
 /// Aborts for pause, an attached queue, permissioning, gross-cap, liquidity or output failure.
+/// The Clock is unused: deposits and redemptions do not accrue fees. It stays in the
+/// signature so that a later upgrade can add time-based accounting.
+#[allow(lint(unused_object_with_fields))]
 public(package) fun redeem<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Balance<Share>,
-    _holder: address,
-    _recipient: address,
-    _min_assets_out: u64,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Balance<Share>,
+    holder: address,
+    recipient: address,
+    min_assets_out: u64,
     _clock: &Clock,
 ): Balance<Asset> {
-    abort
+    registry.assert_valid_version();
+    assert!(!vault.paused, EPaused);
+    assert!(!vault.queue_attached, EQueueAttached);
+    vault.assert_allowed(holder);
+    vault.assert_allowed(recipient);
+    let burned = shares.value();
+    let gross = vault.assets_for(burned);
+    // The cap applies to gross assets, before the instant-redemption fee.
+    assert!(gross <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);
+    let fee = vault.instant_fee(gross);
+    let net = gross - fee;
+    // A caller who set a minimum sees the slippage error, including for a zero payout.
+    assert!(net >= min_assets_out, ESlippageExceeded);
+    assert!(net > 0, EZeroAssets);
+    assert!(net <= vault.idle.value(), EInsufficientLiquidity);
+
+    vault.borrow_treasury_cap_mut().supply_mut().decrease_supply(shares);
+    let payout = vault.idle.split(net);
+    // The fee stays in idle and is netted out of NAV until it is collected.
+    vault.total_collectable_fees = vault.total_collectable_fees + fee;
+    events::emit_redeemed<Asset, Share>(
+        vault.id.to_inner(),
+        holder,
+        recipient,
+        burned,
+        gross,
+        net,
+        fee,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
+    payout
 }
 
 /// Escrow shares at the current gross-cap check without reserving liquidity or fixing price.
@@ -867,11 +910,13 @@ public fun preview_deposit<Asset, Share>(vault: &Vault<Asset, Share>, assets: u6
 /// Return current gross and net asset estimates; queued gross equals net.
 /// Pending: the final frontend/keeper query API.
 public fun preview_redemption<Asset, Share>(
-    _vault: &Vault<Asset, Share>,
-    _shares: u64,
-    _is_instant: bool,
+    vault: &Vault<Asset, Share>,
+    shares: u64,
+    is_instant: bool,
 ): (u64, u64) {
-    abort
+    let gross = vault.assets_for(shares);
+    let fee = if (is_instant) vault.instant_fee(gross) else 0;
+    (gross, gross - fee)
 }
 
 // === Capability access ===
@@ -925,12 +970,34 @@ fun shares_for<Asset, Share>(vault: &Vault<Asset, Share>, assets: u64): u64 {
     )
 }
 
+/// Convert shares to gross assets on the current ledger.
+fun assets_for<Asset, Share>(vault: &Vault<Asset, Share>, shares: u64): u64 {
+    share_math::assets_for_redemption(
+        shares,
+        vault.total_supply(),
+        vault.total_assets(),
+        vault.share_offset,
+    )
+}
+
+fun instant_fee<Asset, Share>(vault: &Vault<Asset, Share>, gross: u64): u64 {
+    fees::instant_redemption_fee(gross, vault.fee_state.instant_redemption_fee_bps())
+}
+
 // === Test-only state ===
 // Stand-ins for Owner and Operator operations that are still stubs.
 
 #[test_only]
 public fun set_paused_for_testing<Asset, Share>(vault: &mut Vault<Asset, Share>, paused: bool) {
     vault.paused = paused;
+}
+
+#[test_only]
+public fun set_queue_attached_for_testing<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    attached: bool,
+) {
+    vault.queue_attached = attached;
 }
 
 /// Replace idle capital and reported deployed AUM, as capital movements and reports would.

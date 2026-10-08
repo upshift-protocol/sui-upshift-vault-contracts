@@ -12,7 +12,7 @@ use sui::{
 use upshift_vault::{
     auth::Auth,
     coin_entry,
-    events::{Self, Deposited, RoleGranted, VaultCreated},
+    events::{Self, Deposited, Redeemed, RoleGranted, VaultCreated},
     fees,
     registry::{Self, Registry},
     roles::{Self, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
@@ -263,6 +263,30 @@ fun deposit_checked(
         &env.registry,
         payment,
         min_shares_out,
+        &env.clock,
+        env.scenario.ctx(),
+    )
+}
+
+fun redeem(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    shares: Coin<TEST_SHARE>,
+): Coin<TEST_ASSET> {
+    coin_entry::redeem(vault, &env.registry, shares, &env.clock, env.scenario.ctx())
+}
+
+fun redeem_checked(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    shares: Coin<TEST_SHARE>,
+    min_assets_out: u64,
+): Coin<TEST_ASSET> {
+    coin_entry::redeem_checked(
+        vault,
+        &env.registry,
+        shares,
+        min_assets_out,
         &env.clock,
         env.scenario.ctx(),
     )
@@ -822,4 +846,320 @@ fun delisted_payer_is_rejected_while_the_allow_list_is_enabled() {
     vault.set_allowed_for_testing(ALICE, false);
     let _shares = env.deposit(&mut vault, 1_000_000);
     abort
+}
+
+// === Redeem ===
+
+#[test]
+fun redeeming_right_after_depositing_returns_the_deposit_when_no_fee_is_set() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    let assets = env.redeem(&mut vault, shares);
+    assert_eq!(assets.value(), 1_000_000);
+    assert_eq!(vault.idle_assets(), 0);
+    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(
+        event::events_by_type<Redeemed<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::redeemed_for_testing(
+                object::id(&vault),
+                ALICE,
+                ALICE,
+                1_000_000,
+                1_000_000,
+                1_000_000,
+                0,
+                0,
+                0,
+            ),
+        ],
+    );
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun instant_fee_rounds_up_into_the_collectable_pool_and_matches_the_preview() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    // 0.5% of 333,333 is 1,666.665, which rounds up to 1,667.
+    let (gross, net) = vault.preview_redemption(333_333, true);
+    assert_eq!(gross, 333_333);
+    assert_eq!(net, 331_666);
+    let (queued_gross, queued_net) = vault.preview_redemption(333_333, false);
+    assert_eq!(queued_gross, 333_333);
+    assert_eq!(queued_net, 333_333);
+
+    env.scenario.next_tx(ALICE);
+    let part = shares.split(333_333, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, part);
+    assert_eq!(assets.value(), 331_666);
+    assert_eq!(vault.total_collectable_fees(), 1_667);
+    // The fee stays in idle; total assets fall by the gross amount.
+    assert_eq!(vault.idle_assets(), 668_334);
+    assert_eq!(vault.total_assets(), 666_667);
+    assert_eq!(vault.total_supply(), 666_667);
+    assert_eq!(
+        event::events_by_type<Redeemed<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::redeemed_for_testing(
+                object::id(&vault),
+                ALICE,
+                ALICE,
+                333_333,
+                333_333,
+                331_666,
+                1_667,
+                666_667,
+                666_667,
+            ),
+        ],
+    );
+    destroy(shares);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun redemption_at_the_gross_cap_succeeds() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    let part = shares.split(500_000, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, part);
+    assert_eq!(assets.value(), 497_500);
+    destroy(shares);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun redemption_over_the_gross_cap_is_rejected_even_when_net_is_under_it() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    // Gross is 500,001; after the 2,501 fee the net of 497,500 is under the cap.
+    let part = shares.split(500_001, env.scenario.ctx());
+    let _assets = env.redeem(&mut vault, part);
+    abort
+}
+
+#[test]
+fun checked_redemption_at_its_minimum_output_succeeds() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let assets = env.redeem_checked(&mut vault, part, 400_000);
+    assert_eq!(assets.value(), 400_000);
+    destroy(shares);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_redemption_below_its_minimum_output_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let _assets = env.redeem_checked(&mut vault, part, 400_001);
+    abort
+}
+
+#[test]
+fun redemption_that_takes_all_idle_capital_succeeds() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    // 600,000 of the deposit is deployed; the price is still par.
+    vault.set_ledger_for_testing(400_000, 600_000);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, part);
+    assert_eq!(assets.value(), 400_000);
+    assert_eq!(vault.idle_assets(), 0);
+    destroy(shares);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EInsufficientLiquidity, location = vault)]
+fun redemption_one_unit_beyond_idle_capital_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_ledger_for_testing(400_000, 600_000);
+    let part = shares.split(400_001, env.scenario.ctx());
+    let _assets = env.redeem(&mut vault, part);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EQueueAttached, location = vault)]
+fun instant_redemption_is_rejected_while_a_queue_is_attached() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_queue_attached_for_testing(true);
+    let _assets = env.redeem(&mut vault, shares);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EPaused, location = vault)]
+fun redemption_while_paused_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_paused_for_testing(true);
+    let _assets = env.redeem(&mut vault, shares);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun redemption_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    env.retire_current_version();
+    let _assets = env.redeem(&mut vault, shares);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_holder_is_rejected_while_the_allow_list_is_enabled() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_allow_list_enabled_for_testing(true);
+    let _assets = env.redeem(&mut vault, shares);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroAssets, location = vault)]
+fun redemption_too_small_to_pay_an_asset_unit_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    // After a deep loss ten shares are worth one asset unit.
+    vault.set_ledger_for_testing(100_000, 0);
+    let part = shares.split(1, env.scenario.ctx());
+    let _assets = env.redeem(&mut vault, part);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_redemption_that_pays_nothing_reports_slippage_first() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_ledger_for_testing(100_000, 0);
+    let part = shares.split(1, env.scenario.ctx());
+    let _assets = env.redeem_checked(&mut vault, part, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroAssets, location = vault)]
+fun redemption_of_an_empty_coin_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    let empty = coin::zero<TEST_SHARE>(env.scenario.ctx());
+    let _assets = env.redeem(&mut vault, empty);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroAssets, location = vault)]
+fun redemption_is_rejected_when_the_fee_would_take_everything() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 10_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    let _assets = env.redeem(&mut vault, shares);
+    abort
+}
+
+#[test, expected_failure(abort_code = share_math::ESharePriceUndefined, location = share_math)]
+fun redemption_from_a_vault_that_lost_everything_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_ledger_for_testing(0, 0);
+    let _assets = env.redeem(&mut vault, shares);
+    abort
+}
+
+#[test]
+fun last_holder_leaving_above_par_leaves_assets_behind_with_no_supply() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    // A gain of 500,000 was returned to idle.
+    vault.set_ledger_for_testing(1_500_000, 0);
+    let assets = env.redeem(&mut vault, shares);
+    assert_eq!(assets.value(), 1_499_500);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.total_assets(), 500);
+    // The next deposit is an opening deposit priced against what was left.
+    assert_eq!(vault.preview_deposit(150_000), OPENING);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun redeeming_the_whole_supply_after_a_loss_pays_exactly_total_assets() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_ledger_for_testing(500_000, 0);
+    let assets = env.redeem(&mut vault, shares);
+    assert_eq!(assets.value(), 500_000);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.total_assets(), 0);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun redeeming_the_whole_supply_never_pays_more_than_total_assets() {
+    let (mut env, mut vault) = setup_vault(config());
+    let alice_shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_ledger_for_testing(1_500_000, 0);
+    env.scenario.next_tx(BOB);
+    let bob_shares = env.deposit(&mut vault, 600_000);
+    assert_eq!(bob_shares.value(), 400_133);
+    let total_before = vault.total_assets();
+    assert_eq!(total_before, 2_100_000);
+
+    let bob_assets = env.redeem(&mut vault, bob_shares);
+    env.scenario.next_tx(ALICE);
+    let alice_assets = env.redeem(&mut vault, alice_shares);
+    assert_eq!(vault.total_supply(), 0);
+    let paid = (alice_assets.value() as u128) + (bob_assets.value() as u128);
+    assert!(paid <= total_before);
+    assert_eq!(vault.total_assets(), total_before - paid);
+    destroy(alice_assets);
+    destroy(bob_assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_after_a_loss_moves_no_value_between_holders() {
+    let (mut env, mut vault) = setup_vault(config());
+    let alice_shares = env.deposit(&mut vault, 1_000_000);
+    // 800,000 was deployed and marked down to 300,000: one share is worth half a unit.
+    vault.set_ledger_for_testing(200_000, 300_000);
+    let (alice_before, _) = vault.preview_redemption(1_000_000, false);
+    assert_eq!(alice_before, 500_000);
+
+    env.scenario.next_tx(BOB);
+    let bob_shares = env.deposit(&mut vault, 100_000);
+    assert_eq!(bob_shares.value(), 200_000);
+    let (alice_after, _) = vault.preview_redemption(1_000_000, false);
+    let (bob_value, _) = vault.preview_redemption(200_000, false);
+    assert_eq!(alice_after, alice_before);
+    assert_eq!(bob_value, 100_000);
+    destroy(alice_shares);
+    destroy(bob_shares);
+    destroy(vault);
+    env.teardown();
 }

@@ -92,13 +92,13 @@ public fun deposit<Asset, Share>(
 /// Burn shares for a net asset Coin; only available without an attached queue.
 /// Aborts if paused, above the gross withdrawal cap or short of idle liquidity.
 public fun redeem<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Coin<Share>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Coin<Asset> {
-    abort
+    redeem_checked(vault, registry, shares, 0, clock, ctx)
 }
 
 /// Deposit with the same limits as deposit; aborts below min_shares_out.
@@ -119,14 +119,17 @@ public fun deposit_checked<Asset, Share>(
 
 /// Redeem with the same limits as redeem; aborts below min_assets_out after fees.
 public fun redeem_checked<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Coin<Share>,
-    _min_assets_out: u64,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    min_assets_out: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Coin<Asset> {
-    abort
+    let sender = ctx.sender();
+    vault
+        .redeem(registry, shares.into_balance(), sender, sender, min_assets_out, clock)
+        .into_coin(ctx)
 }
 
 /// Escrow shares without burning; share the derived request in the same PTB.

@@ -229,17 +229,27 @@ public(package) fun emit_deposited<Asset, Share>(
 }
 
 public(package) fun emit_redeemed<Asset, Share>(
-    _vault_id: ID,
-    _holder: address,
-    _recipient: address,
-    _shares: u64,
-    _gross_assets: u64,
-    _net_assets: u64,
-    _fee: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    holder: address,
+    recipient: address,
+    shares: u64,
+    gross_assets: u64,
+    net_assets: u64,
+    fee: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(Redeemed<Asset, Share> {
+        vault_id,
+        holder,
+        recipient,
+        shares,
+        gross_assets,
+        net_assets,
+        fee,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_withdrawal_requested<Asset, Share>(
@@ -468,4 +478,29 @@ public fun deposited_for_testing<Asset, Share>(
     total_supply: u64,
 ): Deposited<Asset, Share> {
     Deposited { vault_id, payer, receiver, assets, shares, total_assets, total_supply }
+}
+
+#[test_only]
+public fun redeemed_for_testing<Asset, Share>(
+    vault_id: ID,
+    holder: address,
+    recipient: address,
+    shares: u64,
+    gross_assets: u64,
+    net_assets: u64,
+    fee: u64,
+    total_assets: u128,
+    total_supply: u64,
+): Redeemed<Asset, Share> {
+    Redeemed {
+        vault_id,
+        holder,
+        recipient,
+        shares,
+        gross_assets,
+        net_assets,
+        fee,
+        total_assets,
+        total_supply,
+    }
 }
