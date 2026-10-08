@@ -93,6 +93,11 @@ const ENotFinalizer: vector<u8> = b"Only the request owner or its finalizer may 
 const ENotEligibleYet: vector<u8> = b"Cooldown has not elapsed";
 #[error(code = 24)]
 const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
+#[error(code = 25)]
+const EInvalidSubaccount: vector<u8> =
+    b"Subaccount must not be the zero, vault or Registry address";
+#[error(code = 26)]
+const ESubaccountHasPrincipal: vector<u8> = b"Subaccount still has principal outstanding";
 
 // === Types ===
 
@@ -135,9 +140,12 @@ public struct Vault<phantom Asset, phantom Share> has key {
     paused: bool,
     allow_list_enabled: bool,
     allow_list: Table<address, bool>,
-    /// Membership only. Pending: separate principal and per-subaccount AUM accounting.
-    subaccounts: Table<address, bool>,
+    /// Registered capital destinations and the principal each one holds: capital sent
+    /// to it and not yet returned. Principal is a reconciliation record, not part of NAV.
+    subaccounts: Table<address, u64>,
     subaccount_count: u64,
+    /// Sum of the principal of every subaccount.
+    deployed_principal: u64,
     queue_attached: bool,
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
@@ -224,6 +232,7 @@ public(package) fun new_coin<Asset, Share>(
         allow_list: table::new(ctx),
         subaccounts: table::new(ctx),
         subaccount_count: 0,
+        deployed_principal: 0,
         queue_attached: false,
         cooldown_ms: params.cooldown_ms(),
         fulfillment_window_ms: params.fulfillment_window_ms(),
@@ -471,26 +480,44 @@ public fun update_metadata<Asset, Share>(
 
 // === Subaccounts and capital ===
 
-/// Register an approved capital destination.
-/// Pending: separate principal/AUM state and any additional capital-return permission.
+/// Register an approved capital destination with no principal; registering it again
+/// changes nothing. Aborts for the zero, vault or Registry address.
+/// Pending: per-subaccount or aggregate principal, and any additional return permission.
 public fun register_subaccount<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _subaccount: address,
+    subaccount: address,
 ) {
-    abort
+    registry.assert_valid_version();
+    assert!(
+        subaccount != @0x0 && subaccount != vault.id.to_address() &&
+        subaccount != object::id_address(registry),
+        EInvalidSubaccount,
+    );
+    if (!vault.subaccounts.contains(subaccount)) {
+        vault.subaccounts.add(subaccount, 0);
+        vault.subaccount_count = vault.subaccount_count + 1;
+        events::emit_subaccount_registered<Asset, Share>(vault.id.to_inner(), subaccount);
+    };
 }
 
-/// Remove a registered capital destination.
-/// Pending: outstanding-principal checks and per-subaccount accounting.
+/// Remove a registered capital destination; an unregistered address changes nothing.
+/// Aborts while the subaccount still holds principal.
+/// Pending: who may write down the principal of a subaccount that took a loss.
 public fun deregister_subaccount<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _subaccount: address,
+    subaccount: address,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.subaccounts.contains(subaccount)) {
+        assert!(vault.subaccounts[subaccount] == 0, ESubaccountHasPrincipal);
+        vault.subaccounts.remove(subaccount);
+        vault.subaccount_count = vault.subaccount_count - 1;
+        events::emit_subaccount_deregistered<Asset, Share>(vault.id.to_inner(), subaccount);
+    };
 }
 
 /// Move idle capital to a registered subaccount, increasing deployed AUM.
@@ -975,6 +1002,11 @@ public fun subaccount_count<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.subaccount_count
 }
 
+/// Return the principal held across all subaccounts; it is not part of NAV.
+public fun deployed_principal<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
+    vault.deployed_principal
+}
+
 public fun cooldown_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.cooldown_ms
 }
@@ -1012,7 +1044,12 @@ public fun is_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address):
 }
 
 public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
-    vault.subaccounts.contains(addr) && vault.subaccounts[addr]
+    vault.subaccounts.contains(addr)
+}
+
+/// Return the capital sent to a subaccount and not yet returned; zero if unregistered.
+public fun subaccount_principal<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): u64 {
+    if (vault.subaccounts.contains(addr)) vault.subaccounts[addr] else 0
 }
 
 /// Preview shares minted for an asset amount using the current ledger.

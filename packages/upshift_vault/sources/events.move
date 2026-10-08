@@ -405,15 +405,12 @@ public(package) fun emit_allow_list_updated<Asset, Share>(
     abort
 }
 
-public(package) fun emit_subaccount_registered<Asset, Share>(_vault_id: ID, _subaccount: address) {
-    abort
+public(package) fun emit_subaccount_registered<Asset, Share>(vault_id: ID, subaccount: address) {
+    event::emit(SubaccountRegistered<Asset, Share> { vault_id, subaccount });
 }
 
-public(package) fun emit_subaccount_deregistered<Asset, Share>(
-    _vault_id: ID,
-    _subaccount: address,
-) {
-    abort
+public(package) fun emit_subaccount_deregistered<Asset, Share>(vault_id: ID, subaccount: address) {
+    event::emit(SubaccountDeregistered<Asset, Share> { vault_id, subaccount });
 }
 
 public(package) fun emit_owner_nominated<Asset, Share>(
@@ -534,6 +531,22 @@ public fun redeemed_for_testing<Asset, Share>(
         total_assets,
         total_supply,
     }
+}
+
+#[test_only]
+public fun subaccount_registered_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+): SubaccountRegistered<Asset, Share> {
+    SubaccountRegistered { vault_id, subaccount }
+}
+
+#[test_only]
+public fun subaccount_deregistered_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+): SubaccountDeregistered<Asset, Share> {
+    SubaccountDeregistered { vault_id, subaccount }
 }
 
 #[test_only]

@@ -23,6 +23,8 @@ use upshift_vault::{
         QueueDetached,
         Redeemed,
         RoleGranted,
+        SubaccountDeregistered,
+        SubaccountRegistered,
         Unpaused,
         VaultCreated,
         WithdrawalCancelled,
@@ -52,6 +54,9 @@ const BOB: address = @0xE;
 const CAROL: address = @0xF;
 /// Address that receives finalized withdrawals.
 const PAYOUT: address = @0x10;
+/// Capital destinations the Owner registers.
+const SUBACCOUNT: address = @0x11;
+const OTHER_SUBACCOUNT: address = @0x12;
 
 const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
@@ -467,6 +472,8 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
     assert!(!vault.is_allowed(ALICE));
     assert!(!vault.is_subaccount(ALICE));
     assert_eq!(vault.subaccount_count(), 0);
+    assert_eq!(vault.subaccount_principal(ALICE), 0);
+    assert_eq!(vault.deployed_principal(), 0);
     assert_eq!(vault.pending_requests(), 0);
     assert_eq!(vault.pending_shares(), 0);
 
@@ -2234,6 +2241,160 @@ fun queue_counters_follow_each_request_as_it_leaves() {
     destroy(returned);
     destroy(third);
     destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+// === Subaccounts ===
+
+#[test]
+fun owner_registers_a_subaccount_with_no_principal_and_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert!(vault.is_subaccount(SUBACCOUNT));
+    assert!(!vault.is_subaccount(OTHER_SUBACCOUNT));
+    assert_eq!(vault.subaccount_count(), 1);
+    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 0);
+    assert_eq!(vault.deployed_principal(), 0);
+    assert_eq!(
+        event::events_by_type<SubaccountRegistered<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::subaccount_registered_for_testing(object::id(&vault), SUBACCOUNT)],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun registering_the_same_subaccount_again_changes_nothing_and_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+
+    env.scenario.next_tx(OWNER);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert!(vault.is_subaccount(SUBACCOUNT));
+    assert_eq!(vault.subaccount_count(), 1);
+    assert_eq!(event::events_by_type<SubaccountRegistered<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun operator_address_can_be_registered_next_to_another_subaccount() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    vault.register_subaccount(&env.registry, &auth, OPERATOR);
+    assert!(vault.is_subaccount(OPERATOR));
+    assert_eq!(vault.subaccount_count(), 2);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidSubaccount, location = vault)]
+fun zero_address_cannot_be_a_subaccount() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, @0x0);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidSubaccount, location = vault)]
+fun vault_address_cannot_be_a_subaccount() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let vault_address = object::id_address(&vault);
+    vault.register_subaccount(&env.registry, &auth, vault_address);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidSubaccount, location = vault)]
+fun registry_address_cannot_be_a_subaccount() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let registry_address = object::id_address(&env.registry);
+    vault.register_subaccount(&env.registry, &auth, registry_address);
+    abort
+}
+
+#[test]
+fun owner_deregisters_a_subaccount_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    vault.register_subaccount(&env.registry, &auth, OTHER_SUBACCOUNT);
+
+    env.scenario.next_tx(OWNER);
+    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert!(!vault.is_subaccount(SUBACCOUNT));
+    assert!(vault.is_subaccount(OTHER_SUBACCOUNT));
+    assert_eq!(vault.subaccount_count(), 1);
+    assert_eq!(
+        event::events_by_type<SubaccountDeregistered<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::subaccount_deregistered_for_testing(object::id(&vault), SUBACCOUNT)],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deregistering_an_unregistered_address_changes_nothing_and_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    vault.deregister_subaccount(&env.registry, &auth, OTHER_SUBACCOUNT);
+    assert!(vault.is_subaccount(SUBACCOUNT));
+    assert_eq!(vault.subaccount_count(), 1);
+    assert_eq!(event::events_by_type<SubaccountDeregistered<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun subaccounts_can_be_registered_and_deregistered_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert_eq!(vault.subaccount_count(), 1);
+    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert_eq!(vault.subaccount_count(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun registration_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun deregistration_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    env.retire_current_version();
+    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
+    abort
+}
+
+#[test]
+fun deregistered_subaccount_can_be_registered_again() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
+
+    env.scenario.next_tx(OWNER);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert!(vault.is_subaccount(SUBACCOUNT));
+    assert_eq!(vault.subaccount_count(), 1);
+    assert_eq!(event::events_by_type<SubaccountRegistered<TEST_ASSET, TEST_SHARE>>().length(), 1);
     destroy(vault);
     env.teardown();
 }
