@@ -77,7 +77,7 @@ const EQueueAttached: vector<u8> =
 #[error(code = 16)]
 const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-transaction maximum";
 #[error(code = 17)]
-const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient for the payout";
+const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient";
 #[error(code = 18)]
 const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached queue";
 #[error(code = 19)]
@@ -98,6 +98,12 @@ const EInvalidSubaccount: vector<u8> =
     b"Subaccount must not be the zero, vault or Registry address";
 #[error(code = 26)]
 const ESubaccountHasPrincipal: vector<u8> = b"Subaccount still has principal outstanding";
+#[error(code = 27)]
+const ESubaccountNotRegistered: vector<u8> = b"Subaccount is not registered";
+#[error(code = 28)]
+const EZeroAmount: vector<u8> = b"Amount must not be zero";
+#[error(code = 29)]
+const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; report the gain first";
 
 // === Types ===
 
@@ -520,30 +526,76 @@ public fun deregister_subaccount<Asset, Share>(
     };
 }
 
-/// Move idle capital to a registered subaccount, increasing deployed AUM.
-/// Aborts for an unregistered destination or insufficient idle capital; NAV is unchanged.
+/// Move idle capital to a registered subaccount, increasing deployed AUM and its principal.
+/// Aborts for an unregistered destination, a zero amount or insufficient idle capital.
+/// NAV is unchanged; available while paused.
 public fun operator_withdraw<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OperatorRole>,
-    _subaccount: address,
-    _amount: u64,
-    _ctx: &mut TxContext,
+    subaccount: address,
+    amount: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    // With no subaccount registered, every destination fails here.
+    assert!(vault.subaccounts.contains(subaccount), ESubaccountNotRegistered);
+    assert!(amount > 0, EZeroAmount);
+    assert!(amount <= vault.idle.value(), EInsufficientLiquidity);
+
+    let (principal, deployed_principal, deployed_aum) = (
+        vault.subaccounts[subaccount] + amount,
+        vault.deployed_principal + amount,
+        vault.deployed_aum + amount,
+    );
+    vault.set_deployment(subaccount, principal, deployed_principal, deployed_aum);
+    // The Operator may not be the destination, so the capital goes to the address balance.
+    vault.idle.split(amount).send_funds(subaccount);
+    events::emit_operator_withdrew<Asset, Share>(
+        vault.id.to_inner(),
+        subaccount,
+        amount,
+        principal,
+        deployed_aum,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
-/// Return registered subaccount capital to idle, reducing aggregate deployed AUM.
-/// Aborts if the return exceeds vault-wide deployed AUM; update AUM first.
+/// Return capital to idle, reducing deployed AUM and the named subaccount's principal.
+/// Aborts for an unregistered subaccount, a zero amount or a return above vault-wide
+/// deployed AUM: report a gain before returning it. Available while paused.
+/// The subaccount names whose principal is repaid; the Coin's origin is not verified.
 public fun operator_deposit<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _payment: Coin<Asset>,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
     _auth: &Auth<Share, OperatorRole>,
-    _subaccount: address,
-    _ctx: &mut TxContext,
+    subaccount: address,
 ) {
-    abort
+    registry.assert_valid_version();
+    assert!(vault.subaccounts.contains(subaccount), ESubaccountNotRegistered);
+    let amount = payment.value();
+    assert!(amount > 0, EZeroAmount);
+    assert!(amount <= vault.deployed_aum, EReturnExceedsDeployedAum);
+
+    // A return above the principal is a gain; principal stops at zero.
+    let repaid = amount.min(vault.subaccounts[subaccount]);
+    let (principal, deployed_principal, deployed_aum) = (
+        vault.subaccounts[subaccount] - repaid,
+        vault.deployed_principal - repaid,
+        vault.deployed_aum - amount,
+    );
+    vault.set_deployment(subaccount, principal, deployed_principal, deployed_aum);
+    vault.idle.join(payment.into_balance());
+    events::emit_operator_deposited<Asset, Share>(
+        vault.id.to_inner(),
+        subaccount,
+        amount,
+        principal,
+        deployed_aum,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
 /// Replace aggregate deployed AUM; aborts outside the per-report bounds.
@@ -1152,6 +1204,20 @@ fun close_request<Asset, Share>(vault: &mut Vault<Asset, Share>, shares: u64) {
     let (requests, escrowed) = (vault.pending_requests - 1, vault.pending_shares - shares);
     vault.pending_requests = requests;
     vault.pending_shares = escrowed;
+}
+
+/// Write a subaccount's principal together with both vault-wide totals.
+/// Callers compute every new value before this writes any of them.
+fun set_deployment<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    subaccount: address,
+    principal: u64,
+    deployed_principal: u64,
+    deployed_aum: u64,
+) {
+    *&mut vault.subaccounts[subaccount] = principal;
+    vault.deployed_principal = deployed_principal;
+    vault.deployed_aum = deployed_aum;
 }
 
 // === Test-only state ===

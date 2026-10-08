@@ -68,6 +68,8 @@ public struct OperatorWithdrew<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     subaccount: address,
     assets: u64,
+    /// Principal the subaccount holds after this movement.
+    principal: u64,
     deployed_aum: u64,
     total_assets: u128,
     total_supply: u64,
@@ -77,6 +79,8 @@ public struct OperatorDeposited<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     subaccount: address,
     assets: u64,
+    /// Principal the subaccount holds after this movement.
+    principal: u64,
     deployed_aum: u64,
     total_assets: u128,
     total_supply: u64,
@@ -323,25 +327,43 @@ public(package) fun emit_withdrawal_cancelled<Asset, Share>(
 }
 
 public(package) fun emit_operator_withdrew<Asset, Share>(
-    _vault_id: ID,
-    _subaccount: address,
-    _assets: u64,
-    _deployed_aum: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    principal: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(OperatorWithdrew<Asset, Share> {
+        vault_id,
+        subaccount,
+        assets,
+        principal,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_operator_deposited<Asset, Share>(
-    _vault_id: ID,
-    _subaccount: address,
-    _assets: u64,
-    _deployed_aum: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    principal: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(OperatorDeposited<Asset, Share> {
+        vault_id,
+        subaccount,
+        assets,
+        principal,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_aum_updated<Asset, Share>(
@@ -547,6 +569,48 @@ public fun subaccount_deregistered_for_testing<Asset, Share>(
     subaccount: address,
 ): SubaccountDeregistered<Asset, Share> {
     SubaccountDeregistered { vault_id, subaccount }
+}
+
+#[test_only]
+public fun operator_withdrew_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    principal: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+): OperatorWithdrew<Asset, Share> {
+    OperatorWithdrew {
+        vault_id,
+        subaccount,
+        assets,
+        principal,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun operator_deposited_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    principal: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+): OperatorDeposited<Asset, Share> {
+    OperatorDeposited {
+        vault_id,
+        subaccount,
+        assets,
+        principal,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    }
 }
 
 #[test_only]
