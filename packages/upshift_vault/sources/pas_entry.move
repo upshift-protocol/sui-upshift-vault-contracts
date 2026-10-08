@@ -78,7 +78,6 @@ public fun deposit<Asset, Share>(
     _registry: &Registry,
     _payment: Coin<Asset>,
     _receiver: &Account,
-    _clock: &Clock,
     _ctx: &mut TxContext,
 ) {
     abort
@@ -91,7 +90,6 @@ public fun redeem<Asset, Share>(
     _registry: &Registry,
     _request: Request<UnlockFunds<Balance<Share>>>,
     _policy: &Policy<Balance<Share>>,
-    _clock: &Clock,
     _ctx: &mut TxContext,
 ): Coin<Asset> {
     abort
@@ -106,7 +104,6 @@ public fun deposit_checked<Asset, Share>(
     _payment: Coin<Asset>,
     _receiver: &Account,
     _min_shares_out: u64,
-    _clock: &Clock,
     _ctx: &mut TxContext,
 ) {
     abort
@@ -121,7 +118,6 @@ public fun redeem_checked<Asset, Share>(
     _request: Request<UnlockFunds<Balance<Share>>>,
     _policy: &Policy<Balance<Share>>,
     _min_assets_out: u64,
-    _clock: &Clock,
     _ctx: &mut TxContext,
 ): Coin<Asset> {
     abort

@@ -249,7 +249,7 @@ fun deposit(
     amount: u64,
 ): Coin<TEST_SHARE> {
     let payment = coin::mint_for_testing<TEST_ASSET>(amount, env.scenario.ctx());
-    coin_entry::deposit(vault, &env.registry, payment, &env.clock, env.scenario.ctx())
+    coin_entry::deposit(vault, &env.registry, payment, env.scenario.ctx())
 }
 
 fun deposit_checked(
@@ -264,7 +264,6 @@ fun deposit_checked(
         &env.registry,
         payment,
         min_shares_out,
-        &env.clock,
         env.scenario.ctx(),
     )
 }
@@ -274,7 +273,7 @@ fun redeem(
     vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
     shares: Coin<TEST_SHARE>,
 ): Coin<TEST_ASSET> {
-    coin_entry::redeem(vault, &env.registry, shares, &env.clock, env.scenario.ctx())
+    coin_entry::redeem(vault, &env.registry, shares, env.scenario.ctx())
 }
 
 fun redeem_checked(
@@ -288,7 +287,6 @@ fun redeem_checked(
         &env.registry,
         shares,
         min_assets_out,
-        &env.clock,
         env.scenario.ctx(),
     )
 }
@@ -874,7 +872,7 @@ fun unlisted_receiver_is_rejected_even_when_the_payer_is_listed() {
     vault.set_allow_list_enabled_for_testing(true);
     vault.set_allowed_for_testing(ALICE, true);
     let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
+    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0);
     abort
 }
 
@@ -885,7 +883,7 @@ fun deposit_for_another_listed_receiver_reports_payer_and_receiver() {
     vault.set_allowed_for_testing(ALICE, true);
     vault.set_allowed_for_testing(BOB, true);
     let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
+    let shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0);
     assert_eq!(shares.value(), 1_000_000);
     assert_eq!(
         event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
@@ -1122,7 +1120,7 @@ fun unlisted_recipient_is_rejected_even_when_the_holder_is_listed() {
     let shares = env.deposit(&mut vault, 1_000_000);
     vault.set_allow_list_enabled_for_testing(true);
     vault.set_allowed_for_testing(ALICE, true);
-    let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0, &env.clock);
+    let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
     abort
 }
 
@@ -1133,7 +1131,7 @@ fun redemption_to_another_listed_recipient_reports_holder_and_recipient() {
     vault.set_allow_list_enabled_for_testing(true);
     vault.set_allowed_for_testing(ALICE, true);
     vault.set_allowed_for_testing(BOB, true);
-    let assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0, &env.clock);
+    let assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
     assert_eq!(assets.value(), 1_000_000);
     assert_eq!(
         event::events_by_type<Redeemed<TEST_ASSET, TEST_SHARE>>(),

@@ -83,10 +83,9 @@ public fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     payment: Coin<Asset>,
-    clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Share> {
-    deposit_checked(vault, registry, payment, 0, clock, ctx)
+    deposit_checked(vault, registry, payment, 0, ctx)
 }
 
 /// Burn shares for a net asset Coin; only available without an attached queue.
@@ -95,10 +94,9 @@ public fun redeem<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     shares: Coin<Share>,
-    clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Asset> {
-    redeem_checked(vault, registry, shares, 0, clock, ctx)
+    redeem_checked(vault, registry, shares, 0, ctx)
 }
 
 /// Deposit with the same limits as deposit; aborts below min_shares_out.
@@ -107,14 +105,11 @@ public fun deposit_checked<Asset, Share>(
     registry: &Registry,
     payment: Coin<Asset>,
     min_shares_out: u64,
-    clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Share> {
     // A Coin deposit is paid by the sender and returns its shares to the same PTB.
     let sender = ctx.sender();
-    vault
-        .deposit(registry, payment.into_balance(), sender, sender, min_shares_out, clock)
-        .into_coin(ctx)
+    vault.deposit(registry, payment.into_balance(), sender, sender, min_shares_out).into_coin(ctx)
 }
 
 /// Redeem with the same limits as redeem; aborts below min_assets_out after fees.
@@ -123,13 +118,10 @@ public fun redeem_checked<Asset, Share>(
     registry: &Registry,
     shares: Coin<Share>,
     min_assets_out: u64,
-    clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Asset> {
     let sender = ctx.sender();
-    vault
-        .redeem(registry, shares.into_balance(), sender, sender, min_assets_out, clock)
-        .into_coin(ctx)
+    vault.redeem(registry, shares.into_balance(), sender, sender, min_assets_out).into_coin(ctx)
 }
 
 /// Escrow shares without burning; share the derived request in the same PTB.

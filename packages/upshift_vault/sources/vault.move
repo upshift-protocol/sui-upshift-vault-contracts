@@ -144,6 +144,7 @@ public(package) fun new_coin<Asset, Share>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Vault<Asset, Share> {
+    // validate vault creation inputs
     registry.assert_valid_version();
     let decimals = share_currency.decimals();
     assert!(asset_currency.decimals() == decimals, EDecimalsMismatch);
@@ -162,10 +163,13 @@ public(package) fun new_coin<Asset, Share>(
         EAllowListNotSupported,
     );
 
+    // claim vault id and attach capabilities
     let mut id = derived_object::claim(registry.uid_mut(), VaultKey<Share>());
     let vault_id = id.to_inner();
     dof::add(&mut id, TreasuryCapKey(), treasury_cap);
     dof::add(&mut id, MetadataCapKey(), metadata_cap);
+
+    // emit vault created event and grant operators
     let owner = params.owner();
     let mut roles = roles::new(option::some(owner), ctx);
     events::emit_vault_created<Asset, Share>(vault_id, owner, false, share_offset);
@@ -178,6 +182,7 @@ public(package) fun new_coin<Asset, Share>(
             );
         };
     });
+
     // An empty vault prices one whole share at par.
     let initial_price = share_math::share_price(0, 0, share_offset, decimals);
     Vault {
@@ -612,9 +617,6 @@ public fun finalize_withdrawal<Asset, Share>(
 
 /// Mint shares for a Balance using current NAV and supply.
 /// Aborts for pause, payer/receiver permissioning, deposit-limit or minimum-output failure.
-/// The Clock is unused: deposits and redemptions do not accrue fees. It stays in the
-/// signature so that a later upgrade can add time-based accounting.
-#[allow(lint(unused_object_with_fields))]
 public(package) fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -622,7 +624,6 @@ public(package) fun deposit<Asset, Share>(
     payer: address,
     receiver: address,
     min_shares_out: u64,
-    _clock: &Clock,
 ): Balance<Share> {
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
@@ -660,9 +661,6 @@ public(package) fun deposit<Asset, Share>(
 
 /// Burn shares for a net Balance; credit the instant fee to the collectable pool.
 /// Aborts for pause, an attached queue, permissioning, gross-cap, liquidity or output failure.
-/// The Clock is unused: deposits and redemptions do not accrue fees. It stays in the
-/// signature so that a later upgrade can add time-based accounting.
-#[allow(lint(unused_object_with_fields))]
 public(package) fun redeem<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -670,7 +668,6 @@ public(package) fun redeem<Asset, Share>(
     holder: address,
     recipient: address,
     min_assets_out: u64,
-    _clock: &Clock,
 ): Balance<Asset> {
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);

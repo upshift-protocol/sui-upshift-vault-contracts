@@ -22,7 +22,7 @@ The core package can be published to create its shared Registry. Lower-level mod
 | [pas_entry](sources/pas_entry.move) | PAS-share entry points and transfer/unlock approvals. | Interface stubs |
 | [events](sources/events.move) | Governance/accounting event types and emitters. | Registry, vault-creation, deposit and redemption emitters implemented; remaining emitters are stubs |
 
-Comments on stubbed functions describe intended behavior. Unused-field and selected unused-type warnings are allowed while those bodies are stubs. `vault::deposit` and `vault::redeem` take a Clock they do not read yet; that lint is allowed so that their callers' public signatures stay unchanged when time-based accounting is added. Implemented fee and withdrawal helpers do not imply that Vault-level fee charging, queued withdrawals or capital movements are operational.
+Comments on stubbed functions describe intended behavior. Unused-field and selected unused-type warnings are allowed while those bodies are stubs. Implemented fee and withdrawal helpers do not imply that Vault-level fee charging, queued withdrawals or capital movements are operational.
 
 ## Coin and PAS shares
 

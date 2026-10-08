@@ -129,7 +129,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const payment = await mint(asset, DEPOSIT);
   const deposited = await client(
     "ptb", "--move-call", `${core}::coin_entry::deposit${types}`,
-    `@${vaultId}`, `@${registryId}`, `@${payment}`, CLOCK, "--assign", "shares",
+    `@${vaultId}`, `@${registryId}`, `@${payment}`, "--assign", "shares",
     "--transfer-objects", "[shares]", `@${sender}`,
     "--gas-budget", GAS_BUDGET, "--json",
   );
@@ -147,7 +147,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const fee = (DEPOSIT * INSTANT_FEE_BPS + 9_999n) / 10_000n;
   const redeemed = await client(
     "ptb", "--move-call", `${core}::coin_entry::redeem${types}`,
-    `@${vaultId}`, `@${registryId}`, `@${shares}`, CLOCK, "--assign", "assets",
+    `@${vaultId}`, `@${registryId}`, `@${shares}`, "--assign", "assets",
     "--transfer-objects", "[assets]", `@${sender}`,
     "--gas-budget", GAS_BUDGET, "--json",
   );
