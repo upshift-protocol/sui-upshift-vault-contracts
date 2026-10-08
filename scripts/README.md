@@ -10,6 +10,7 @@ Use Node.js 22 or newer and the Sui CLI available on `PATH`. The scripts use onl
 node scripts/check_auth_types.mjs
 node scripts/test_share_publish.mjs
 node scripts/test_registry_publish.mjs
+node scripts/test_coin_vault.mjs
 ```
 
 Each successful check prints `PASS`. A failed assertion or command makes the script fail. The publish tests use temporary package copies, genesis accounts and an explicit local client configuration. They do not submit transactions to a public Sui network or use the user's wallet.
@@ -21,6 +22,7 @@ Each successful check prints `PASS`. A failed assertion or command makes the scr
 | [check_auth_types.mjs](check_auth_types.mjs) | Check visibility, authorization types and creation-input abilities by compiling temporary external Move packages. | No |
 | [test_share_publish.mjs](test_share_publish.mjs) | Publish two share templates and verify currency creation, capabilities, metadata and mint/burn. | Yes |
 | [test_registry_publish.mjs](test_registry_publish.mjs) | Publish/upgrade the core package and verify Registry roles, events and compatibility-version retirement. | Yes |
+| [test_coin_vault.mjs](test_coin_vault.mjs) | Create a Coin vault from published share templates, then deposit and instantly redeem. | Yes |
 | [lib/sui_localnet.mjs](lib/sui_localnet.mjs) | Shared command execution, package copying, local-network setup and cleanup helpers. Imported by the scripts; not a standalone test. | When `withLocalNetwork` is called |
 
 ### check_auth_types.mjs
@@ -58,6 +60,17 @@ Uses the [core package](../packages/upshift_vault/README.md) on a disposable loc
 - Repeating retirement emits no additional event. The old package rejects authorization and version-checked operations; the new package remains usable.
 
 The repository's source files are not edited by the upgrade test. Its replacement of the marker assumes the current macro body is `1`.
+
+### test_coin_vault.mjs
+
+Uses the [core package](../packages/upshift_vault/README.md) and three copies of the [share template](../packages/upshift_share_template/README.md) on a disposable local network. One template serves as the deposit asset and one as the vault's share. It verifies:
+
+1. After `create_share` has run, a separate transaction creates and shares the vault. Both capabilities are the vault's children under their original object IDs, and VaultCreated and the Operator's RoleGranted are emitted.
+2. A deposit mints shares at par to the sender and emits Deposited with the ledger after it.
+3. Redeeming all shares pays the amount net of the instant-redemption fee. The fee rounds up and stays in the vault as collectable fees; Redeemed carries gross, net and fee.
+4. A share currency with supply already minted cannot back a vault: creation aborts with `ENonzeroShareSupply`.
+
+Pause, queue attachment, limits, losses and above-par pricing are covered by the Move unit tests; the operations that produce those states are not implemented yet.
 
 ## Shared local-network helpers
 

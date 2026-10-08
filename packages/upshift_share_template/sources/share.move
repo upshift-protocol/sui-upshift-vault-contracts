@@ -26,8 +26,8 @@ fun init(ctx: &mut TxContext) {
 }
 
 /// Once the package is published, this function can be called to create the share currency.
-/// It will return the TreasuryCap and MetadataCap for the share currency
-/// which then can be used to create the vault in one transaction using PTB.
+/// It shares the Currency and returns the TreasuryCap and MetadataCap for the share currency.
+/// Vault creation reads the shared Currency, so it runs in a later transaction.
 public fun create_share(
     cap: ShareCreatorCap,
     registry: &mut CoinRegistry,

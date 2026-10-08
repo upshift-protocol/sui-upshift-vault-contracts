@@ -2,7 +2,7 @@
 
 Sui Move contracts for Upshift single-asset vaults, with shared accounting for Coin and PAS shares and a separately published share currency for each vault.
 
-The protocol Registry, authorization and lower-level accounting modules are implemented. Vault operations and Coin/PAS entry bodies are still interface stubs; publishing the foundations does not provide an operational vault.
+The protocol Registry, authorization and lower-level accounting modules are implemented. A Coin vault can be created, deposited into and instantly redeemed from. Governance, capital movements, fee charging, withdrawal requests and PAS entry bodies are still interface stubs, so a published vault is not yet operational.
 
 ## Repository guide
 
