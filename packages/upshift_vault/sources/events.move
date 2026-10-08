@@ -32,6 +32,8 @@ public struct Redeemed<phantom Asset, phantom Share> has copy, drop {
 public struct WithdrawalRequested<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     request_id: ID,
+    /// Owner-selected numeric ID; with the owner, it derives the request object ID.
+    owner_request_id: u64,
     owner: address,
     payout: address,
     finalizer: Option<address>,
@@ -253,18 +255,31 @@ public(package) fun emit_redeemed<Asset, Share>(
 }
 
 public(package) fun emit_withdrawal_requested<Asset, Share>(
-    _vault_id: ID,
-    _request_id: ID,
-    _owner: address,
-    _payout: address,
-    _finalizer: Option<address>,
-    _shares: u64,
-    _eligible_at_ms: u64,
-    _expires_at_ms: Option<u64>,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    request_id: ID,
+    owner_request_id: u64,
+    owner: address,
+    payout: address,
+    finalizer: Option<address>,
+    shares: u64,
+    eligible_at_ms: u64,
+    expires_at_ms: Option<u64>,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(WithdrawalRequested<Asset, Share> {
+        vault_id,
+        request_id,
+        owner_request_id,
+        owner,
+        payout,
+        finalizer,
+        shares,
+        eligible_at_ms,
+        expires_at_ms,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_withdrawal_finalized<Asset, Share>(
@@ -281,14 +296,21 @@ public(package) fun emit_withdrawal_finalized<Asset, Share>(
 }
 
 public(package) fun emit_withdrawal_cancelled<Asset, Share>(
-    _vault_id: ID,
-    _request_id: ID,
-    _owner: address,
-    _shares: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(WithdrawalCancelled<Asset, Share> {
+        vault_id,
+        request_id,
+        owner,
+        shares,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_operator_withdrew<Asset, Share>(
@@ -503,4 +525,45 @@ public fun redeemed_for_testing<Asset, Share>(
         total_assets,
         total_supply,
     }
+}
+
+#[test_only]
+public fun withdrawal_requested_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner_request_id: u64,
+    owner: address,
+    payout: address,
+    finalizer: Option<address>,
+    shares: u64,
+    eligible_at_ms: u64,
+    expires_at_ms: Option<u64>,
+    total_assets: u128,
+    total_supply: u64,
+): WithdrawalRequested<Asset, Share> {
+    WithdrawalRequested {
+        vault_id,
+        request_id,
+        owner_request_id,
+        owner,
+        payout,
+        finalizer,
+        shares,
+        eligible_at_ms,
+        expires_at_ms,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun withdrawal_cancelled_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
+): WithdrawalCancelled<Asset, Share> {
+    WithdrawalCancelled { vault_id, request_id, owner, shares, total_assets, total_supply }
 }

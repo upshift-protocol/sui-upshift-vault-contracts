@@ -23,7 +23,7 @@ use upshift_vault::{
     roles::{Self, Roles, OwnerRole, OperatorRole, VaultCreatorRole},
     share_math,
     vault_params::VaultParams,
-    withdrawal::WithdrawalRequest
+    withdrawal::{Self, WithdrawalRequest}
 };
 
 const MAX_BPS: u64 = 10_000;
@@ -73,6 +73,14 @@ const EQueueAttached: vector<u8> =
 const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-transaction maximum";
 #[error(code = 18)]
 const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient for the payout";
+#[error(code = 19)]
+const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached queue";
+#[error(code = 20)]
+const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
+#[error(code = 21)]
+const EInvalidPayout: vector<u8> = b"Payout must not be the zero, vault or Registry address";
+#[error(code = 22)]
+const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
 
 // === Types ===
 
@@ -723,27 +731,80 @@ public(package) fun redeem<Asset, Share>(
 /// Escrow shares at the current gross-cap check without reserving liquidity or fixing price.
 /// Aborts for pause, no queue or owner/payout permissioning failure.
 public(package) fun request_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Balance<Share>,
-    _owner: address,
-    _request_id: u64,
-    _payout: address,
-    _finalizer: Option<address>,
-    _clock: &Clock,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Balance<Share>,
+    owner: address,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    clock: &Clock,
 ): WithdrawalRequest<Share> {
-    abort
+    registry.assert_valid_version();
+    assert!(!vault.paused, EPaused);
+    assert!(vault.queue_attached, EQueueNotAttached);
+    vault.assert_allowed(owner);
+    vault.assert_allowed(payout);
+    let escrowed = shares.value();
+    assert!(escrowed > 0, EEmptyRequest);
+    // A payout to the vault or the Registry would land outside the ledger for good.
+    assert!(
+        payout != @0x0 && payout != vault.id.to_address() && payout != object::id_address(registry),
+        EInvalidPayout,
+    );
+    assert!(vault.assets_for(escrowed) <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);
+
+    let request = withdrawal::new(
+        &mut vault.id,
+        shares,
+        owner,
+        request_id,
+        payout,
+        finalizer,
+        vault.cooldown_ms,
+        vault.fulfillment_window_ms,
+        clock,
+    );
+    vault.open_request(escrowed);
+    events::emit_withdrawal_requested<Asset, Share>(
+        vault.id.to_inner(),
+        object::id(&request),
+        request_id,
+        owner,
+        payout,
+        finalizer,
+        escrowed,
+        request.eligible_at_ms(),
+        request.expires_at_ms(),
+        vault.total_assets(),
+        vault.total_supply(),
+    );
+    request
 }
 
 /// Consume the request and return escrow only to its owner.
 /// Aborts for another sender; pause and allow-list checks do not restrict cancellation.
 public(package) fun cancel_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _request: WithdrawalRequest<Share>,
-    _sender: address,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    sender: address,
 ): Balance<Share> {
-    abort
+    registry.assert_valid_version();
+    let owner = request.owner();
+    assert!(sender == owner, ENotRequestOwner);
+    let request_id = object::id(&request);
+    let shares = request.destroy();
+    vault.close_request(shares.value());
+    events::emit_withdrawal_cancelled<Asset, Share>(
+        vault.id.to_inner(),
+        request_id,
+        owner,
+        shares.value(),
+        vault.total_assets(),
+        vault.total_supply(),
+    );
+    shares
 }
 
 /// Check sender and recipient when permissioning is enabled; vault pause does not block P2P.
@@ -996,6 +1057,20 @@ fun assets_for<Asset, Share>(vault: &Vault<Asset, Share>, shares: u64): u64 {
 
 fun instant_fee<Asset, Share>(vault: &Vault<Asset, Share>, gross: u64): u64 {
     fees::instant_redemption_fee(gross, vault.fee_state.instant_redemption_fee_bps())
+}
+
+/// Count a new request. Both queue counters are computed before either is written.
+fun open_request<Asset, Share>(vault: &mut Vault<Asset, Share>, shares: u64) {
+    let (requests, escrowed) = (vault.pending_requests + 1, vault.pending_shares + shares);
+    vault.pending_requests = requests;
+    vault.pending_shares = escrowed;
+}
+
+/// Remove a finalized or cancelled request from both queue counters.
+fun close_request<Asset, Share>(vault: &mut Vault<Asset, Share>, shares: u64) {
+    let (requests, escrowed) = (vault.pending_requests - 1, vault.pending_shares - shares);
+    vault.pending_requests = requests;
+    vault.pending_shares = escrowed;
 }
 
 // === Test-only state ===

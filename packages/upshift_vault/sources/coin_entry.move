@@ -129,25 +129,33 @@ public fun redeem_checked<Asset, Share>(
 /// Escrow shares without burning; share the derived request in the same PTB.
 /// Aborts if paused, no queue is attached or the current gross cap is exceeded.
 public fun request_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Coin<Share>,
-    _request_id: u64,
-    _payout: address,
-    _finalizer: Option<address>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    clock: &Clock,
+    ctx: &TxContext,
 ): WithdrawalRequest<Share> {
-    abort
+    vault.request_withdrawal(
+        registry,
+        shares.into_balance(),
+        ctx.sender(),
+        request_id,
+        payout,
+        finalizer,
+        clock,
+    )
 }
 
 /// Cancel a request and return its escrowed share Coin to the sender.
 /// Aborts unless the sender owns the request; cancellation remains available while paused.
 public fun cancel_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _request: WithdrawalRequest<Share>,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    ctx: &mut TxContext,
 ): Coin<Share> {
-    abort
+    vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
 }

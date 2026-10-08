@@ -7,6 +7,7 @@ use sui::{
     clock::{Self, Clock},
     coin::{Self, Coin, TreasuryCap},
     coin_registry::{Self, Currency, MetadataCap},
+    derived_object,
     event,
     test_scenario::{Self as ts, Scenario}
 };
@@ -23,6 +24,8 @@ use upshift_vault::{
         RoleGranted,
         Unpaused,
         VaultCreated,
+        WithdrawalCancelled,
+        WithdrawalRequested,
     },
     fees,
     registry::{Self, Registry},
@@ -30,7 +33,8 @@ use upshift_vault::{
     share_math,
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
-    versioning
+    versioning,
+    withdrawal::{Self, WithdrawalRequest}
 };
 
 /// Publisher of the core package; also holds VaultCreatorRole.
@@ -39,6 +43,10 @@ const OWNER: address = @0xB;
 const OPERATOR: address = @0xC;
 const ALICE: address = @0xD;
 const BOB: address = @0xE;
+/// Finalizer named on some withdrawal requests.
+const CAROL: address = @0xF;
+/// Address that receives finalized withdrawals.
+const PAYOUT: address = @0x10;
 
 const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
@@ -319,6 +327,64 @@ fun owner_attaches_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE
     let auth = env.owner_auth(vault);
     vault.attach_withdrawal_queue(&env.registry, &auth);
     env.scenario.next_tx(ALICE);
+}
+
+/// The Owner releases the withdrawal queue; ALICE is the next sender.
+fun owner_releases_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>) {
+    let auth = env.owner_auth(vault);
+    vault.release_vault(&env.registry, &auth);
+    env.scenario.next_tx(ALICE);
+}
+
+/// A vault with the queue attached and 1,000,000 shares held by ALICE, the next sender.
+fun setup_queue(config: Config): (Env, Vault<TEST_ASSET, TEST_SHARE>, Coin<TEST_SHARE>) {
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    env.owner_attaches_queue(&mut vault);
+    (env, vault, shares)
+}
+
+/// Request a withdrawal paid to PAYOUT that anyone may finalize.
+fun request(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    shares: Coin<TEST_SHARE>,
+    request_id: u64,
+): WithdrawalRequest<TEST_SHARE> {
+    env.request_to(vault, shares, request_id, PAYOUT, option::none())
+}
+
+fun request_to(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    shares: Coin<TEST_SHARE>,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+): WithdrawalRequest<TEST_SHARE> {
+    coin_entry::request_withdrawal(
+        vault,
+        &env.registry,
+        shares,
+        request_id,
+        payout,
+        finalizer,
+        &env.clock,
+        env.scenario.ctx(),
+    )
+}
+
+fun cancel(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    request: WithdrawalRequest<TEST_SHARE>,
+): Coin<TEST_SHARE> {
+    coin_entry::cancel_withdrawal(vault, &env.registry, request, env.scenario.ctx())
+}
+
+/// Set the test clock to `elapsed_ms` after the start.
+fun advance_to(env: &mut Env, elapsed_ms: u64) {
+    env.clock.set_for_testing(START_MS + elapsed_ms);
 }
 
 // === Creation ===
@@ -1453,5 +1519,311 @@ fun release_through_a_retired_version_is_rejected() {
     vault.attach_withdrawal_queue(&env.registry, &auth);
     env.retire_current_version();
     vault.release_vault(&env.registry, &auth);
+    abort
+}
+
+// === Withdrawal request ===
+
+#[test]
+fun request_escrows_shares_and_counts_them_in_the_queue() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 7);
+    let vault_id = object::id(&vault);
+    assert_eq!(object::id_address(&request), withdrawal::derive_address(vault_id, ALICE, 7));
+    assert_eq!(request.vault_id(), vault_id);
+    assert_eq!(request.owner(), ALICE);
+    assert_eq!(request.request_id(), 7);
+    assert_eq!(request.shares(), 400_000);
+    assert_eq!(request.payout(), PAYOUT);
+    assert_eq!(request.finalizer(), option::none());
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_DAY);
+    assert_eq!(request.expires_at_ms(), option::some(START_MS + 8 * MS_PER_DAY));
+    assert_eq!(vault.pending_requests(), 1);
+    assert_eq!(vault.pending_shares(), 400_000);
+    // Escrowed shares stay in supply, and the ledger does not move.
+    assert_eq!(vault.total_supply(), 1_000_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(
+        event::events_by_type<WithdrawalRequested<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_requested_for_testing(
+                vault_id,
+                object::id(&request),
+                7,
+                ALICE,
+                PAYOUT,
+                option::none(),
+                400_000,
+                START_MS + MS_PER_DAY,
+                option::some(START_MS + 8 * MS_PER_DAY),
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(request);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun each_request_adds_to_both_queue_counters() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let first = shares.split(400_000, env.scenario.ctx());
+    let second = shares.split(250_000, env.scenario.ctx());
+    let first = env.request(&mut vault, first, 1);
+    let second = env.request(&mut vault, second, 2);
+    assert_eq!(vault.pending_requests(), 2);
+    assert_eq!(vault.pending_shares(), 650_000);
+    destroy(first);
+    destroy(second);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun different_owners_may_use_the_same_request_id() {
+    let (mut env, mut vault, alice_shares) = setup_queue(config());
+    let alice_request = env.request(&mut vault, alice_shares, 7);
+    env.scenario.next_tx(BOB);
+    let bob_shares = env.deposit(&mut vault, 500_000);
+    let bob_request = env.request(&mut vault, bob_shares, 7);
+    assert_eq!(bob_request.owner(), BOB);
+    assert_eq!(vault.pending_requests(), 2);
+    destroy(alice_request);
+    destroy(bob_request);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EPaused, location = vault)]
+fun request_while_paused_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    env.owner_pauses(&mut vault);
+    let _request = env.request(&mut vault, shares, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EQueueNotAttached, location = vault)]
+fun request_without_an_attached_queue_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    let _request = env.request(&mut vault, shares, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EQueueNotAttached, location = vault)]
+fun request_after_the_queue_is_released_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    env.owner_releases_queue(&mut vault);
+    let _request = env.request(&mut vault, shares, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_request_owner_is_rejected_while_the_allow_list_is_enabled() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(PAYOUT, true);
+    let _request = env.request(&mut vault, shares, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_payout_is_rejected_while_the_allow_list_is_enabled() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    let _request = env.request(&mut vault, shares, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EEmptyRequest, location = vault)]
+fun request_of_an_empty_coin_is_rejected() {
+    let (mut env, mut vault, _shares) = setup_queue(config());
+    let empty = coin::zero<TEST_SHARE>(env.scenario.ctx());
+    let _request = env.request(&mut vault, empty, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidPayout, location = vault)]
+fun request_paying_the_zero_address_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let _request = env.request_to(&mut vault, shares, 1, @0x0, option::none());
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidPayout, location = vault)]
+fun request_paying_the_vault_itself_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let payout = object::id_address(&vault);
+    let _request = env.request_to(&mut vault, shares, 1, payout, option::none());
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidPayout, location = vault)]
+fun request_paying_the_registry_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let payout = object::id_address(&env.registry);
+    let _request = env.request_to(&mut vault, shares, 1, payout, option::none());
+    abort
+}
+
+#[test]
+fun request_at_the_gross_cap_succeeds() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(500_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    assert_eq!(request.shares(), 500_000);
+    destroy(request);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun request_over_the_gross_cap_is_rejected() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(500_001, env.scenario.ctx());
+    let _request = env.request(&mut vault, part, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun request_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    env.retire_current_version();
+    let _request = env.request(&mut vault, shares, 1);
+    abort
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = derived_object::EObjectAlreadyExists,
+        location = derived_object,
+    ),
+]
+fun request_id_cannot_be_reused_after_cancellation() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 7);
+    let shares = env.cancel(&mut vault, request);
+    let _request = env.request(&mut vault, shares, 7);
+    abort
+}
+
+// === Cancellation ===
+
+#[test]
+fun request_owner_cancels_and_gets_the_escrowed_shares_back() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    let request_id = object::id(&request);
+
+    env.scenario.next_tx(ALICE);
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 400_000);
+    assert_eq!(vault.pending_requests(), 0);
+    assert_eq!(vault.pending_shares(), 0);
+    assert_eq!(vault.total_supply(), 1_000_000);
+    assert_eq!(
+        event::events_by_type<WithdrawalCancelled<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_cancelled_for_testing(
+                object::id(&vault),
+                request_id,
+                ALICE,
+                400_000,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(returned);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotRequestOwner, location = vault)]
+fun stranger_cannot_cancel() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.scenario.next_tx(BOB);
+    let _shares = env.cancel(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotRequestOwner, location = vault)]
+fun named_finalizer_cannot_cancel() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.scenario.next_tx(CAROL);
+    let _shares = env.cancel(&mut vault, request);
+    abort
+}
+
+#[test]
+fun cancellation_works_while_paused() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.owner_pauses(&mut vault);
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun cancellation_works_after_expiry() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(30 * MS_PER_DAY);
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun cancellation_works_after_the_queue_is_released() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.owner_releases_queue(&mut vault);
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun cancellation_works_for_an_owner_removed_from_the_allow_list() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    vault.set_allow_list_enabled_for_testing(true);
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun cancellation_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.retire_current_version();
+    let _shares = env.cancel(&mut vault, request);
     abort
 }
