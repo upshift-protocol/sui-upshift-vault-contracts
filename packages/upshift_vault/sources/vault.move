@@ -81,6 +81,12 @@ const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
 const EInvalidPayout: vector<u8> = b"Payout must not be the zero, vault or Registry address";
 #[error(code = 22)]
 const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
+#[error(code = 23)]
+const ENotFinalizer: vector<u8> = b"Only the request owner or its finalizer may finalize";
+#[error(code = 24)]
+const ENotEligibleYet: vector<u8> = b"Cooldown has not elapsed";
+#[error(code = 25)]
+const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
 
 // === Types ===
 
@@ -631,13 +637,44 @@ public fun update_performance_fee_collectors<Asset, Share>(
 /// Aborts if paused, outside the request window, unauthorized or underfunded.
 /// Recheck owner/payout permissioning and the current gross withdrawal cap.
 public fun finalize_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _request: WithdrawalRequest<Share>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    clock: &Clock,
+    ctx: &TxContext,
 ) {
-    abort
+    registry.assert_valid_version();
+    assert!(!vault.paused, EPaused);
+    assert!(may_finalize(&request, ctx.sender()), ENotFinalizer);
+    let now_ms = clock.timestamp_ms();
+    assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
+    request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
+    let owner = request.owner();
+    let payout = request.payout();
+    vault.assert_allowed(owner);
+    vault.assert_allowed(payout);
+    let burned = request.shares();
+    // Valued and capped at the price and cap of this moment, not those of the request.
+    let assets = vault.assets_for(burned);
+    assert!(assets <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);
+    assert!(assets > 0, EZeroAssets);
+    assert!(assets <= vault.idle.value(), EInsufficientLiquidity);
+
+    let request_id = object::id(&request);
+    vault.borrow_treasury_cap_mut().supply_mut().decrease_supply(request.destroy());
+    vault.close_request(burned);
+    // The caller may not be the recipient, so the payout goes to the address balance.
+    vault.idle.split(assets).send_funds(payout);
+    events::emit_withdrawal_finalized<Asset, Share>(
+        vault.id.to_inner(),
+        request_id,
+        owner,
+        payout,
+        burned,
+        assets,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
 /// Mint shares for a Balance using current NAV and supply.
@@ -1057,6 +1094,12 @@ fun assets_for<Asset, Share>(vault: &Vault<Asset, Share>, shares: u64): u64 {
 
 fun instant_fee<Asset, Share>(vault: &Vault<Asset, Share>, gross: u64): u64 {
     fees::instant_redemption_fee(gross, vault.fee_state.instant_redemption_fee_bps())
+}
+
+/// The request owner may always finalize; a named finalizer excludes everyone else.
+fun may_finalize<Share>(request: &WithdrawalRequest<Share>, sender: address): bool {
+    let finalizer = request.finalizer();
+    sender == request.owner() || finalizer.is_none() || finalizer.contains(&sender)
 }
 
 /// Count a new request. Both queue counters are computed before either is written.

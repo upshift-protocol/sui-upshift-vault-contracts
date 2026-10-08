@@ -283,16 +283,25 @@ public(package) fun emit_withdrawal_requested<Asset, Share>(
 }
 
 public(package) fun emit_withdrawal_finalized<Asset, Share>(
-    _vault_id: ID,
-    _request_id: ID,
-    _owner: address,
-    _payout: address,
-    _shares: u64,
-    _assets: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    payout: address,
+    shares: u64,
+    assets: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(WithdrawalFinalized<Asset, Share> {
+        vault_id,
+        request_id,
+        owner,
+        payout,
+        shares,
+        assets,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_withdrawal_cancelled<Asset, Share>(
@@ -566,4 +575,27 @@ public fun withdrawal_cancelled_for_testing<Asset, Share>(
     total_supply: u64,
 ): WithdrawalCancelled<Asset, Share> {
     WithdrawalCancelled { vault_id, request_id, owner, shares, total_assets, total_supply }
+}
+
+#[test_only]
+public fun withdrawal_finalized_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    payout: address,
+    shares: u64,
+    assets: u64,
+    total_assets: u128,
+    total_supply: u64,
+): WithdrawalFinalized<Asset, Share> {
+    WithdrawalFinalized {
+        vault_id,
+        request_id,
+        owner,
+        payout,
+        shares,
+        assets,
+        total_assets,
+        total_supply,
+    }
 }

@@ -25,6 +25,7 @@ use upshift_vault::{
         Unpaused,
         VaultCreated,
         WithdrawalCancelled,
+        WithdrawalFinalized,
         WithdrawalRequested,
     },
     fees,
@@ -385,6 +386,14 @@ fun cancel(
 /// Set the test clock to `elapsed_ms` after the start.
 fun advance_to(env: &mut Env, elapsed_ms: u64) {
     env.clock.set_for_testing(START_MS + elapsed_ms);
+}
+
+fun finalize(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    request: WithdrawalRequest<TEST_SHARE>,
+) {
+    vault.finalize_withdrawal(&env.registry, request, &env.clock, env.scenario.ctx());
 }
 
 // === Creation ===
@@ -1825,5 +1834,290 @@ fun cancellation_through_a_retired_version_is_rejected() {
     let request = env.request(&mut vault, shares, 1);
     env.retire_current_version();
     let _shares = env.cancel(&mut vault, request);
+    abort
+}
+
+// === Finalization ===
+
+#[test]
+fun finalization_pays_the_current_price_to_the_payout_without_a_fee() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    let request_id = object::id(&request);
+    // A gain of 500,000 is reported during the cooldown: one share is worth about 1.5.
+    vault.set_ledger_for_testing(1_200_000, 300_000);
+    env.advance_to(MS_PER_DAY);
+
+    env.scenario.next_tx(ALICE);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.idle_assets(), 600_200);
+    assert_eq!(vault.total_assets(), 900_200);
+    assert_eq!(vault.total_supply(), 600_000);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.pending_requests(), 0);
+    assert_eq!(vault.pending_shares(), 0);
+    assert_eq!(
+        event::events_by_type<WithdrawalFinalized<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_finalized_for_testing(
+                object::id(&vault),
+                request_id,
+                ALICE,
+                PAYOUT,
+                400_000,
+                599_800,
+                900_200,
+                600_000,
+            ),
+        ],
+    );
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotEligibleYet, location = vault)]
+fun finalization_one_millisecond_before_the_cooldown_ends_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY - 1);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun finalization_one_millisecond_before_expiry_succeeds() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(8 * MS_PER_DAY - 1);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.total_supply(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ERequestExpired, location = vault)]
+fun finalization_at_expiry_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(8 * MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun request_with_a_zero_window_never_expires() {
+    let mut config = config();
+    config.fulfillment_window_ms = 0;
+    let (mut env, mut vault, shares) = setup_queue(config);
+    let request = env.request(&mut vault, shares, 1);
+    assert_eq!(request.expires_at_ms(), option::none());
+    env.advance_to(365 * MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun named_finalizer_finalizes() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    assert_eq!(request.finalizer(), option::some(CAROL));
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(CAROL);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun request_owner_finalizes_even_when_a_finalizer_is_named() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(ALICE);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotFinalizer, location = vault)]
+fun stranger_cannot_finalize_when_a_finalizer_is_named() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun anyone_finalizes_when_no_finalizer_is_named_and_the_payout_address_is_paid() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    let request_id = object::id(&request);
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    assert_eq!(
+        event::events_by_type<WithdrawalFinalized<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_finalized_for_testing(
+                object::id(&vault),
+                request_id,
+                ALICE,
+                PAYOUT,
+                1_000_000,
+                1_000_000,
+                0,
+                0,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EPaused, location = vault)]
+fun finalization_while_paused_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    env.owner_pauses(&mut vault);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun finalization_at_the_gross_cap_succeeds() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(500_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.idle_assets(), 500_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun finalization_is_rejected_when_a_price_rise_lifts_gross_over_the_cap() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(500_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    // A 1% gain during the cooldown lifts the request's value to 504,995.
+    vault.set_ledger_for_testing(1_000_000, 10_000);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroAssets, location = vault)]
+fun finalization_that_would_pay_nothing_is_rejected() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(1, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    // After a deep loss ten shares are worth one asset unit.
+    vault.set_ledger_for_testing(100_000, 0);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun finalization_that_takes_all_idle_capital_succeeds() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    vault.set_ledger_for_testing(400_000, 600_000);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.idle_assets(), 0);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EInsufficientLiquidity, location = vault)]
+fun finalization_one_unit_beyond_idle_capital_is_rejected() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    vault.set_ledger_for_testing(399_999, 600_001);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun finalization_rechecks_the_request_owner_against_the_allow_list() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(PAYOUT, true);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun finalization_rechecks_the_payout_against_the_allow_list() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun finalization_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    env.retire_current_version();
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun finalization_still_works_after_the_queue_is_released() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.owner_releases_queue(&mut vault);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    assert_eq!(vault.total_supply(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = derived_object::EObjectAlreadyExists,
+        location = derived_object,
+    ),
+]
+fun request_id_cannot_be_reused_after_finalization() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 7);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    let _request = env.request(&mut vault, shares, 7);
     abort
 }
