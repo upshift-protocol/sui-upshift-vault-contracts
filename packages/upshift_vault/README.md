@@ -70,7 +70,7 @@ Get `Auth<Registry, Role>` from `registry::auth` and use it in the same PTB. It 
 
 ## Upgrade package
 
-Each published version carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes, vault creation, deposits and redemptions check it; reads do not.
+Each published version carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes, vault creation and every vault operation that changes state check it, including cancellation; reads do not.
 
 Run the following commands from the repository root, using the intended client configuration:
 

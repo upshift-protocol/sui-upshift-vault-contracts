@@ -1829,6 +1829,18 @@ fun named_finalizer_cannot_cancel() {
 }
 
 #[test]
+fun cancellation_works_when_a_finalizer_is_named() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
 fun cancellation_works_while_paused() {
     let (mut env, mut vault, shares) = setup_queue(config());
     let request = env.request(&mut vault, shares, 1);

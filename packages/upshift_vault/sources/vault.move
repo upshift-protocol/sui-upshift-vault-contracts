@@ -1,7 +1,5 @@
 /// Defines single-asset vault state shared by Coin and PAS shares.
 /// Provides accounting, governance, capital movement and queue interfaces.
-
-#[allow(unused_field)]
 module upshift_vault::vault;
 
 use pas::policy::PolicyCap;

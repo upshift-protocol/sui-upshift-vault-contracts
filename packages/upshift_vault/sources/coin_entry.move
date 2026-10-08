@@ -1,5 +1,6 @@
 /// Defines vault creation and user operations for Coin shares.
 /// Returns Coin values and newly created objects for PTB composition.
+/// Sharing and every user operation abort for a PAS vault: its shares never leave as a Coin.
 module upshift_vault::coin_entry;
 
 use sui::{clock::Clock, coin::{Coin, TreasuryCap}, coin_registry::{Currency, MetadataCap}};
@@ -44,7 +45,7 @@ public fun create_vault<Asset, Share>(
 /// Share a newly created Coin vault in the creation PTB.
 /// Aborts for PAS mode; both capability fields must already be attached.
 public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>) {
-    assert!(!vault.is_pas(), EPasVault);
+    assert_coin(&vault);
     vault.share();
 }
 
@@ -107,6 +108,7 @@ public fun deposit_checked<Asset, Share>(
     min_shares_out: u64,
     ctx: &mut TxContext,
 ): Coin<Share> {
+    assert_coin(vault);
     // A Coin deposit is paid by the sender and returns its shares to the same PTB.
     vault
         .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
@@ -121,6 +123,7 @@ public fun redeem_checked<Asset, Share>(
     min_assets_out: u64,
     ctx: &mut TxContext,
 ): Coin<Asset> {
+    assert_coin(vault);
     vault
         .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
         .into_coin(ctx)
@@ -138,6 +141,7 @@ public fun request_withdrawal<Asset, Share>(
     clock: &Clock,
     ctx: &TxContext,
 ): WithdrawalRequest<Share> {
+    assert_coin(vault);
     vault.request_withdrawal(
         registry,
         shares.into_balance(),
@@ -157,5 +161,11 @@ public fun cancel_withdrawal<Asset, Share>(
     request: WithdrawalRequest<Share>,
     ctx: &mut TxContext,
 ): Coin<Share> {
+    assert_coin(vault);
     vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
+}
+
+/// A PAS vault's shares stay in PAS accounts and requests, so no Coin may enter or leave it here.
+fun assert_coin<Asset, Share>(vault: &Vault<Asset, Share>) {
+    assert!(!vault.is_pas(), EPasVault);
 }
