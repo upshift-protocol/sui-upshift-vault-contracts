@@ -209,15 +209,23 @@ public struct MinVersionRaised has copy, drop {
 }
 
 public(package) fun emit_deposited<Asset, Share>(
-    _vault_id: ID,
-    _payer: address,
-    _receiver: address,
-    _assets: u64,
-    _shares: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    payer: address,
+    receiver: address,
+    assets: u64,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(Deposited<Asset, Share> {
+        vault_id,
+        payer,
+        receiver,
+        assets,
+        shares,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_redeemed<Asset, Share>(
@@ -447,4 +455,17 @@ public fun vault_created_for_testing<Asset, Share>(
     share_offset: u64,
 ): VaultCreated<Asset, Share> {
     VaultCreated { vault_id, owner, is_pas, share_offset }
+}
+
+#[test_only]
+public fun deposited_for_testing<Asset, Share>(
+    vault_id: ID,
+    payer: address,
+    receiver: address,
+    assets: u64,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
+): Deposited<Asset, Share> {
+    Deposited { vault_id, payer, receiver, assets, shares, total_assets, total_supply }
 }

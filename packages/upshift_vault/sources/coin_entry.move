@@ -80,13 +80,13 @@ public fun create_vault_and_share<Asset, Share>(
 /// Deposit assets and return shares for PTB composition.
 /// Aborts if paused or outside the minimum, transaction or vault deposit limits.
 public fun deposit<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _payment: Coin<Asset>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Coin<Share> {
-    abort
+    deposit_checked(vault, registry, payment, 0, clock, ctx)
 }
 
 /// Burn shares for a net asset Coin; only available without an attached queue.
@@ -103,14 +103,18 @@ public fun redeem<Asset, Share>(
 
 /// Deposit with the same limits as deposit; aborts below min_shares_out.
 public fun deposit_checked<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _payment: Coin<Asset>,
-    _min_shares_out: u64,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    min_shares_out: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Coin<Share> {
-    abort
+    // A Coin deposit is paid by the sender and returns its shares to the same PTB.
+    let sender = ctx.sender();
+    vault
+        .deposit(registry, payment.into_balance(), sender, sender, min_shares_out, clock)
+        .into_coin(ctx)
 }
 
 /// Redeem with the same limits as redeem; aborts below min_assets_out after fees.

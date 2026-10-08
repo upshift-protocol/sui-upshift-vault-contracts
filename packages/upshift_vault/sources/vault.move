@@ -29,6 +29,8 @@ use upshift_vault::{
 const MAX_BPS: u64 = 10_000;
 const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
+/// A deposit into a vault with no shares outstanding must mint at least this many times the offset.
+const OPENING_SHARES_PER_OFFSET: u64 = 100;
 
 #[error(code = 0)]
 const EDecimalsMismatch: vector<u8> = b"Asset and share currencies must have the same decimals";
@@ -45,6 +47,23 @@ const ECooldownTooLong: vector<u8> = b"Cooldown must not exceed 30 days";
 const EFulfillmentWindowTooLong: vector<u8> = b"Fulfillment window must be zero or at most 90 days";
 #[error(code = 6)]
 const EAllowListNotSupported: vector<u8> = b"Coin shares do not support an allow-list";
+#[error(code = 7)]
+const EPaused: vector<u8> = b"Vault is paused";
+#[error(code = 8)]
+const ENotAllowed: vector<u8> = b"Address is not on the allow-list";
+#[error(code = 9)]
+const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
+#[error(code = 10)]
+const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-transaction maximum";
+#[error(code = 11)]
+const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
+#[error(code = 12)]
+const EBelowOpeningDeposit: vector<u8> =
+    b"A deposit with no shares outstanding must mint at least 100 times the share offset";
+#[error(code = 13)]
+const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
+#[error(code = 14)]
+const EZeroShares: vector<u8> = b"Deposit mints no shares";
 
 // === Types ===
 
@@ -584,16 +603,50 @@ public fun finalize_withdrawal<Asset, Share>(
 
 /// Mint shares for a Balance using current NAV and supply.
 /// Aborts for pause, payer/receiver permissioning, deposit-limit or minimum-output failure.
+/// The Clock is unused: deposits and redemptions do not accrue fees. It stays in the
+/// signature so that a later upgrade can add time-based accounting.
+#[allow(lint(unused_object_with_fields))]
 public(package) fun deposit<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _payment: Balance<Asset>,
-    _payer: address,
-    _receiver: address,
-    _min_shares_out: u64,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Balance<Asset>,
+    payer: address,
+    receiver: address,
+    min_shares_out: u64,
     _clock: &Clock,
 ): Balance<Share> {
-    abort
+    registry.assert_valid_version();
+    assert!(!vault.paused, EPaused);
+    vault.assert_allowed(payer);
+    vault.assert_allowed(receiver);
+    let assets = payment.value();
+    assert!(assets >= vault.min_deposit, EBelowMinDeposit);
+    assert!(assets <= vault.max_deposit_amount, EAboveMaxDeposit);
+    assert!(
+        vault.total_assets() + (assets as u128) <= (vault.deposit_cap as u128),
+        EDepositCapExceeded,
+    );
+    let shares = vault.shares_for(assets);
+    // Supply can be zero while assets remain, so the opening minimum is on minted shares.
+    if (vault.total_supply() == 0) {
+        assert!(shares >= OPENING_SHARES_PER_OFFSET * vault.share_offset, EBelowOpeningDeposit);
+    };
+    // A caller who set a minimum sees the slippage error, including for a zero mint.
+    assert!(shares >= min_shares_out, ESlippageExceeded);
+    assert!(shares > 0, EZeroShares);
+
+    vault.idle.join(payment);
+    let minted = vault.borrow_treasury_cap_mut().mint_balance(shares);
+    events::emit_deposited<Asset, Share>(
+        vault.id.to_inner(),
+        payer,
+        receiver,
+        assets,
+        shares,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
+    minted
 }
 
 /// Burn shares for a net Balance; credit the instant fee to the collectable pool.
@@ -807,8 +860,8 @@ public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: addres
 
 /// Preview shares minted for an asset amount using the current ledger.
 /// Pending: the final frontend/keeper query API.
-public fun preview_deposit<Asset, Share>(_vault: &Vault<Asset, Share>, _assets: u64): u64 {
-    abort
+public fun preview_deposit<Asset, Share>(vault: &Vault<Asset, Share>, assets: u64): u64 {
+    vault.shares_for(assets)
 }
 
 /// Return current gross and net asset estimates; queued gross equals net.
@@ -829,7 +882,6 @@ fun borrow_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): &TreasuryCap
 }
 
 /// Borrow the required TreasuryCap dynamic object field for internal minting and burning.
-#[allow(unused_function)]
 fun borrow_treasury_cap_mut<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
 ): &mut TreasuryCap<Share> {
@@ -855,4 +907,60 @@ fun assert_cooldown(cooldown_ms: u64) {
 /// Zero means a request never expires.
 fun assert_fulfillment_window(window_ms: u64) {
     assert!(window_ms <= MAX_FULFILLMENT_WINDOW_MS, EFulfillmentWindowTooLong);
+}
+
+/// Membership is required only while permissioning is enabled; roles provide no bypass.
+fun assert_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
+    assert!(!vault.allow_list_enabled || vault.is_allowed(addr), ENotAllowed);
+}
+
+/// Convert assets to shares on the current ledger. Every conversion goes through here or
+/// assets_for, so pricing always uses this vault's own offset.
+fun shares_for<Asset, Share>(vault: &Vault<Asset, Share>, assets: u64): u64 {
+    share_math::shares_for_deposit(
+        assets,
+        vault.total_supply(),
+        vault.total_assets(),
+        vault.share_offset,
+    )
+}
+
+// === Test-only state ===
+// Stand-ins for Owner and Operator operations that are still stubs.
+
+#[test_only]
+public fun set_paused_for_testing<Asset, Share>(vault: &mut Vault<Asset, Share>, paused: bool) {
+    vault.paused = paused;
+}
+
+/// Replace idle capital and reported deployed AUM, as capital movements and reports would.
+#[test_only]
+public fun set_ledger_for_testing<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    idle: u64,
+    deployed_aum: u64,
+) {
+    vault.idle.withdraw_all().destroy_for_testing();
+    vault.idle.join(balance::create_for_testing(idle));
+    vault.deployed_aum = deployed_aum;
+}
+
+#[test_only]
+public fun set_allow_list_enabled_for_testing<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    enabled: bool,
+) {
+    vault.allow_list_enabled = enabled;
+}
+
+#[test_only]
+public fun set_allowed_for_testing<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    addr: address,
+    allowed: bool,
+) {
+    if (vault.allow_list.contains(addr)) {
+        vault.allow_list.remove(addr);
+    };
+    vault.allow_list.add(addr, allowed);
 }

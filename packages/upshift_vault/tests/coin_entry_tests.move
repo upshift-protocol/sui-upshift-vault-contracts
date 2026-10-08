@@ -4,7 +4,7 @@ module upshift_vault::coin_entry_tests;
 use std::{u64, unit_test::{assert_eq, destroy}};
 use sui::{
     clock::{Self, Clock},
-    coin::TreasuryCap,
+    coin::{Self, Coin, TreasuryCap},
     coin_registry::{Self, Currency, MetadataCap},
     event,
     test_scenario::{Self as ts, Scenario}
@@ -12,10 +12,11 @@ use sui::{
 use upshift_vault::{
     auth::Auth,
     coin_entry,
-    events::{Self, RoleGranted, VaultCreated},
+    events::{Self, Deposited, RoleGranted, VaultCreated},
     fees,
     registry::{Self, Registry},
     roles::{Self, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
+    share_math,
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
     versioning
@@ -26,12 +27,15 @@ const ADMIN: address = @0xA;
 const OWNER: address = @0xB;
 const OPERATOR: address = @0xC;
 const ALICE: address = @0xD;
+const BOB: address = @0xE;
 
 const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
 const PAR: u128 = 1_000_000;
 /// Smallest share offset a vault may choose.
 const OFFSET: u64 = 1_000;
+/// Fewest shares a deposit may mint while none are outstanding: 100 * OFFSET.
+const OPENING: u64 = 100_000;
 const MS_PER_DAY: u64 = 86_400_000;
 const START_MS: u64 = 1_000;
 
@@ -236,6 +240,32 @@ fun create_with(config: Config) {
 /// Simulate a later package having retired this one.
 fun retire_current_version(env: &mut Env) {
     env.registry.set_min_version_for_testing(versioning::breaking_version!() + 1);
+}
+
+fun deposit(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    amount: u64,
+): Coin<TEST_SHARE> {
+    let payment = coin::mint_for_testing<TEST_ASSET>(amount, env.scenario.ctx());
+    coin_entry::deposit(vault, &env.registry, payment, &env.clock, env.scenario.ctx())
+}
+
+fun deposit_checked(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    amount: u64,
+    min_shares_out: u64,
+): Coin<TEST_SHARE> {
+    let payment = coin::mint_for_testing<TEST_ASSET>(amount, env.scenario.ctx());
+    coin_entry::deposit_checked(
+        vault,
+        &env.registry,
+        payment,
+        min_shares_out,
+        &env.clock,
+        env.scenario.ctx(),
+    )
 }
 
 // === Creation ===
@@ -470,5 +500,326 @@ fun creation_rejects_a_retired_version_even_with_authorization_already_issued() 
     let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
     env.retire_current_version();
     let _vault = env.create_authorized(&auth, treasury, metadata, config());
+    abort
+}
+
+// === Deposit ===
+
+#[test]
+fun vault_accepts_a_deposit_before_it_is_shared() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut vault = env.create(treasury, metadata, config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    let vault_id = object::id(&vault);
+    coin_entry::share_vault(vault);
+
+    env.scenario.next_tx(ALICE);
+    let vault = env.scenario.take_shared_by_id<Vault<TEST_ASSET, TEST_SHARE>>(vault_id);
+    assert_eq!(shares.value(), 1_000_000);
+    assert_eq!(vault.total_supply(), 1_000_000);
+    ts::return_shared(vault);
+    destroy(shares);
+    env.teardown();
+}
+
+#[test]
+fun first_deposit_mints_one_share_per_asset_unit() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    assert_eq!(shares.value(), 1_000_000);
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_supply(), 1_000_000);
+    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(
+        event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::deposited_for_testing(
+                object::id(&vault),
+                ALICE,
+                ALICE,
+                1_000_000,
+                1_000_000,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
+    let (mut env, mut vault) = setup_vault(config());
+    let alice_shares = env.deposit(&mut vault, 1_000_000);
+    // A reported gain of 500,000: one share is now worth about 1.5 asset units.
+    vault.set_ledger_for_testing(1_000_000, 500_000);
+
+    env.scenario.next_tx(BOB);
+    assert_eq!(vault.preview_deposit(300_000), 200_066);
+    let bob_shares = env.deposit(&mut vault, 300_000);
+    assert_eq!(bob_shares.value(), 200_066);
+    assert_eq!(
+        event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::deposited_for_testing(
+                object::id(&vault),
+                BOB,
+                BOB,
+                300_000,
+                200_066,
+                1_800_000,
+                1_200_066,
+            ),
+        ],
+    );
+    destroy(alice_shares);
+    destroy(bob_shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun opening_deposit_of_one_hundred_offsets_succeeds() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, OPENING);
+    assert_eq!(shares.value(), OPENING);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EBelowOpeningDeposit, location = vault)]
+fun opening_deposit_one_unit_short_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _shares = env.deposit(&mut vault, OPENING - 1);
+    abort
+}
+
+#[test]
+fun opening_minimum_counts_minted_shares_when_assets_were_left_behind() {
+    let (mut env, mut vault) = setup_vault(config());
+    // The last holder left 500 behind, so a deposit mints two thirds of its amount.
+    vault.set_ledger_for_testing(500, 0);
+    let shares = env.deposit(&mut vault, 150_000);
+    assert_eq!(shares.value(), OPENING);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EBelowOpeningDeposit, location = vault)]
+fun opening_deposit_above_the_amount_floor_can_still_mint_too_few_shares() {
+    let (mut env, mut vault) = setup_vault(config());
+    vault.set_ledger_for_testing(500, 0);
+    // 149,999 is above 100 * offset, but it mints only 99,999 shares.
+    let _shares = env.deposit(&mut vault, 149_999);
+    abort
+}
+
+#[test]
+fun deposit_at_the_minimum_succeeds() {
+    let mut config = config();
+    config.min_deposit = 150_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 150_000);
+    assert_eq!(shares.value(), 150_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EBelowMinDeposit, location = vault)]
+fun deposit_below_the_minimum_is_rejected() {
+    let mut config = config();
+    config.min_deposit = 150_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let _shares = env.deposit(&mut vault, 149_999);
+    abort
+}
+
+#[test]
+fun deposit_at_the_per_transaction_maximum_succeeds() {
+    let mut config = config();
+    config.max_deposit_amount = 500_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 500_000);
+    assert_eq!(shares.value(), 500_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxDeposit, location = vault)]
+fun deposit_above_the_per_transaction_maximum_is_rejected() {
+    let mut config = config();
+    config.max_deposit_amount = 500_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let _shares = env.deposit(&mut vault, 500_001);
+    abort
+}
+
+#[test]
+fun deposit_that_fills_the_vault_cap_exactly_succeeds() {
+    let mut config = config();
+    config.deposit_cap = 1_000_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let first = env.deposit(&mut vault, 600_000);
+    let second = env.deposit(&mut vault, 400_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    destroy(first);
+    destroy(second);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EDepositCapExceeded, location = vault)]
+fun deposit_one_unit_over_the_vault_cap_is_rejected() {
+    let mut config = config();
+    config.deposit_cap = 1_000_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let _first = env.deposit(&mut vault, 600_000);
+    let _second = env.deposit(&mut vault, 400_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EDepositCapExceeded, location = vault)]
+fun vault_cap_counts_reported_gains_as_well_as_deposits() {
+    let mut config = config();
+    config.deposit_cap = 1_000_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let _first = env.deposit(&mut vault, 600_000);
+    // Deposits total 600,000, but total assets are 900,000 after a reported gain.
+    vault.set_ledger_for_testing(600_000, 300_000);
+    let _second = env.deposit(&mut vault, 100_001);
+    abort
+}
+
+#[test]
+fun checked_deposit_at_its_minimum_output_succeeds() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit_checked(&mut vault, 1_000_000, 1_000_000);
+    assert_eq!(shares.value(), 1_000_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_deposit_below_its_minimum_output_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _shares = env.deposit_checked(&mut vault, 1_000_000, 1_000_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroShares, location = vault)]
+fun deposit_too_small_to_mint_a_share_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _first = env.deposit(&mut vault, 1_000_000);
+    // One share is now worth four asset units.
+    vault.set_ledger_for_testing(1_000_000, 3_000_000);
+    let _shares = env.deposit(&mut vault, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_deposit_that_mints_nothing_reports_slippage_first() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _first = env.deposit(&mut vault, 1_000_000);
+    vault.set_ledger_for_testing(1_000_000, 3_000_000);
+    let _shares = env.deposit_checked(&mut vault, 1, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroShares, location = vault)]
+fun deposit_of_an_empty_coin_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _first = env.deposit(&mut vault, 1_000_000);
+    let _shares = env.deposit(&mut vault, 0);
+    abort
+}
+
+#[test, expected_failure(abort_code = share_math::ESharePriceUndefined, location = share_math)]
+fun deposit_into_a_vault_that_lost_everything_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _first = env.deposit(&mut vault, 1_000_000);
+    // Shares are outstanding but no assets back them, so no price can admit a newcomer.
+    vault.set_ledger_for_testing(0, 0);
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = share_math::EOutputOverflow, location = share_math)]
+fun deposit_whose_share_count_overflows_after_a_deep_loss_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _first = env.deposit(&mut vault, 1_000_000);
+    // One asset unit backs a million shares, so each deposited unit mints a million more.
+    vault.set_ledger_for_testing(1, 0);
+    let _shares = env.deposit(&mut vault, 100_000_000_000_000);
+    abort
+}
+
+#[test]
+fun assets_sent_to_the_vault_address_stay_outside_the_ledger() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    let donation = coin::mint_for_testing<TEST_ASSET>(5_000_000, env.scenario.ctx());
+    transfer::public_transfer(donation, object::id_address(&vault));
+    env.scenario.next_tx(ALICE);
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.share_price(), PAR);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EPaused, location = vault)]
+fun deposit_while_paused_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    vault.set_paused_for_testing(true);
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun deposit_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.retire_current_version();
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    abort
+}
+
+#[test]
+fun listed_payer_deposits_while_the_allow_list_is_enabled() {
+    let (mut env, mut vault) = setup_vault(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    assert!(vault.is_allowed(ALICE));
+    let shares = env.deposit(&mut vault, 1_000_000);
+    assert_eq!(shares.value(), 1_000_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_payer_is_rejected_while_the_allow_list_is_enabled() {
+    let (mut env, mut vault) = setup_vault(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(BOB, true);
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun delisted_payer_is_rejected_while_the_allow_list_is_enabled() {
+    let (mut env, mut vault) = setup_vault(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    vault.set_allowed_for_testing(ALICE, false);
+    let _shares = env.deposit(&mut vault, 1_000_000);
     abort
 }
