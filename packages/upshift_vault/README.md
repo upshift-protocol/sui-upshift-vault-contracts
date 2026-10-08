@@ -1,76 +1,62 @@
 # upshift_vault
 
-Core Sui Move package for Upshift single-asset vaults. It owns the shared protocol Registry, scoped roles/authorization, vault accounting interfaces, fee calculations and withdrawal-request primitives. Each vault's unique share currency is created by the separate [share template](../upshift_share_template/README.md).
+Core Sui Move package for Upshift single-asset vaults: the shared protocol Registry, roles and authorization, vault accounting, fees and withdrawal requests. Each vault's share currency comes from its own copy of the [share template](../upshift_share_template/README.md).
 
-## Implementation status
+## Modules
 
-The core package can be published to create its shared Registry. Lower-level modules are implemented, and a Coin vault can be created, deposited into and instantly redeemed from. The remaining Vault operations are still interface stubs.
-
-| Module | Responsibility | Status |
-|---|---|---|
-| [registry](sources/registry.move) | Shared Registry, protocol-role grants/revocations, authorization issuance and version retirement. | Implemented |
-| [versioning](sources/versioning.move) | Minimum compatibility marker and validity checks. | Implemented |
-| [roles](sources/roles.move) | Typed role membership and two-step Owner handover with a 24-hour acceptance deadline. | Implemented |
-| [auth](sources/auth.move) | Transaction-scoped `Auth<Scope, Role>` values issued after membership checks. | Implemented |
-| [share_math](sources/share_math.move) | NAV, share conversions and pricing using u128 intermediate arithmetic. | Implemented |
-| [fees](sources/fees.move) | FeeParams/FeeState, management/performance/instant fee calculations, accrual state and recipient splits. | Implemented |
-| [timelock](sources/timelock.move) | Scheduled values under typed dynamic-field keys; schedule, execute and cancel helpers. | Implemented |
-| [withdrawal](sources/withdrawal.move) | Derived withdrawal requests, share escrow, immutable timing and object lifecycle helpers. | Implemented |
-| [vault_params](sources/vault_params.move) | Transaction-only VaultParams constructor and package-only reads. | Implemented |
-| [vault](sources/vault.move) | Vault creation, governance, capital movements, user accounting, fee entries and reads. | Coin creation, deposit, instant redemption and state reads implemented; governance, capital movements, fee entries, queue flows, timelock reads and PAS creation are stubs |
-| [coin_entry](sources/coin_entry.move) | Coin-share creation, deposits, redemption and withdrawal-request entry points. | Creation, deposit and instant redemption implemented; withdrawal-request entry points are stubs |
-| [pas_entry](sources/pas_entry.move) | PAS-share entry points and transfer/unlock approvals. | Interface stubs |
-| [events](sources/events.move) | Governance/accounting event types and emitters. | Registry, vault-creation, deposit and redemption emitters implemented; remaining emitters are stubs |
-
-Comments on stubbed functions describe intended behavior. Unused-field and selected unused-type warnings are allowed while those bodies are stubs. Implemented fee and withdrawal helpers do not imply that Vault-level fee charging, queued withdrawals or capital movements are operational.
+| Module | Responsibility |
+|---|---|
+| [registry](sources/registry.move) | Shared Registry, protocol roles and version retirement. |
+| [versioning](sources/versioning.move) | Minimum compatibility marker. |
+| [roles](sources/roles.move) | Role membership and two-step Owner handover. |
+| [auth](sources/auth.move) | Transaction-scoped `Auth<Scope, Role>` values. |
+| [share_math](sources/share_math.move) | NAV, share conversion and pricing. |
+| [fees](sources/fees.move) | Fee parameters, calculations and accrual state. |
+| [timelock](sources/timelock.move) | Scheduled changes. |
+| [withdrawal](sources/withdrawal.move) | Withdrawal requests with escrowed shares. |
+| [vault_params](sources/vault_params.move) | Vault creation inputs. |
+| [vault](sources/vault.move) | Vault state, accounting and administration. |
+| [coin_entry](sources/coin_entry.move) | Entry points for Coin shares. |
+| [pas_entry](sources/pas_entry.move) | Entry points for PAS shares. |
+| [events](sources/events.move) | Event types and emitters. |
 
 ## Coin and PAS shares
 
-Coin and PAS share the same Vault, ledger, fee and withdrawal types. [Move.toml](Move.toml) pins PAS to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`.
-
-PAS entry bodies remain stubs, and revised delivery dates still require stakeholder confirmation.
+Coin and PAS shares use the same Vault, ledger, fee and withdrawal types. [Move.toml](Move.toml) pins PAS to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`.
 
 ### Creating a Coin vault
 
 1. Publish a copy of the [share template](../upshift_share_template/README.md) whose decimals match the deposit asset.
-2. Call `share::create_share`. It shares the share Currency and returns TreasuryCap and MetadataCap with zero supply.
-3. In a later transaction, obtain `Auth<Registry, VaultCreatorRole>` through `registry::auth`, build `VaultParams` with `fees::new_params` and `vault_params::new`, and call `coin_entry::create_vault_and_share`.
+2. Call `share::create_share`. It shares the Currency and returns TreasuryCap and MetadataCap with zero supply.
+3. In a later transaction, get `Auth<Registry, VaultCreatorRole>` from `registry::auth`, build `VaultParams`, and call `coin_entry::create_vault_and_share`.
 
-Step 3 needs its own transaction: `create_share` shares Currency, and an object shared by a transaction is not available to that transaction's later commands. The capabilities stay with their holder in between. Creation aborts with `ENonzeroShareSupply` if any share was minted in that time, so a vault never starts with shares it did not issue.
+Step 3 needs its own transaction, because a Currency shared in one transaction is not available to that transaction's later commands. Creation aborts if any share was minted in between.
 
-The vault's object ID is derived from the Registry ID and the share type, which allows one vault per share type; `vault::derive_address` returns its address. Both capabilities become dynamic object fields of the vault and keep their object IDs. `coin_entry::create_vault` returns the vault unshared so that the same PTB can use it before `coin_entry::share_vault`. An unshared vault cannot outlive its creating transaction.
-
-Creation rejects mismatched asset and share decimals, a share offset other than 1,000, 10,000, 100,000 or 1,000,000, AUM report bounds above 10,000 bps, a cooldown above 30 days, a nonzero fulfillment window above 90 days, and any allow-list input. Coin shares transfer freely, so a Coin vault is permissionless.
+Each share type has one vault, at an ID derived from the Registry ID and the share type. Coin shares transfer freely, so a Coin vault is permissionless and creation rejects allow-list inputs.
 
 ### Deposits and instant redemption
 
-`coin_entry::deposit` and `coin_entry::redeem` take and return Coin values for the transaction sender. The `_checked` variants also abort when the output is below the caller's minimum.
+`coin_entry::deposit` and `coin_entry::redeem` take and return Coin values for the sender. The `_checked` variants also abort when the output is below the caller's minimum.
 
-| Check | Deposit | Instant redemption |
-|---|---|---|
-| Version and pause | aborts when the package version is retired or the vault is paused | same |
-| Limits | `min_deposit <= amount <= max_deposit_amount`; total assets after the deposit at most `deposit_cap` | gross assets, before the fee, at most `max_withdrawal_amount` |
-| Opening | with no shares outstanding, the deposit must mint at least 100 times the share offset | — |
-| Output | aborts when no share would be minted | aborts when no asset would be paid |
-| Liquidity | — | net assets at most idle capital |
-| Queue | — | aborts while a withdrawal queue is attached |
-
-The instant-redemption fee rounds up and stays in the vault as collectable fees, so total assets fall by the gross amount. Deposits and redemptions do not accrue management fees. Assets sent directly to the vault's address are not counted. Pause and queue attachment are checked here, but the operations that set them are still stubs.
+- A deposit must be within `min_deposit` and `max_deposit_amount`, and keep total assets within `deposit_cap`. With no shares outstanding, it must mint at least 100 times the share offset.
+- A redemption is capped on gross assets by `max_withdrawal_amount`, is paid from idle capital, and is unavailable while a withdrawal queue is attached.
+- The instant-redemption fee rounds up and stays in the vault as collectable fees.
+- Both abort while the vault is paused, and when they would mint or pay nothing.
 
 ## Roles and authorization
 
 | Role | Scope | Responsibility |
 |---|---|---|
 | ProtocolAdminRole | Registry | Manage protocol-role assignments. Package upgrades separately require possession of UpgradeCap. |
-| VaultCreatorRole | Registry | Authorize vault creation. Coin vault creation is implemented; PAS creation remains a stub. |
-| OwnerRole | Vault's unique Share type | Intended vault configuration and Operator management. The Owner's entry bodies remain stubs. |
-| OperatorRole | Vault's unique Share type | Intended capital movement and AUM reporting. The Operator's entry bodies remain stubs. |
+| VaultCreatorRole | Registry | Create vaults. |
+| OwnerRole | Vault's unique Share type | Configure the vault and manage Operators. |
+| OperatorRole | Vault's unique Share type | Move capital and report AUM. |
 
 ### Registry administration
 
-Publishing creates one shared Registry and grants only `ProtocolAdminRole` to the publisher. The protocol has no vault Owner. Vault creation requires an explicit `VaultCreatorRole` grant; protocol administration does not imply it. Administrators can grant and revoke either protocol role, but cannot revoke the last protocol administrator. Repeated grants and revocations of absent members leave state unchanged and emit no event.
+Publishing creates one shared Registry and grants `ProtocolAdminRole` to the publisher only. Vault creation needs a separate `VaultCreatorRole` grant. Administrators grant and revoke both protocol roles; the last administrator cannot be revoked.
 
-Obtain `Auth<Registry, ProtocolAdminRole>` through `registry::auth` and use it in the same PTB for role changes. Authorization records membership at issuance: revoking a role prevents new authorization but does not invalidate an already-issued value within that transaction. Both issuance and role mutations check the compatibility version described below. Auth has `drop` only, so it cannot be copied or stored.
+Get `Auth<Registry, Role>` from `registry::auth` and use it in the same PTB. It records membership at issuance, so revoking a role does not invalidate a value already issued in that transaction.
 
 ## Upgrade package
 
@@ -105,7 +91,7 @@ Changing the source marker alone does not update Registry. The call in step 3 wr
 `retire_older_versions` takes no version, capability or authorization, and anyone may call it: publishing a package with a higher marker is the authorization. It raises the minimum to the marker of the package being called, so that package always stays valid. The minimum never decreases, and a retired version cannot be enabled again.
 
 - Anyone can retire earlier code once a higher marker is published. Switch front ends to the new package ID at upgrade time.
-- The newest version cannot be stopped on its own. Fix it with another upgrade. Vault pause is the intended user-operation control, but its entry body is currently a stub.
+- The newest version cannot be stopped on its own. Fix it with another upgrade; vault pause is the control for user operations.
 - Registry neither stores nor checks UpgradeCap; custody stays with its holder.
 
 ## Build and test
@@ -117,6 +103,4 @@ sui move --warnings-are-errors build --path packages/upshift_vault --build-env t
 sui move --warnings-are-errors test --path packages/upshift_vault --build-env testnet
 ```
 
-[tests/](tests/) contains Move unit tests for the implemented modules, including Coin vault creation, deposits and instant redemption. Those tests set pause, queue, allow-list and ledger state through test-only functions, because the Owner and Operator operations are still stubs. Builds also check the stub interfaces' types and dependencies.
-
-External-package authorization/ability checks, real Registry publish/upgrade tests and a local-network Coin vault test are described in [scripts/README.md](../../scripts/README.md).
+[tests/](tests/) contains the Move unit tests. External-package checks and local-network tests are described in [scripts/README.md](../../scripts/README.md).

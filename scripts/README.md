@@ -63,14 +63,11 @@ The repository's source files are not edited by the upgrade test. Its replacemen
 
 ### test_coin_vault.mjs
 
-Uses the [core package](../packages/upshift_vault/README.md) and three copies of the [share template](../packages/upshift_share_template/README.md) on a disposable local network. One template serves as the deposit asset and one as the vault's share. It verifies:
+Publishes the core package and three share templates on a disposable local network, using one template as the deposit asset. It verifies:
 
-1. After `create_share` has run, a separate transaction creates and shares the vault. Both capabilities are the vault's children under their original object IDs, and VaultCreated and the Operator's RoleGranted are emitted.
-2. A deposit mints shares at par to the sender and emits Deposited with the ledger after it.
-3. Redeeming all shares pays the amount net of the instant-redemption fee. The fee rounds up and stays in the vault as collectable fees; Redeemed carries gross, net and fee.
-4. A share currency with supply already minted cannot back a vault: creation aborts with `ENonzeroShareSupply`.
-
-Pause, queue attachment, limits, losses and above-par pricing are covered by the Move unit tests; the operations that produce those states are not implemented yet.
+- Vault creation in a transaction after `create_share`: both capabilities become the vault's children, and VaultCreated and RoleGranted are emitted.
+- A deposit at par and a full instant redemption, including the rounded-up fee left in the vault and the Deposited and Redeemed events.
+- Creation aborts with `ENonzeroShareSupply` for a share currency with supply already minted.
 
 ## Shared local-network helpers
 
