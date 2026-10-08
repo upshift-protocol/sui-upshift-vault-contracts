@@ -12,6 +12,7 @@ use sui::{
     test_scenario::{Self as ts, Scenario}
 };
 use upshift_vault::{
+    aum_limits,
     auth::{Self, Auth},
     coin_entry,
     events::{
@@ -451,8 +452,11 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
     assert_eq!(vault.deposit_cap(), 12);
     assert_eq!(vault.max_deposit_amount(), 13);
     assert_eq!(vault.max_withdrawal_amount(), 14);
-    assert_eq!(vault.aum_increase_limit_bps(), 15);
-    assert_eq!(vault.aum_decrease_limit_bps(), 16);
+    assert_eq!(vault.aum_limits().increase_bps(), 15);
+    assert_eq!(vault.aum_limits().decrease_bps(), 16);
+    assert_eq!(vault.aum_limits().cumulative_increase_bps(), 1_000);
+    assert_eq!(vault.aum_limits().cumulative_decrease_bps(), 500);
+    assert_eq!(vault.aum_limits().window_base(), 0);
     assert_eq!(vault.cooldown_ms(), 17);
     assert_eq!(vault.fulfillment_window_ms(), 18);
     assert_eq!(vault.timelock_delay_ms(), 19);
@@ -566,14 +570,14 @@ fun creation_accepts_a_window_that_never_expires() {
     create_with(config);
 }
 
-#[test, expected_failure(abort_code = vault::EAumLimitAboveFull, location = vault)]
+#[test, expected_failure(abort_code = aum_limits::ELimitAboveFull, location = aum_limits)]
 fun creation_rejects_an_aum_increase_bound_above_full() {
     let mut config = config();
     config.aum_increase_limit_bps = 10_001;
     create_with(config);
 }
 
-#[test, expected_failure(abort_code = vault::EAumLimitAboveFull, location = vault)]
+#[test, expected_failure(abort_code = aum_limits::ELimitAboveFull, location = aum_limits)]
 fun creation_rejects_an_aum_decrease_bound_above_full() {
     let mut config = config();
     config.aum_decrease_limit_bps = 10_001;

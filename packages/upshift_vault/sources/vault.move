@@ -14,6 +14,7 @@ use sui::{
     table::{Self, Table}
 };
 use upshift_vault::{
+    aum_limits::{Self, AumLimits},
     auth::{Self, Auth},
     events,
     fees::{Self, Collector, FeeState},
@@ -33,7 +34,6 @@ use fun dof::borrow_mut as UID.borrow_mut;
 use fun may_finalize as WithdrawalRequest.may_finalize;
 use fun withdrawal::derive_address as ID.derive_withdrawal_address;
 
-const MAX_BPS: u64 = 10_000;
 const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
 /// A deposit into a vault with no shares outstanding must mint at least this many times the offset.
@@ -47,53 +47,51 @@ const ENonzeroShareSupply: vector<u8> = b"Share supply must be zero at vault cre
 const EInvalidShareOffset: vector<u8> =
     b"Share offset must be a power of ten from 1,000 through 1,000,000";
 #[error(code = 3)]
-const EAumLimitAboveFull: vector<u8> = b"AUM report bounds must not exceed 10,000 basis points";
-#[error(code = 4)]
 const ECooldownTooLong: vector<u8> = b"Cooldown must not exceed 30 days";
-#[error(code = 5)]
+#[error(code = 4)]
 const EFulfillmentWindowTooLong: vector<u8> = b"Fulfillment window must be zero or at most 90 days";
-#[error(code = 6)]
+#[error(code = 5)]
 const EAllowListNotSupported: vector<u8> = b"Coin shares do not support an allow-list";
-#[error(code = 7)]
+#[error(code = 6)]
 const EPaused: vector<u8> = b"Vault is paused";
-#[error(code = 8)]
+#[error(code = 7)]
 const ENotAllowed: vector<u8> = b"Address is not on the allow-list";
-#[error(code = 9)]
+#[error(code = 8)]
 const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
-#[error(code = 10)]
+#[error(code = 9)]
 const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-transaction maximum";
-#[error(code = 11)]
+#[error(code = 10)]
 const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
-#[error(code = 12)]
+#[error(code = 11)]
 const EBelowOpeningDeposit: vector<u8> =
     b"A deposit with no shares outstanding must mint at least 100 times the share offset";
-#[error(code = 13)]
+#[error(code = 12)]
 const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
-#[error(code = 14)]
+#[error(code = 13)]
 const EZeroShares: vector<u8> = b"Deposit mints no shares";
-#[error(code = 15)]
+#[error(code = 14)]
 const EZeroAssets: vector<u8> = b"Redemption pays no assets";
-#[error(code = 16)]
+#[error(code = 15)]
 const EQueueAttached: vector<u8> =
     b"Instant redemption is unavailable while a withdrawal queue is attached";
-#[error(code = 17)]
+#[error(code = 16)]
 const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-transaction maximum";
-#[error(code = 18)]
+#[error(code = 17)]
 const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient for the payout";
-#[error(code = 19)]
+#[error(code = 18)]
 const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached queue";
-#[error(code = 20)]
+#[error(code = 19)]
 const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
-#[error(code = 21)]
+#[error(code = 20)]
 const EInvalidPayout: vector<u8> =
     b"Payout must not be the zero, vault, Registry or request address";
-#[error(code = 22)]
+#[error(code = 21)]
 const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
-#[error(code = 23)]
+#[error(code = 22)]
 const ENotFinalizer: vector<u8> = b"Only the request owner or its finalizer may finalize";
-#[error(code = 24)]
+#[error(code = 23)]
 const ENotEligibleYet: vector<u8> = b"Cooldown has not elapsed";
-#[error(code = 25)]
+#[error(code = 24)]
 const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
 
 // === Types ===
@@ -132,8 +130,8 @@ public struct Vault<phantom Asset, phantom Share> has key {
     deposit_cap: u64,
     max_deposit_amount: u64,
     max_withdrawal_amount: u64,
-    aum_increase_limit_bps: u64,
-    aum_decrease_limit_bps: u64,
+    /// Bounds on Operator AUM reports and the state of their 24-hour window.
+    aum_limits: AumLimits,
     paused: bool,
     allow_list_enabled: bool,
     allow_list: Table<address, bool>,
@@ -173,9 +171,9 @@ public(package) fun new_coin<Asset, Share>(
     assert!(treasury_cap.total_supply() == 0, ENonzeroShareSupply);
     let share_offset = params.share_offset();
     assert!(is_valid_share_offset(share_offset), EInvalidShareOffset);
-    assert!(
-        params.aum_increase_limit_bps() <= MAX_BPS && params.aum_decrease_limit_bps() <= MAX_BPS,
-        EAumLimitAboveFull,
+    let aum_limits = aum_limits::new(
+        params.aum_increase_limit_bps(),
+        params.aum_decrease_limit_bps(),
     );
     assert_cooldown(params.cooldown_ms());
     assert_fulfillment_window(params.fulfillment_window_ms());
@@ -220,8 +218,7 @@ public(package) fun new_coin<Asset, Share>(
         deposit_cap: params.deposit_cap(),
         max_deposit_amount: params.max_deposit_amount(),
         max_withdrawal_amount: params.max_withdrawal_amount(),
-        aum_increase_limit_bps: params.aum_increase_limit_bps(),
-        aum_decrease_limit_bps: params.aum_decrease_limit_bps(),
+        aum_limits,
         paused: false,
         allow_list_enabled: false,
         allow_list: table::new(ctx),
@@ -970,12 +967,8 @@ public fun max_withdrawal_amount<Asset, Share>(vault: &Vault<Asset, Share>): u64
     vault.max_withdrawal_amount
 }
 
-public fun aum_increase_limit_bps<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
-    vault.aum_increase_limit_bps
-}
-
-public fun aum_decrease_limit_bps<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
-    vault.aum_decrease_limit_bps
+public fun aum_limits<Asset, Share>(vault: &Vault<Asset, Share>): &AumLimits {
+    &vault.aum_limits
 }
 
 public fun subaccount_count<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
