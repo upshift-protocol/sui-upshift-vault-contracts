@@ -62,7 +62,7 @@ The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. Whi
 | OwnerRole | Vault's unique Share type | Configure the vault and manage Operators. |
 | OperatorRole | Vault's unique Share type | Move capital and report AUM. |
 
-Arrows show who assigns each role:
+Arrows show who assigns each role. Creating a vault sets its Owner and initial Operators.
 
 ```mermaid
 flowchart TB
@@ -82,7 +82,7 @@ flowchart TB
     publisher -- publish --> admin
     admin -- grant / revoke --> admin
     admin -- grant / revoke --> creator
-    creator -- "create vault: set Owner and Operators" --> owner
+    creator -- create vault --> owner
     owner -- grant / revoke --> operator
     owner -- nominate --> nominee
     nominee -- "accept within 24h" --> owner
