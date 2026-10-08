@@ -38,6 +38,9 @@ use upshift_vault::{
     withdrawal::{Self, WithdrawalRequest}
 };
 
+use fun vault::derive_address as Registry.derive_vault_address;
+use fun withdrawal::derive_address as ID.derive_withdrawal_address;
+
 /// Publisher of the core package; also holds VaultCreatorRole.
 const ADMIN: address = @0xA;
 const OWNER: address = @0xB;
@@ -144,8 +147,7 @@ fun build(config: Config): VaultParams {
 fun setup(asset_decimals: u8): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_SHARE>) {
     let mut scenario = ts::begin(@0x0);
     let mut coin_registry = coin_registry::create_coin_data_registry_for_testing(scenario.ctx());
-    let (asset_init, asset_treasury) = coin_registry::new_currency<TEST_ASSET>(
-        &mut coin_registry,
+    let (asset_init, asset_treasury) = coin_registry.new_currency<TEST_ASSET>(
         asset_decimals,
         b"AST".to_string(),
         b"Test Asset".to_string(),
@@ -154,8 +156,7 @@ fun setup(asset_decimals: u8): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_S
         scenario.ctx(),
     );
     let (asset_currency, asset_metadata) = asset_init.finalize_unwrap_for_testing(scenario.ctx());
-    let (share_init, treasury) = coin_registry::new_currency<TEST_SHARE>(
-        &mut coin_registry,
+    let (share_init, treasury) = coin_registry.new_currency<TEST_SHARE>(
         DECIMALS,
         b"SHR".to_string(),
         b"Test Share".to_string(),
@@ -403,7 +404,7 @@ fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
     let (mut env, treasury, metadata) = setup(DECIMALS);
     let (treasury_id, metadata_id) = (object::id(&treasury), object::id(&metadata));
     let vault_id = env.create_and_share(treasury, metadata, config());
-    assert_eq!(vault_id.to_address(), vault::derive_address<TEST_SHARE>(&env.registry));
+    assert_eq!(vault_id.to_address(), env.registry.derive_vault_address<TEST_SHARE>());
     assert_eq!(
         event::events_by_type<VaultCreated<TEST_ASSET, TEST_SHARE>>(),
         vector[events::vault_created_for_testing(vault_id, OWNER, false, OFFSET)],
@@ -1538,7 +1539,7 @@ fun request_escrows_shares_and_counts_them_in_the_queue() {
     let part = shares.split(400_000, env.scenario.ctx());
     let request = env.request(&mut vault, part, 7);
     let vault_id = object::id(&vault);
-    assert_eq!(object::id_address(&request), withdrawal::derive_address(vault_id, ALICE, 7));
+    assert_eq!(object::id_address(&request), vault_id.derive_withdrawal_address(ALICE, 7));
     assert_eq!(request.vault_id(), vault_id);
     assert_eq!(request.owner(), ALICE);
     assert_eq!(request.request_id(), 7);
@@ -1711,7 +1712,7 @@ fun request_paying_the_registry_is_rejected() {
 fun request_paying_its_own_request_object_is_rejected() {
     let (mut env, mut vault, shares) = setup_queue(config());
     // Finalization deletes the request, so nothing could ever withdraw from its address.
-    let payout = withdrawal::derive_address(object::id(&vault), ALICE, 9);
+    let payout = object::id(&vault).derive_withdrawal_address(ALICE, 9);
     let _request = env.request_to(&mut vault, shares, 9, payout, option::none());
     abort
 }

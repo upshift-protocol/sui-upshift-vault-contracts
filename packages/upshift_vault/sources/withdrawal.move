@@ -11,6 +11,9 @@ module upshift_vault::withdrawal;
 
 use sui::{balance::Balance, clock::Clock, derived_object};
 
+use fun derived_object::claim as UID.claim;
+use fun derived_object::derive_address as ID.derive_address;
+
 #[error(code = 0)]
 const ETimingOverflow: vector<u8> = b"Request eligibility or expiry time overflows";
 
@@ -65,7 +68,7 @@ public(package) fun new<Share>(
     };
     let vault_id = vault_uid.to_inner();
     WithdrawalRequest {
-        id: derived_object::claim(vault_uid, RequestKey(owner, request_id)),
+        id: vault_uid.claim(RequestKey(owner, request_id)),
         vault_id,
         owner,
         request_id,
@@ -85,7 +88,7 @@ public fun share<Share>(request: WithdrawalRequest<Share>) {
 
 /// Derive the request address from Vault ID, owner and numeric request ID.
 public fun derive_address(vault_id: ID, owner: address, request_id: u64): address {
-    derived_object::derive_address(vault_id, RequestKey(owner, request_id))
+    vault_id.derive_address(RequestKey(owner, request_id))
 }
 
 /// Delete the request UID and return escrow without burning; callers update vault counters.

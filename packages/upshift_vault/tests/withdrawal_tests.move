@@ -5,6 +5,8 @@ use std::{u64, unit_test::assert_eq};
 use sui::{balance, clock::{Self, Clock}, derived_object, test_scenario as ts};
 use upshift_vault::withdrawal::{Self, WithdrawalRequest};
 
+use fun withdrawal::derive_address as ID.derive_withdrawal_address;
+
 const OWNER: address = @0xA;
 const PAYOUT: address = @0xB;
 const FINALIZER: address = @0xC;
@@ -101,17 +103,17 @@ fun request_address_is_derived_from_vault_owner_and_request_id() {
     let second = new_request(&mut vault_uid, OWNER, 8, 0, 0, &clock);
     // Another owner may use the same numeric ID.
     let other = new_request(&mut vault_uid, PAYOUT, 7, 0, 0, &clock);
-    assert_eq!(object::id_address(&first), withdrawal::derive_address(vault_id, OWNER, 7));
-    assert_eq!(object::id_address(&second), withdrawal::derive_address(vault_id, OWNER, 8));
-    assert_eq!(object::id_address(&other), withdrawal::derive_address(vault_id, PAYOUT, 7));
+    assert_eq!(object::id_address(&first), vault_id.derive_withdrawal_address(OWNER, 7));
+    assert_eq!(object::id_address(&second), vault_id.derive_withdrawal_address(OWNER, 8));
+    assert_eq!(object::id_address(&other), vault_id.derive_withdrawal_address(PAYOUT, 7));
     assert!(object::id(&first) != object::id(&second));
     assert!(object::id(&first) != object::id(&other));
 
     // The same key under another vault derives another address.
-    let other_vault_id = object::id_from_address(@0xFA11);
+    let other_vault_id = @0xFA11.to_id();
     assert!(
-        withdrawal::derive_address(other_vault_id, OWNER, 7)
-            != withdrawal::derive_address(vault_id, OWNER, 7),
+        other_vault_id.derive_withdrawal_address(OWNER, 7)
+            != vault_id.derive_withdrawal_address(OWNER, 7),
     );
     destroy_request(first);
     destroy_request(second);

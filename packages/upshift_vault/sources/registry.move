@@ -10,6 +10,8 @@ use upshift_vault::{
     versioning::{Self, Versioning}
 };
 
+use fun auth::new as Roles.new_auth;
+
 #[error(code = 0)]
 const ELastProtocolAdmin: vector<u8> = b"Cannot revoke the last protocol administrator";
 
@@ -51,7 +53,7 @@ fun init(ctx: &mut TxContext) {
 /// Revocation prevents new Auth values; existing values last for this transaction.
 public fun auth<Role: drop>(registry: &Registry, ctx: &TxContext): Auth<Registry, Role> {
     registry.assert_valid_version();
-    auth::new(&registry.roles, ctx.sender())
+    registry.roles.new_auth(ctx.sender())
 }
 
 /// Aborts if this package's compatibility version has been retired.

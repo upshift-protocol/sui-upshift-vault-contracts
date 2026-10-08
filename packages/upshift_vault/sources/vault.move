@@ -24,6 +24,15 @@ use upshift_vault::{
     withdrawal::{Self, WithdrawalRequest}
 };
 
+use fun auth::new as Roles.new_auth;
+use fun derived_object::claim as UID.claim;
+use fun derived_object::derive_address as ID.derive_address;
+use fun dof::add as UID.add;
+use fun dof::borrow as UID.borrow;
+use fun dof::borrow_mut as UID.borrow_mut;
+use fun may_finalize as WithdrawalRequest.may_finalize;
+use fun withdrawal::derive_address as ID.derive_withdrawal_address;
+
 const MAX_BPS: u64 = 10_000;
 const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
@@ -177,10 +186,10 @@ public(package) fun new_coin<Asset, Share>(
     );
 
     // claim vault id and attach capabilities
-    let mut id = derived_object::claim(registry.uid_mut(), VaultKey<Share>());
+    let mut id = registry.uid_mut().claim(VaultKey<Share>());
     let vault_id = id.to_inner();
-    dof::add(&mut id, TreasuryCapKey(), treasury_cap);
-    dof::add(&mut id, MetadataCapKey(), metadata_cap);
+    id.add(TreasuryCapKey(), treasury_cap);
+    id.add(MetadataCapKey(), metadata_cap);
 
     // emit vault created event and grant operators
     let owner = params.owner();
@@ -255,7 +264,7 @@ public(package) fun share<Asset, Share>(vault: Vault<Asset, Share>) {
 
 /// Derive a vault address from the Registry ID and share type without creating it.
 public fun derive_address<Share>(registry: &Registry): address {
-    derived_object::derive_address(object::id(registry), VaultKey<Share>())
+    object::id(registry).derive_address(VaultKey<Share>())
 }
 
 /// Issue vault-scoped authorization; aborts for a retired version or missing sender role.
@@ -265,7 +274,7 @@ public fun auth<Asset, Share, Role: drop>(
     ctx: &TxContext,
 ): Auth<Share, Role> {
     registry.assert_valid_version();
-    auth::new(&vault.roles, ctx.sender())
+    vault.roles.new_auth(ctx.sender())
 }
 
 // === Governance and configuration ===
@@ -644,7 +653,7 @@ public fun finalize_withdrawal<Asset, Share>(
 ) {
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
-    assert!(may_finalize(&request, ctx.sender()), ENotFinalizer);
+    assert!(request.may_finalize(ctx.sender()), ENotFinalizer);
     let now_ms = clock.timestamp_ms();
     assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
@@ -787,7 +796,7 @@ public(package) fun request_withdrawal<Asset, Share>(
     assert!(
         payout != @0x0 && payout != vault.id.to_address() &&
         payout != object::id_address(registry) &&
-        payout != withdrawal::derive_address(vault.id.to_inner(), owner, request_id),
+        payout != vault.id.to_inner().derive_withdrawal_address(owner, request_id),
         EInvalidPayout,
     );
     assert!(vault.assets_for(escrowed) <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);
@@ -1035,19 +1044,19 @@ public fun preview_redemption<Asset, Share>(
 
 /// Borrow the required TreasuryCap dynamic object field for internal supply reads.
 fun borrow_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): &TreasuryCap<Share> {
-    dof::borrow(&vault.id, TreasuryCapKey())
+    vault.id.borrow(TreasuryCapKey())
 }
 
 /// Borrow the required TreasuryCap dynamic object field for internal minting and burning.
 fun borrow_treasury_cap_mut<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
 ): &mut TreasuryCap<Share> {
-    dof::borrow_mut(&mut vault.id, TreasuryCapKey())
+    vault.id.borrow_mut(TreasuryCapKey())
 }
 
 /// Keep MetadataCap authorization internal, including immutable references.
 fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap<Share> {
-    dof::borrow(&vault.id, MetadataCapKey())
+    vault.id.borrow(MetadataCapKey())
 }
 
 // === Private helpers ===
