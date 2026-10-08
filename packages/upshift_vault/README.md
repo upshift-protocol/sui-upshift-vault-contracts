@@ -43,6 +43,16 @@ Each share type has one vault, at an ID derived from the Registry ID and the sha
 - The instant-redemption fee rounds up and stays in the vault as collectable fees.
 - Both abort while the vault is paused, and when they would mint or pay nothing.
 
+### Queued withdrawals
+
+The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. While it is attached, instant redemption is off and holders withdraw through requests.
+
+1. `coin_entry::request_withdrawal` escrows shares in a `WithdrawalRequest`. Share it in the same PTB with `withdrawal::share`.
+2. After the cooldown and before the request expires, `vault::finalize_withdrawal` burns the shares and sends assets at the current price, without a fee, to the payout's address balance. The request owner or its named finalizer may call it; anyone may when no finalizer is named.
+3. The request owner can take the shares back at any time with `coin_entry::cancel_withdrawal`.
+
+`vault::pause` blocks deposits, instant redemption, new requests and finalization. Cancellation stays available. Owner calls take an `Auth<Share, OwnerRole>` from `vault::auth`.
+
 ## Roles and authorization
 
 | Role | Scope | Responsibility |

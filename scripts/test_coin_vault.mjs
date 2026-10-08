@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Create a Coin vault on an isolated local Sui network, then deposit into it and redeem.
+// Create a Coin vault on an isolated local Sui network, then deposit, redeem and queue withdrawals.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { ROOT, copyPackage, created, withLocalNetwork } from "./lib/sui_localnet.mjs";
@@ -85,7 +85,8 @@ async function verifyCoinVault({ client, reject, temporary }) {
     "--move-call", `${core}::vault_params::new`,
     `@${sender}`, `vector[@${sender}]`, String(SHARE_OFFSET),
     "0", U64_MAX, U64_MAX, U64_MAX, "1000", "500", "false", "vector[]",
-    "86400000", "604800000", "172800000", "fees",
+    // No cooldown, so a request can be finalized within this run.
+    "0", "604800000", "172800000", "fees",
     "--assign", "params",
     "--move-call", `${core}::registry::auth<${core}::roles::VaultCreatorRole>`,
     `@${registryId}`, "--assign", "authorization",
@@ -126,13 +127,20 @@ async function verifyCoinVault({ client, reject, temporary }) {
   assert.equal(BigInt(empty.fee_state.high_watermark), 1_000_000_000n);
   console.log("PASS Coin vault creation: shared vault, capabilities attached, events");
 
-  const payment = await mint(asset, DEPOSIT);
-  const deposited = await client(
+  const depositOf = (payment) => [
     "ptb", "--move-call", `${core}::coin_entry::deposit${types}`,
     `@${vaultId}`, `@${registryId}`, `@${payment}`, "--assign", "shares",
     "--transfer-objects", "[shares]", `@${sender}`,
     "--gas-budget", GAS_BUDGET, "--json",
-  );
+  ];
+  const redeemOf = (coin) => [
+    "ptb", "--move-call", `${core}::coin_entry::redeem${types}`,
+    `@${vaultId}`, `@${registryId}`, `@${coin}`, "--assign", "assets",
+    "--transfer-objects", "[assets]", `@${sender}`,
+    "--gas-budget", GAS_BUDGET, "--json",
+  ];
+
+  const deposited = await client(...depositOf(await mint(asset, DEPOSIT)));
   const shares = created(deposited, `0x2::coin::Coin<${share.type}>`).objectId;
   assert.equal(await balance(shares), DEPOSIT);
   assert.deepEqual(emitted(deposited, core, "Deposited"), [{
@@ -145,12 +153,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
 
   // The instant fee rounds up; it stays in the vault as collectable fees.
   const fee = (DEPOSIT * INSTANT_FEE_BPS + 9_999n) / 10_000n;
-  const redeemed = await client(
-    "ptb", "--move-call", `${core}::coin_entry::redeem${types}`,
-    `@${vaultId}`, `@${registryId}`, `@${shares}`, "--assign", "assets",
-    "--transfer-objects", "[assets]", `@${sender}`,
-    "--gas-budget", GAS_BUDGET, "--json",
-  );
+  const redeemed = await client(...redeemOf(shares));
   const assets = created(redeemed, `0x2::coin::Coin<${asset.type}>`).objectId;
   assert.equal(await balance(assets), DEPOSIT - fee);
   assert.deepEqual(emitted(redeemed, core, "Redeemed"), [{
@@ -163,6 +166,104 @@ async function verifyCoinVault({ client, reject, temporary }) {
   assert.equal(BigInt(drained.idle), fee);
   assert.equal(BigInt(drained.total_collectable_fees), fee);
   console.log("PASS Coin instant redemption: shares burned, net assets paid, fee retained");
+
+  // The Owner attaches the queue. From then on withdrawals go through requests.
+  const asOwner = (name) => client(
+    "ptb", "--move-call",
+    `${core}::vault::auth<${asset.type},${share.type},${core}::roles::OwnerRole>`,
+    `@${vaultId}`, `@${registryId}`, "--assign", "authorization",
+    "--move-call", `${core}::vault::${name}${types}`,
+    `@${vaultId}`, `@${registryId}`, "authorization",
+    "--gas-budget", GAS_BUDGET, "--json",
+  );
+  assert.equal(emitted(await asOwner("attach_withdrawal_queue"), core, "QueueAttached").length, 1);
+  const queued = created(
+    await client(...depositOf(await mint(asset, DEPOSIT))), `0x2::coin::Coin<${share.type}>`,
+  ).objectId;
+  await reject("vault::EQueueAttached", ...redeemOf(queued));
+
+  // The payout address is neither the request owner nor the address that finalizes.
+  const payout = `0x${"0".repeat(61)}b0b`;
+  const request = async (requestId, amount) => {
+    const requested = await client(
+      "ptb", "--split-coins", `@${queued}`, `[${amount}]`, "--assign", "part",
+      "--move-call", `${core}::coin_entry::request_withdrawal${types}`,
+      `@${vaultId}`, `@${registryId}`, "part", String(requestId), `@${payout}`, "none", CLOCK,
+      "--assign", "request",
+      "--move-call", `${core}::withdrawal::share<${share.type}>`, "request",
+      "--gas-budget", GAS_BUDGET, "--json",
+    );
+    const object = created(requested, `${core}::withdrawal::WithdrawalRequest<${share.type}>`);
+    assert("Shared" in object.owner);
+    const events = emitted(requested, core, "WithdrawalRequested");
+    assert.equal(events.length, 1, JSON.stringify(events));
+    assert.equal(events[0].request_id, object.objectId);
+    assert.equal(events[0].owner_request_id, String(requestId));
+    assert.equal(events[0].owner, sender);
+    assert.equal(events[0].payout, payout);
+    assert.equal(events[0].finalizer, null);
+    assert.equal(events[0].shares, String(amount));
+    return object.objectId;
+  };
+  const first = await request(1, 400_000n);
+  const second = await request(2, 250_000n);
+  const pending = await vault();
+  assert.equal(BigInt(pending.pending_requests), 2n);
+  assert.equal(BigInt(pending.pending_shares), 650_000n);
+  console.log("PASS Withdrawal queue: attach turns instant redemption off, requests escrow shares");
+
+  // Anyone may finalize a request that names no finalizer; use an address with no role.
+  const known = JSON.stringify(await client("addresses")).match(/0x[0-9a-f]{64}/g) ?? [];
+  const outsider = known.find((address) => address !== sender);
+  assert(outsider, "Genesis keystore has no second address");
+  const finalizeOf = (requestId) => [
+    "call", "--package", core, "--module", "vault", "--function", "finalize_withdrawal",
+    "--type-args", asset.type, share.type,
+    "--args", vaultId, registryId, requestId, "0x6",
+    "--sender", outsider, "--gas-budget", GAS_BUDGET,
+  ];
+  assert.equal(emitted(await asOwner("pause"), core, "Paused").length, 1);
+  await reject("vault::EPaused", ...depositOf(await mint(asset, DEPOSIT)));
+  await reject("vault::EPaused", ...finalizeOf(first));
+  assert.equal(emitted(await asOwner("unpause"), core, "Unpaused").length, 1);
+  console.log("PASS Pause: deposits and finalization rejected until the Owner unpauses");
+
+  // The request survived the rejected attempt. The price is par, so 400,000 shares pay 400,000.
+  const finalized = await client(...finalizeOf(first));
+  assert.equal(finalized.transaction.data.sender, outsider);
+  assert.deepEqual(emitted(finalized, core, "WithdrawalFinalized"), [{
+    vault_id: vaultId, request_id: first, owner: sender, payout,
+    shares: "400000", assets: "400000", total_assets: "600000", total_supply: "600000",
+  }]);
+  // The payout arrives in the address balance; no Coin object is created.
+  assert.deepEqual(
+    finalized.balanceChanges
+      .filter((change) => change.coinType === asset.type)
+      .map((change) => [change.owner.AddressOwner, change.amount]),
+    [[payout, "400000"]],
+  );
+  assert(!finalized.objectChanges.some((change) => change.type === "created"));
+  const [held] = (await client("balance", payout))[0];
+  assert.equal(held.balance.coinType, asset.type);
+  assert.equal(held.balance.addressBalance, "400000");
+  assert.deepEqual(held.coins, []);
+
+  const cancelled = await client(
+    "ptb", "--move-call", `${core}::coin_entry::cancel_withdrawal${types}`,
+    `@${vaultId}`, `@${registryId}`, `@${second}`, "--assign", "returned",
+    "--transfer-objects", "[returned]", `@${sender}`,
+    "--gas-budget", GAS_BUDGET, "--json",
+  );
+  const returned = created(cancelled, `0x2::coin::Coin<${share.type}>`).objectId;
+  assert.equal(await balance(returned), 250_000n);
+  assert.deepEqual(emitted(cancelled, core, "WithdrawalCancelled"), [{
+    vault_id: vaultId, request_id: second, owner: sender,
+    shares: "250000", total_assets: "600000", total_supply: "600000",
+  }]);
+  const settled = await vault();
+  assert.equal(BigInt(settled.pending_requests), 0n);
+  assert.equal(BigInt(settled.pending_shares), 0n);
+  console.log("PASS Queued withdrawal: a third party finalizes to the payout, the owner cancels");
 
   // Capabilities sit with their holder between create_share and vault creation.
   // Shares minted in that gap make creation abort.
