@@ -3,6 +3,7 @@ module upshift_vault::coin_entry_tests;
 
 use std::{u64, unit_test::{assert_eq, destroy}};
 use sui::{
+    balance,
     clock::{Self, Clock},
     coin::{Self, Coin, TreasuryCap},
     coin_registry::{Self, Currency, MetadataCap},
@@ -722,6 +723,22 @@ fun vault_cap_counts_reported_gains_as_well_as_deposits() {
 }
 
 #[test]
+fun deposit_that_fills_the_vault_cap_after_reported_gains_succeeds() {
+    let mut config = config();
+    config.deposit_cap = 1_000_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let first = env.deposit(&mut vault, 600_000);
+    // The reported gain is counted once: 900,000 of the 1,000,000 cap is used.
+    vault.set_ledger_for_testing(600_000, 300_000);
+    let second = env.deposit(&mut vault, 100_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    destroy(first);
+    destroy(second);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
 fun checked_deposit_at_its_minimum_output_succeeds() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit_checked(&mut vault, 1_000_000, 1_000_000);
@@ -846,6 +863,47 @@ fun delisted_payer_is_rejected_while_the_allow_list_is_enabled() {
     vault.set_allowed_for_testing(ALICE, false);
     let _shares = env.deposit(&mut vault, 1_000_000);
     abort
+}
+
+// The Coin entry points pass the sender as both payer and receiver. PAS entry points will
+// pass two addresses, so the second check is exercised by calling the vault directly.
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_receiver_is_rejected_even_when_the_payer_is_listed() {
+    let (env, mut vault) = setup_vault(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
+    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
+    abort
+}
+
+#[test]
+fun deposit_for_another_listed_receiver_reports_payer_and_receiver() {
+    let (env, mut vault) = setup_vault(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    vault.set_allowed_for_testing(BOB, true);
+    let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
+    let shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
+    assert_eq!(shares.value(), 1_000_000);
+    assert_eq!(
+        event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::deposited_for_testing(
+                object::id(&vault),
+                ALICE,
+                BOB,
+                1_000_000,
+                1_000_000,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
 }
 
 // === Redeem ===
@@ -1002,6 +1060,26 @@ fun redemption_one_unit_beyond_idle_capital_is_rejected() {
     abort
 }
 
+#[test]
+fun idle_capital_needs_to_cover_the_net_payout_not_the_gross_amount() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    // Gross is 400,000 and the fee 2,000: idle covers the 398,000 payout exactly.
+    vault.set_ledger_for_testing(398_000, 602_000);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, part);
+    assert_eq!(assets.value(), 398_000);
+    assert_eq!(vault.idle_assets(), 0);
+    assert_eq!(vault.total_collectable_fees(), 2_000);
+    assert_eq!(vault.total_assets(), 600_000);
+    destroy(shares);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
 #[test, expected_failure(abort_code = vault::EQueueAttached, location = vault)]
 fun instant_redemption_is_rejected_while_a_queue_is_attached() {
     let (mut env, mut vault) = setup_vault(config());
@@ -1036,6 +1114,46 @@ fun unlisted_holder_is_rejected_while_the_allow_list_is_enabled() {
     vault.set_allow_list_enabled_for_testing(true);
     let _assets = env.redeem(&mut vault, shares);
     abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_recipient_is_rejected_even_when_the_holder_is_listed() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0, &env.clock);
+    abort
+}
+
+#[test]
+fun redemption_to_another_listed_recipient_reports_holder_and_recipient() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    vault.set_allowed_for_testing(BOB, true);
+    let assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0, &env.clock);
+    assert_eq!(assets.value(), 1_000_000);
+    assert_eq!(
+        event::events_by_type<Redeemed<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::redeemed_for_testing(
+                object::id(&vault),
+                ALICE,
+                BOB,
+                1_000_000,
+                1_000_000,
+                1_000_000,
+                0,
+                0,
+                0,
+            ),
+        ],
+    );
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
 }
 
 #[test, expected_failure(abort_code = vault::EZeroAssets, location = vault)]
