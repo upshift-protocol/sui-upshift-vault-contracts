@@ -17,6 +17,8 @@ use upshift_vault::{
     coin_entry,
     events::{
         Self,
+        AumUpdated,
+        ConfigUpdated,
         Deposited,
         OperatorDeposited,
         OperatorWithdrew,
@@ -454,6 +456,13 @@ fun setup_deployed(deployed: u64): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
     env.owner_registers(&mut vault, SUBACCOUNT);
     env.operator_deploys(&mut vault, SUBACCOUNT, deployed);
     (env, vault)
+}
+
+/// The Operator reports deployed AUM at the current test time; ALICE is the next sender.
+fun operator_reports(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, deployed_aum: u64) {
+    let auth = env.operator_auth(vault);
+    vault.operator_update_aum(&env.registry, &auth, deployed_aum, &env.clock);
+    env.scenario.next_tx(ALICE);
 }
 
 // === Creation ===
@@ -2768,5 +2777,337 @@ fun return_through_a_retired_version_is_rejected() {
     let payment = coin::mint_for_testing<TEST_ASSET>(1, env.scenario.ctx());
     env.retire_current_version();
     vault.operator_deposit(&env.registry, payment, &auth, SUBACCOUNT);
+    abort
+}
+
+#[test]
+fun return_of_a_reported_gain_stops_principal_at_zero() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    env.operator_reports(&mut vault, 660_000);
+    let auth = env.operator_auth(&vault);
+    let payment = coin::mint_for_testing<TEST_ASSET>(660_000, env.scenario.ctx());
+    vault.operator_deposit(&env.registry, payment, &auth, SUBACCOUNT);
+
+    assert_eq!(vault.idle_assets(), 1_060_000);
+    assert_eq!(vault.deployed_aum(), 0);
+    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 0);
+    assert_eq!(vault.deployed_principal(), 0);
+    assert_eq!(
+        event::events_by_type<OperatorDeposited<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::operator_deposited_for_testing(
+                object::id(&vault),
+                SUBACCOUNT,
+                660_000,
+                0,
+                0,
+                1_060_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+// === AUM report ===
+
+#[test]
+fun report_of_a_gain_raises_deployed_aum_and_the_price_but_not_principal() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    let auth = env.operator_auth(&vault);
+    // Exactly the +10% bound of the 500,000 deployed.
+    vault.operator_update_aum(&env.registry, &auth, 550_000, &env.clock);
+
+    assert_eq!(vault.deployed_aum(), 550_000);
+    assert_eq!(vault.idle_assets(), 500_000);
+    assert_eq!(vault.total_assets(), 1_050_000);
+    assert_eq!(vault.share_price(), 1_049_950);
+    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 500_000);
+    assert_eq!(vault.deployed_principal(), 500_000);
+    assert_eq!(
+        event::events_by_type<AumUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::aum_updated_for_testing(
+                object::id(&vault),
+                500_000,
+                550_000,
+                1_050_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun report_of_a_loss_lowers_deployed_aum_and_the_price() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    // Exactly the -5% bound of the 500,000 deployed.
+    env.operator_reports(&mut vault, 475_000);
+    assert_eq!(vault.deployed_aum(), 475_000);
+    assert_eq!(vault.total_assets(), 975_000);
+    assert_eq!(vault.share_price(), 975_000);
+    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 500_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = aum_limits::EChangeAboveLimit, location = aum_limits)]
+fun report_one_unit_above_the_increase_bound_is_rejected() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = aum_limits::EChangeAboveLimit, location = aum_limits)]
+fun report_one_unit_below_the_decrease_bound_is_rejected() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 474_999);
+    abort
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun reports_within_24_hours_share_one_cumulative_budget() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    env.advance_to(MS_PER_DAY - 1);
+    env.operator_reports(&mut vault, 550_001);
+    abort
+}
+
+#[test]
+fun report_24_hours_later_gets_a_new_cumulative_budget() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    env.advance_to(MS_PER_DAY);
+    env.operator_reports(&mut vault, 605_000);
+    assert_eq!(vault.deployed_aum(), 605_000);
+    assert_eq!(vault.aum_limits().window_start_ms(), START_MS + MS_PER_DAY);
+    assert_eq!(vault.aum_limits().window_base(), 550_000);
+    assert_eq!(vault.aum_limits().window_increase(), 55_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun deployment_does_not_reopen_the_cumulative_window() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    // Deployed AUM is now 950,000, but the window still measures from 500,000.
+    env.operator_deploys(&mut vault, SUBACCOUNT, 400_000);
+    env.operator_reports(&mut vault, 950_001);
+    abort
+}
+
+#[test]
+fun report_from_no_deployed_aum_is_unbounded() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.operator_reports(&mut vault, 5_000_000);
+    assert_eq!(vault.deployed_aum(), 5_000_000);
+    assert_eq!(vault.total_assets(), 5_000_000);
+    assert_eq!(vault.aum_limits().window_base(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun unchanged_report_still_emits_an_event() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    let auth = env.operator_auth(&vault);
+    vault.operator_update_aum(&env.registry, &auth, 500_000, &env.clock);
+    assert_eq!(vault.deployed_aum(), 500_000);
+    assert_eq!(
+        event::events_by_type<AumUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::aum_updated_for_testing(
+                object::id(&vault),
+                500_000,
+                500_000,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAumIncreaseWhilePaused, location = vault)]
+fun report_of_a_gain_is_rejected_while_paused() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.owner_pauses(&mut vault);
+    env.operator_reports(&mut vault, 500_001);
+    abort
+}
+
+#[test]
+fun report_of_a_loss_or_no_change_works_while_paused() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.owner_pauses(&mut vault);
+    env.operator_reports(&mut vault, 500_000);
+    env.operator_reports(&mut vault, 499_999);
+    assert_eq!(vault.deployed_aum(), 499_999);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun report_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    let auth = env.operator_auth(&vault);
+    env.retire_current_version();
+    vault.operator_update_aum(&env.registry, &auth, 500_000, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ESubaccountHasPrincipal, location = vault)]
+fun subaccount_written_down_to_nothing_still_cannot_be_deregistered() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_limits(&env.registry, &auth, 10_000, 10_000);
+    vault.set_aum_cumulative_limits(&env.registry, &auth, 10_000, 10_000);
+    env.operator_reports(&mut vault, 0);
+    assert_eq!(vault.deployed_aum(), 0);
+    // The loss left 600,000 of principal that no return can repay any more.
+    let auth = env.owner_auth(&vault);
+    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
+    abort
+}
+
+#[test, expected_failure(arithmetic_error, location = vault)]
+fun deployment_that_would_overflow_deployed_aum_aborts() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    // A report from zero is unbounded, so deployed AUM can sit at the largest value.
+    env.operator_reports(&mut vault, u64::max_value!());
+    env.operator_deploys(&mut vault, SUBACCOUNT, 1);
+    abort
+}
+
+// === AUM limit settings ===
+
+#[test]
+fun owner_sets_report_limits_with_one_event_and_keeps_the_window() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_limits(&env.registry, &auth, 2_000, 1_500);
+
+    assert_eq!(vault.aum_limits().increase_bps(), 2_000);
+    assert_eq!(vault.aum_limits().decrease_bps(), 1_500);
+    assert_eq!(vault.aum_limits().cumulative_increase_bps(), 1_000);
+    assert_eq!(vault.aum_limits().cumulative_decrease_bps(), 500);
+    assert_eq!(vault.aum_limits().window_base(), 500_000);
+    assert_eq!(vault.aum_limits().window_increase(), 50_000);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"set_aum_limits".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_unchanged_report_limits_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_limits(&env.registry, &auth, 1_000, 500);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_sets_cumulative_limits_with_one_event_and_closes_the_window() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_cumulative_limits(&env.registry, &auth, 3_000, 2_500);
+
+    assert_eq!(vault.aum_limits().cumulative_increase_bps(), 3_000);
+    assert_eq!(vault.aum_limits().cumulative_decrease_bps(), 2_500);
+    assert_eq!(vault.aum_limits().increase_bps(), 1_000);
+    assert_eq!(vault.aum_limits().decrease_bps(), 500);
+    assert_eq!(vault.aum_limits().window_base(), 0);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"set_aum_cumulative_limits".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_cumulative_limits_reopens_an_exhausted_window() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_cumulative_limits(&env.registry, &auth, 1_000, 500);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    // Within the same 24 hours the next report starts a window from 550,000.
+    env.operator_reports(&mut vault, 605_000);
+    assert_eq!(vault.deployed_aum(), 605_000);
+    assert_eq!(vault.aum_limits().window_base(), 550_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = aum_limits::ELimitAboveFull, location = aum_limits)]
+fun report_limit_above_full_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_limits(&env.registry, &auth, 10_001, 500);
+    abort
+}
+
+#[test, expected_failure(abort_code = aum_limits::ELimitAboveFull, location = aum_limits)]
+fun cumulative_limit_above_full_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_aum_cumulative_limits(&env.registry, &auth, 1_000, 10_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun setting_report_limits_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.set_aum_limits(&env.registry, &auth, 2_000, 1_500);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun setting_cumulative_limits_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.set_aum_cumulative_limits(&env.registry, &auth, 2_000, 1_500);
     abort
 }

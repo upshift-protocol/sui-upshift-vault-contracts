@@ -104,6 +104,8 @@ const ESubaccountNotRegistered: vector<u8> = b"Subaccount is not registered";
 const EZeroAmount: vector<u8> = b"Amount must not be zero";
 #[error(code = 29)]
 const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; report the gain first";
+#[error(code = 30)]
+const EAumIncreaseWhilePaused: vector<u8> = b"Deployed AUM cannot be increased while paused";
 
 // === Types ===
 
@@ -411,16 +413,39 @@ public fun set_min_deposit<Asset, Share>(
     abort
 }
 
-/// Set per-report AUM bounds in basis points; each must be at most 10,000.
-/// Pending: default bounds, cumulative limits and paused-report direction rules.
+/// Set the per-report AUM bounds in basis points; each must be at most 10,000.
+/// The cumulative window keeps running. Unchanged bounds emit no event.
 public fun set_aum_limits<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _increase_bps: u64,
-    _decrease_bps: u64,
+    increase_bps: u64,
+    decrease_bps: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.aum_limits.set_report_limits(increase_bps, decrease_bps)) {
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"set_aum_limits".to_string(),
+        );
+    };
+}
+
+/// Set the cumulative AUM bounds of the 24-hour window in basis points; each at most 10,000.
+/// Closes the current window even for unchanged bounds, so the next report opens a new one.
+public fun set_aum_cumulative_limits<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+    increase_bps: u64,
+    decrease_bps: u64,
+) {
+    registry.assert_valid_version();
+    vault.aum_limits.set_cumulative_limits(increase_bps, decrease_bps);
+    events::emit_config_updated<Asset, Share>(
+        vault.id.to_inner(),
+        b"set_aum_cumulative_limits".to_string(),
+    );
 }
 
 /// Set the cooldown in milliseconds for new requests; existing timing stays fixed.
@@ -598,16 +623,29 @@ public fun operator_deposit<Asset, Share>(
     );
 }
 
-/// Replace aggregate deployed AUM; aborts outside the per-report bounds.
-/// Pending: cumulative limits, zero-baseline handling and reports while paused.
+/// Replace aggregate deployed AUM with the Operator's report; principal is unchanged.
+/// Aborts above the per-report or cumulative bounds, and for an increase while paused.
+/// A report from zero or one that repeats the current value is not bounded.
 public fun operator_update_aum<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OperatorRole>,
-    _new_deployed_aum: u64,
-    _clock: &Clock,
+    new_deployed_aum: u64,
+    clock: &Clock,
 ) {
-    abort
+    registry.assert_valid_version();
+    let previous = vault.deployed_aum;
+    assert!(!vault.paused || new_deployed_aum <= previous, EAumIncreaseWhilePaused);
+    vault.aum_limits.record_report(previous, new_deployed_aum, clock.timestamp_ms());
+
+    vault.deployed_aum = new_deployed_aum;
+    events::emit_aum_updated<Asset, Share>(
+        vault.id.to_inner(),
+        previous,
+        new_deployed_aum,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
 // === Fees and timelocks ===

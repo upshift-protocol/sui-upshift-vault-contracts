@@ -367,13 +367,19 @@ public(package) fun emit_operator_deposited<Asset, Share>(
 }
 
 public(package) fun emit_aum_updated<Asset, Share>(
-    _vault_id: ID,
-    _previous_deployed_aum: u64,
-    _new_deployed_aum: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    previous_deployed_aum: u64,
+    new_deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(AumUpdated<Asset, Share> {
+        vault_id,
+        previous_deployed_aum,
+        new_deployed_aum,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_management_fee_charged<Asset, Share>(
@@ -407,8 +413,8 @@ public(package) fun emit_fees_collected<Asset, Share>(
     abort
 }
 
-public(package) fun emit_config_updated<Asset, Share>(_vault_id: ID, _action: String) {
-    abort
+public(package) fun emit_config_updated<Asset, Share>(vault_id: ID, action: String) {
+    event::emit(ConfigUpdated<Asset, Share> { vault_id, action });
 }
 
 public(package) fun emit_paused<Asset, Share>(vault_id: ID) {
@@ -611,6 +617,25 @@ public fun operator_deposited_for_testing<Asset, Share>(
         total_assets,
         total_supply,
     }
+}
+
+#[test_only]
+public fun aum_updated_for_testing<Asset, Share>(
+    vault_id: ID,
+    previous_deployed_aum: u64,
+    new_deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+): AumUpdated<Asset, Share> {
+    AumUpdated { vault_id, previous_deployed_aum, new_deployed_aum, total_assets, total_supply }
+}
+
+#[test_only]
+public fun config_updated_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+): ConfigUpdated<Asset, Share> {
+    ConfigUpdated { vault_id, action }
 }
 
 #[test_only]
