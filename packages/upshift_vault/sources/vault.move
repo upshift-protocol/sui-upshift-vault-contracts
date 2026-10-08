@@ -1029,7 +1029,6 @@ public fun preview_deposit<Asset, Share>(vault: &Vault<Asset, Share>, assets: u6
 }
 
 /// Return current gross and net asset estimates; queued gross equals net.
-/// Pending: the final frontend/keeper query API.
 public fun preview_redemption<Asset, Share>(
     vault: &Vault<Asset, Share>,
     shares: u64,
