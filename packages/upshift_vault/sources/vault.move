@@ -78,7 +78,8 @@ const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached que
 #[error(code = 20)]
 const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
 #[error(code = 21)]
-const EInvalidPayout: vector<u8> = b"Payout must not be the zero, vault or Registry address";
+const EInvalidPayout: vector<u8> =
+    b"Payout must not be the zero, vault, Registry or request address";
 #[error(code = 22)]
 const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
 #[error(code = 23)]
@@ -327,7 +328,7 @@ public fun pause<Asset, Share>(
     _auth: &Auth<Share, OwnerRole>,
 ) {
     registry.assert_valid_version();
-    if (vault.paused != true) {
+    if (!vault.paused) {
         vault.paused = true;
         events::emit_paused<Asset, Share>(vault.id.to_inner());
     };
@@ -340,7 +341,7 @@ public fun unpause<Asset, Share>(
     _auth: &Auth<Share, OwnerRole>,
 ) {
     registry.assert_valid_version();
-    if (vault.paused != false) {
+    if (vault.paused) {
         vault.paused = false;
         events::emit_unpaused<Asset, Share>(vault.id.to_inner());
     };
@@ -431,7 +432,7 @@ public fun attach_withdrawal_queue<Asset, Share>(
     _auth: &Auth<Share, OwnerRole>,
 ) {
     registry.assert_valid_version();
-    if (vault.queue_attached != true) {
+    if (!vault.queue_attached) {
         vault.queue_attached = true;
         events::emit_queue_attached<Asset, Share>(vault.id.to_inner());
     };
@@ -445,7 +446,7 @@ public fun release_vault<Asset, Share>(
     _auth: &Auth<Share, OwnerRole>,
 ) {
     registry.assert_valid_version();
-    if (vault.queue_attached != false) {
+    if (vault.queue_attached) {
         vault.queue_attached = false;
         events::emit_queue_released<Asset, Share>(vault.id.to_inner());
     };
@@ -766,7 +767,8 @@ public(package) fun redeem<Asset, Share>(
 }
 
 /// Escrow shares at the current gross-cap check without reserving liquidity or fixing price.
-/// Aborts for pause, no queue or owner/payout permissioning failure.
+/// Aborts for pause, no queue, owner/payout permissioning, an empty request, an unreachable
+/// payout or the gross cap.
 public(package) fun request_withdrawal<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -784,9 +786,11 @@ public(package) fun request_withdrawal<Asset, Share>(
     vault.assert_allowed(payout);
     let escrowed = shares.value();
     assert!(escrowed > 0, EEmptyRequest);
-    // A payout to the vault or the Registry would land outside the ledger for good.
+    // A payout to the vault, the Registry or the request itself could never be recovered.
     assert!(
-        payout != @0x0 && payout != vault.id.to_address() && payout != object::id_address(registry),
+        payout != @0x0 && payout != vault.id.to_address() &&
+        payout != object::id_address(registry) &&
+        payout != withdrawal::derive_address(vault.id.to_inner(), owner, request_id),
         EInvalidPayout,
     );
     assert!(vault.assets_for(escrowed) <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);

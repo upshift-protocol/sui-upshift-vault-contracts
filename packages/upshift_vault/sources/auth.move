@@ -8,7 +8,7 @@
 ///     ├── ProtocolAdminRole: protocol role management
 ///     └── VaultCreatorRole: vault creation
 ///
-/// Issuance flow (the Vault issuer remains an interface stub):
+/// Issuance flow:
 ///   issuer: version check + object's Roles + ctx.sender()
 ///     -> auth::new<Scope, Role>: membership check
 ///     -> Auth<Scope, Role>(sender)

@@ -1594,6 +1594,33 @@ fun each_request_adds_to_both_queue_counters() {
 }
 
 #[test]
+fun request_event_carries_a_named_finalizer_and_a_payout_equal_to_the_owner() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 3, ALICE, option::some(CAROL));
+    assert_eq!(
+        event::events_by_type<WithdrawalRequested<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_requested_for_testing(
+                object::id(&vault),
+                object::id(&request),
+                3,
+                ALICE,
+                ALICE,
+                option::some(CAROL),
+                1_000_000,
+                START_MS + MS_PER_DAY,
+                option::some(START_MS + 8 * MS_PER_DAY),
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(request);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
 fun different_owners_may_use_the_same_request_id() {
     let (mut env, mut vault, alice_shares) = setup_queue(config());
     let alice_request = env.request(&mut vault, alice_shares, 7);
@@ -1681,6 +1708,15 @@ fun request_paying_the_registry_is_rejected() {
     abort
 }
 
+#[test, expected_failure(abort_code = vault::EInvalidPayout, location = vault)]
+fun request_paying_its_own_request_object_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    // Finalization deletes the request, so nothing could ever withdraw from its address.
+    let payout = withdrawal::derive_address(object::id(&vault), ALICE, 9);
+    let _request = env.request_to(&mut vault, shares, 9, payout, option::none());
+    abort
+}
+
 #[test]
 fun request_at_the_gross_cap_succeeds() {
     let mut config = config();
@@ -1701,6 +1737,18 @@ fun request_over_the_gross_cap_is_rejected() {
     config.max_withdrawal_amount = 500_000;
     let (mut env, mut vault, mut shares) = setup_queue(config);
     let part = shares.split(500_001, env.scenario.ctx());
+    let _request = env.request(&mut vault, part, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun request_cap_counts_asset_value_not_the_number_of_shares() {
+    let mut config = config();
+    config.max_withdrawal_amount = 500_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    // After a 1% gain, 500,000 shares are worth 504,995.
+    vault.set_ledger_for_testing(1_000_000, 10_000);
+    let part = shares.split(500_000, env.scenario.ctx());
     let _request = env.request(&mut vault, part, 1);
     abort
 }
@@ -2082,6 +2130,35 @@ fun finalization_rechecks_the_payout_against_the_allow_list() {
     abort
 }
 
+#[test]
+fun listed_owner_requests_and_an_unlisted_third_party_finalizes() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(ALICE, true);
+    vault.set_allowed_for_testing(PAYOUT, true);
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    // The caller needs no membership; only the request owner and the payout are checked.
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun finalization_checks_the_request_owner_not_the_caller() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(BOB, true);
+    vault.set_allowed_for_testing(PAYOUT, true);
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
 #[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
 fun finalization_through_a_retired_version_is_rejected() {
     let (mut env, mut vault, shares) = setup_queue(config());
@@ -2120,4 +2197,27 @@ fun request_id_cannot_be_reused_after_finalization() {
     env.finalize(&mut vault, request);
     let _request = env.request(&mut vault, shares, 7);
     abort
+}
+
+#[test]
+fun queue_counters_follow_each_request_as_it_leaves() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let first = shares.split(400_000, env.scenario.ctx());
+    let second = shares.split(250_000, env.scenario.ctx());
+    let third = shares.split(100_000, env.scenario.ctx());
+    let first = env.request(&mut vault, first, 1);
+    let second = env.request(&mut vault, second, 2);
+    let third = env.request(&mut vault, third, 3);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, first);
+    assert_eq!(vault.pending_requests(), 2);
+    assert_eq!(vault.pending_shares(), 350_000);
+    let returned = env.cancel(&mut vault, second);
+    assert_eq!(vault.pending_requests(), 1);
+    assert_eq!(vault.pending_shares(), 100_000);
+    destroy(returned);
+    destroy(third);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
 }
