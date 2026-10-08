@@ -108,8 +108,9 @@ public fun deposit_checked<Asset, Share>(
     ctx: &mut TxContext,
 ): Coin<Share> {
     // A Coin deposit is paid by the sender and returns its shares to the same PTB.
-    let sender = ctx.sender();
-    vault.deposit(registry, payment.into_balance(), sender, sender, min_shares_out).into_coin(ctx)
+    vault
+        .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
+        .into_coin(ctx)
 }
 
 /// Redeem with the same limits as redeem; aborts below min_assets_out after fees.
@@ -120,8 +121,9 @@ public fun redeem_checked<Asset, Share>(
     min_assets_out: u64,
     ctx: &mut TxContext,
 ): Coin<Asset> {
-    let sender = ctx.sender();
-    vault.redeem(registry, shares.into_balance(), sender, sender, min_assets_out).into_coin(ctx)
+    vault
+        .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
+        .into_coin(ctx)
 }
 
 /// Escrow shares without burning; share the derived request in the same PTB.
