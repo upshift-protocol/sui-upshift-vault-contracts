@@ -1,0 +1,170 @@
+/// Bounds how far an Operator report may move deployed AUM.
+/// Applies a per-report bound and a cumulative bound over a fixed 24-hour window.
+///
+/// Each direction has its own bounds in basis points (10,000 = 100%):
+///   per report:  |reported - previous| <= limit * previous
+///   per window:  sum of the changes in that direction <= cumulative limit * base
+/// `base` is the deployed AUM the first bounded report of the window started from.
+/// Increases and decreases accumulate separately and never offset each other.
+/// A change exactly at a bound is accepted.
+///
+/// A bounded report opens a new window when none is open or 24 hours have passed
+/// since the current one opened. Setting the cumulative limits closes the window.
+/// A report from zero, or one that repeats the current value, is not bounded and
+/// leaves the window untouched.
+///
+/// Callers authorize every operation and apply the pause rule; this module only
+/// checks and records the amounts.
+module upshift_vault::aum_limits;
+
+const BPS_DENOMINATOR: u128 = 10_000;
+const MAX_BPS: u64 = 10_000;
+const WINDOW_MS: u64 = 86_400_000; // 24 hours
+const DEFAULT_CUMULATIVE_INCREASE_BPS: u64 = 1_000;
+const DEFAULT_CUMULATIVE_DECREASE_BPS: u64 = 500;
+
+#[error(code = 0)]
+const ELimitAboveFull: vector<u8> = b"AUM bounds must not exceed 10,000 basis points";
+#[error(code = 1)]
+const EChangeAboveLimit: vector<u8> = b"AUM report exceeds the per-report bound";
+#[error(code = 2)]
+const ECumulativeChangeAboveLimit: vector<u8> =
+    b"AUM reports exceed the cumulative bound of the current window";
+
+/// Vault-owned bounds and window state; all bounds use basis points.
+public struct AumLimits has store {
+    increase_bps: u64,
+    decrease_bps: u64,
+    cumulative_increase_bps: u64,
+    cumulative_decrease_bps: u64,
+    window_start_ms: u64,
+    /// Deployed AUM the window opened at; zero while no window is open.
+    window_base: u64,
+    /// Sum of the increases reported in the window.
+    window_increase: u64,
+    /// Sum of the decreases reported in the window.
+    window_decrease: u64,
+}
+
+/// Start with the given per-report bounds, cumulative bounds of +10% / -5% and no window.
+public(package) fun new(increase_bps: u64, decrease_bps: u64): AumLimits {
+    assert_bps(increase_bps, decrease_bps);
+    AumLimits {
+        increase_bps,
+        decrease_bps,
+        cumulative_increase_bps: DEFAULT_CUMULATIVE_INCREASE_BPS,
+        cumulative_decrease_bps: DEFAULT_CUMULATIVE_DECREASE_BPS,
+        window_start_ms: 0,
+        window_base: 0,
+        window_increase: 0,
+        window_decrease: 0,
+    }
+}
+
+/// Replace the per-report bounds without touching the window.
+/// Returns whether either bound changed.
+public(package) fun set_report_limits(
+    limits: &mut AumLimits,
+    increase_bps: u64,
+    decrease_bps: u64,
+): bool {
+    assert_bps(increase_bps, decrease_bps);
+    let changed = limits.increase_bps != increase_bps || limits.decrease_bps != decrease_bps;
+    limits.increase_bps = increase_bps;
+    limits.decrease_bps = decrease_bps;
+    changed
+}
+
+/// Replace the cumulative bounds and close the window, even when the bounds are unchanged.
+/// The next bounded report opens a new window at the value it starts from.
+public(package) fun set_cumulative_limits(
+    limits: &mut AumLimits,
+    increase_bps: u64,
+    decrease_bps: u64,
+) {
+    assert_bps(increase_bps, decrease_bps);
+    limits.cumulative_increase_bps = increase_bps;
+    limits.cumulative_decrease_bps = decrease_bps;
+    limits.window_base = 0;
+    limits.window_increase = 0;
+    limits.window_decrease = 0;
+}
+
+/// Check a report that moves deployed AUM from `previous` to `reported`, and count it
+/// against the window. Aborts above the per-report or the cumulative bound.
+public(package) fun record_report(
+    limits: &mut AumLimits,
+    previous: u64,
+    reported: u64,
+    now_ms: u64,
+) {
+    // A percentage of zero is undefined, and an unchanged value moves nothing.
+    if (previous == 0 || reported == previous) return;
+    let is_increase = reported > previous;
+    let delta = reported.diff(previous);
+    let limit_bps = if (is_increase) limits.increase_bps else limits.decrease_bps;
+    assert!(is_within(delta as u128, limit_bps, previous), EChangeAboveLimit);
+
+    if (limits.window_base == 0 || now_ms - limits.window_start_ms >= WINDOW_MS) {
+        limits.window_start_ms = now_ms;
+        limits.window_base = previous;
+        limits.window_increase = 0;
+        limits.window_decrease = 0;
+    };
+    let (counted, cumulative_bps) = if (is_increase) {
+        (limits.window_increase, limits.cumulative_increase_bps)
+    } else {
+        (limits.window_decrease, limits.cumulative_decrease_bps)
+    };
+    let total = (counted as u128) + (delta as u128);
+    assert!(is_within(total, cumulative_bps, limits.window_base), ECumulativeChangeAboveLimit);
+    // The bound is at most 100% of the base, so the total fits in u64.
+    if (is_increase) {
+        limits.window_increase = total as u64;
+    } else {
+        limits.window_decrease = total as u64;
+    };
+}
+
+public fun increase_bps(limits: &AumLimits): u64 {
+    limits.increase_bps
+}
+
+public fun decrease_bps(limits: &AumLimits): u64 {
+    limits.decrease_bps
+}
+
+public fun cumulative_increase_bps(limits: &AumLimits): u64 {
+    limits.cumulative_increase_bps
+}
+
+public fun cumulative_decrease_bps(limits: &AumLimits): u64 {
+    limits.cumulative_decrease_bps
+}
+
+/// Return when the current window opened; meaningful only while window_base is nonzero.
+public fun window_start_ms(limits: &AumLimits): u64 {
+    limits.window_start_ms
+}
+
+/// Return the deployed AUM the window opened at, or zero while no window is open.
+public fun window_base(limits: &AumLimits): u64 {
+    limits.window_base
+}
+
+public fun window_increase(limits: &AumLimits): u64 {
+    limits.window_increase
+}
+
+public fun window_decrease(limits: &AumLimits): u64 {
+    limits.window_decrease
+}
+
+fun assert_bps(increase_bps: u64, decrease_bps: u64) {
+    assert!(increase_bps <= MAX_BPS && decrease_bps <= MAX_BPS, ELimitAboveFull);
+}
+
+/// Compare in multiplied form so that no division rounds the bound.
+fun is_within(change: u128, limit_bps: u64, base: u64): bool {
+    change * BPS_DENOMINATOR <= (limit_bps as u128) * (base as u128)
+}
