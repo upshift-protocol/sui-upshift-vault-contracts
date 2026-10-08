@@ -465,6 +465,38 @@ fun operator_reports(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, d
     env.scenario.next_tx(ALICE);
 }
 
+/// Bring the ledger to `idle` and `deployed_aum` through real operations, the way
+/// deployments, AUM reports and returns would. ALICE is the next sender.
+/// Leaves SUBACCOUNT registered and every AUM bound at 100%.
+fun set_ledger(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    idle: u64,
+    deployed_aum: u64,
+) {
+    let owner = env.owner_auth(vault);
+    vault.register_subaccount(&env.registry, &owner, SUBACCOUNT);
+    vault.set_aum_limits(&env.registry, &owner, 10_000, 10_000);
+
+    let operator = env.operator_auth(vault);
+    // Deploy everything first, so that one reported value carries the whole ledger.
+    let held = vault.idle_assets();
+    if (held > 0) vault.operator_withdraw(&env.registry, &operator, SUBACCOUNT, held);
+    let target = idle + deployed_aum;
+    while (vault.deployed_aum() != target) {
+        // A report can at most double the value; each one gets a new cumulative window.
+        vault.set_aum_cumulative_limits(&env.registry, &owner, 10_000, 10_000);
+        let reported = if (vault.deployed_aum() == 0) target
+        else target.min(vault.deployed_aum() * 2);
+        vault.operator_update_aum(&env.registry, &operator, reported, &env.clock);
+    };
+    if (idle > 0) {
+        let payment = coin::mint_for_testing<TEST_ASSET>(idle, env.scenario.ctx());
+        vault.operator_deposit(&env.registry, payment, &operator, SUBACCOUNT);
+    };
+    env.scenario.next_tx(ALICE);
+}
+
 // === Creation ===
 
 #[test]
@@ -756,7 +788,7 @@ fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
     let (mut env, mut vault) = setup_vault(config());
     let alice_shares = env.deposit(&mut vault, 1_000_000);
     // A reported gain of 500,000: one share is now worth about 1.5 asset units.
-    vault.set_ledger_for_testing(1_000_000, 500_000);
+    env.set_ledger(&mut vault, 1_000_000, 500_000);
 
     env.scenario.next_tx(BOB);
     assert_eq!(vault.preview_deposit(300_000), 200_066);
@@ -803,7 +835,7 @@ fun opening_deposit_one_unit_short_is_rejected() {
 fun opening_minimum_counts_minted_shares_when_assets_were_left_behind() {
     let (mut env, mut vault) = setup_vault(config());
     // The last holder left 500 behind, so a deposit mints two thirds of its amount.
-    vault.set_ledger_for_testing(500, 0);
+    env.set_ledger(&mut vault, 500, 0);
     let shares = env.deposit(&mut vault, 150_000);
     assert_eq!(shares.value(), OPENING);
     destroy(shares);
@@ -814,7 +846,7 @@ fun opening_minimum_counts_minted_shares_when_assets_were_left_behind() {
 #[test, expected_failure(abort_code = vault::EBelowOpeningDeposit, location = vault)]
 fun opening_deposit_above_the_amount_floor_can_still_mint_too_few_shares() {
     let (mut env, mut vault) = setup_vault(config());
-    vault.set_ledger_for_testing(500, 0);
+    env.set_ledger(&mut vault, 500, 0);
     // 149,999 is above 100 * offset, but it mints only 99,999 shares.
     let _shares = env.deposit(&mut vault, 149_999);
     abort
@@ -893,7 +925,7 @@ fun vault_cap_counts_reported_gains_as_well_as_deposits() {
     let (mut env, mut vault) = setup_vault(config);
     let _first = env.deposit(&mut vault, 600_000);
     // Deposits total 600,000, but total assets are 900,000 after a reported gain.
-    vault.set_ledger_for_testing(600_000, 300_000);
+    env.set_ledger(&mut vault, 600_000, 300_000);
     let _second = env.deposit(&mut vault, 100_001);
     abort
 }
@@ -905,7 +937,7 @@ fun deposit_that_fills_the_vault_cap_after_reported_gains_succeeds() {
     let (mut env, mut vault) = setup_vault(config);
     let first = env.deposit(&mut vault, 600_000);
     // The reported gain is counted once: 900,000 of the 1,000,000 cap is used.
-    vault.set_ledger_for_testing(600_000, 300_000);
+    env.set_ledger(&mut vault, 600_000, 300_000);
     let second = env.deposit(&mut vault, 100_000);
     assert_eq!(vault.total_assets(), 1_000_000);
     destroy(first);
@@ -936,7 +968,7 @@ fun deposit_too_small_to_mint_a_share_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let _first = env.deposit(&mut vault, 1_000_000);
     // One share is now worth four asset units.
-    vault.set_ledger_for_testing(1_000_000, 3_000_000);
+    env.set_ledger(&mut vault, 1_000_000, 3_000_000);
     let _shares = env.deposit(&mut vault, 1);
     abort
 }
@@ -945,7 +977,7 @@ fun deposit_too_small_to_mint_a_share_is_rejected() {
 fun checked_deposit_that_mints_nothing_reports_slippage_first() {
     let (mut env, mut vault) = setup_vault(config());
     let _first = env.deposit(&mut vault, 1_000_000);
-    vault.set_ledger_for_testing(1_000_000, 3_000_000);
+    env.set_ledger(&mut vault, 1_000_000, 3_000_000);
     let _shares = env.deposit_checked(&mut vault, 1, 1);
     abort
 }
@@ -963,7 +995,7 @@ fun deposit_into_a_vault_that_lost_everything_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let _first = env.deposit(&mut vault, 1_000_000);
     // Shares are outstanding but no assets back them, so no price can admit a newcomer.
-    vault.set_ledger_for_testing(0, 0);
+    env.set_ledger(&mut vault, 0, 0);
     let _shares = env.deposit(&mut vault, 1_000_000);
     abort
 }
@@ -973,7 +1005,7 @@ fun deposit_whose_share_count_overflows_after_a_deep_loss_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let _first = env.deposit(&mut vault, 1_000_000);
     // One asset unit backs a million shares, so each deposited unit mints a million more.
-    vault.set_ledger_for_testing(1, 0);
+    env.set_ledger(&mut vault, 1, 0);
     let _shares = env.deposit(&mut vault, 100_000_000_000_000);
     abort
 }
@@ -1215,7 +1247,7 @@ fun redemption_that_takes_all_idle_capital_succeeds() {
     let (mut env, mut vault) = setup_vault(config());
     let mut shares = env.deposit(&mut vault, 1_000_000);
     // 600,000 of the deposit is deployed; the price is still par.
-    vault.set_ledger_for_testing(400_000, 600_000);
+    env.set_ledger(&mut vault, 400_000, 600_000);
     let part = shares.split(400_000, env.scenario.ctx());
     let assets = env.redeem(&mut vault, part);
     assert_eq!(assets.value(), 400_000);
@@ -1230,7 +1262,7 @@ fun redemption_that_takes_all_idle_capital_succeeds() {
 fun redemption_one_unit_beyond_idle_capital_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let mut shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_ledger_for_testing(400_000, 600_000);
+    env.set_ledger(&mut vault, 400_000, 600_000);
     let part = shares.split(400_001, env.scenario.ctx());
     let _assets = env.redeem(&mut vault, part);
     abort
@@ -1243,7 +1275,7 @@ fun idle_capital_needs_to_cover_the_net_payout_not_the_gross_amount() {
     let (mut env, mut vault) = setup_vault(config);
     let mut shares = env.deposit(&mut vault, 1_000_000);
     // Gross is 400,000 and the fee 2,000: idle covers the 398,000 payout exactly.
-    vault.set_ledger_for_testing(398_000, 602_000);
+    env.set_ledger(&mut vault, 398_000, 602_000);
     let part = shares.split(400_000, env.scenario.ctx());
     let assets = env.redeem(&mut vault, part);
     assert_eq!(assets.value(), 398_000);
@@ -1337,7 +1369,7 @@ fun redemption_too_small_to_pay_an_asset_unit_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let mut shares = env.deposit(&mut vault, 1_000_000);
     // After a deep loss ten shares are worth one asset unit.
-    vault.set_ledger_for_testing(100_000, 0);
+    env.set_ledger(&mut vault, 100_000, 0);
     let part = shares.split(1, env.scenario.ctx());
     let _assets = env.redeem(&mut vault, part);
     abort
@@ -1347,7 +1379,7 @@ fun redemption_too_small_to_pay_an_asset_unit_is_rejected() {
 fun checked_redemption_that_pays_nothing_reports_slippage_first() {
     let (mut env, mut vault) = setup_vault(config());
     let mut shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_ledger_for_testing(100_000, 0);
+    env.set_ledger(&mut vault, 100_000, 0);
     let part = shares.split(1, env.scenario.ctx());
     let _assets = env.redeem_checked(&mut vault, part, 1);
     abort
@@ -1376,7 +1408,7 @@ fun redemption_is_rejected_when_the_fee_would_take_everything() {
 fun redemption_from_a_vault_that_lost_everything_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_ledger_for_testing(0, 0);
+    env.set_ledger(&mut vault, 0, 0);
     let _assets = env.redeem(&mut vault, shares);
     abort
 }
@@ -1386,7 +1418,7 @@ fun last_holder_leaving_above_par_leaves_assets_behind_with_no_supply() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
     // A gain of 500,000 was returned to idle.
-    vault.set_ledger_for_testing(1_500_000, 0);
+    env.set_ledger(&mut vault, 1_500_000, 0);
     let assets = env.redeem(&mut vault, shares);
     assert_eq!(assets.value(), 1_499_500);
     assert_eq!(vault.total_supply(), 0);
@@ -1402,7 +1434,7 @@ fun last_holder_leaving_above_par_leaves_assets_behind_with_no_supply() {
 fun redeeming_the_whole_supply_after_a_loss_pays_exactly_total_assets() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_ledger_for_testing(500_000, 0);
+    env.set_ledger(&mut vault, 500_000, 0);
     let assets = env.redeem(&mut vault, shares);
     assert_eq!(assets.value(), 500_000);
     assert_eq!(vault.total_supply(), 0);
@@ -1416,7 +1448,7 @@ fun redeeming_the_whole_supply_after_a_loss_pays_exactly_total_assets() {
 fun redeeming_the_whole_supply_never_pays_more_than_total_assets() {
     let (mut env, mut vault) = setup_vault(config());
     let alice_shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_ledger_for_testing(1_500_000, 0);
+    env.set_ledger(&mut vault, 1_500_000, 0);
     env.scenario.next_tx(BOB);
     let bob_shares = env.deposit(&mut vault, 600_000);
     assert_eq!(bob_shares.value(), 400_133);
@@ -1441,7 +1473,7 @@ fun deposit_after_a_loss_moves_no_value_between_holders() {
     let (mut env, mut vault) = setup_vault(config());
     let alice_shares = env.deposit(&mut vault, 1_000_000);
     // 800,000 was deployed and marked down to 300,000: one share is worth half a unit.
-    vault.set_ledger_for_testing(200_000, 300_000);
+    env.set_ledger(&mut vault, 200_000, 300_000);
     let (alice_before, _) = vault.preview_redemption(1_000_000, false);
     assert_eq!(alice_before, 500_000);
 
@@ -1835,7 +1867,7 @@ fun request_cap_counts_asset_value_not_the_number_of_shares() {
     config.max_withdrawal_amount = 500_000;
     let (mut env, mut vault, mut shares) = setup_queue(config);
     // After a 1% gain, 500,000 shares are worth 504,995.
-    vault.set_ledger_for_testing(1_000_000, 10_000);
+    env.set_ledger(&mut vault, 1_000_000, 10_000);
     let part = shares.split(500_000, env.scenario.ctx());
     let _request = env.request(&mut vault, part, 1);
     abort
@@ -1996,7 +2028,7 @@ fun finalization_pays_the_current_price_to_the_payout_without_a_fee() {
     let request = env.request(&mut vault, part, 1);
     let request_id = object::id(&request);
     // A gain of 500,000 is reported during the cooldown: one share is worth about 1.5.
-    vault.set_ledger_for_testing(1_200_000, 300_000);
+    env.set_ledger(&mut vault, 1_200_000, 300_000);
     env.advance_to(MS_PER_DAY);
 
     env.scenario.next_tx(ALICE);
@@ -2165,7 +2197,7 @@ fun finalization_is_rejected_when_a_price_rise_lifts_gross_over_the_cap() {
     let part = shares.split(500_000, env.scenario.ctx());
     let request = env.request(&mut vault, part, 1);
     // A 1% gain during the cooldown lifts the request's value to 504,995.
-    vault.set_ledger_for_testing(1_000_000, 10_000);
+    env.set_ledger(&mut vault, 1_000_000, 10_000);
     env.advance_to(MS_PER_DAY);
     env.finalize(&mut vault, request);
     abort
@@ -2177,7 +2209,7 @@ fun finalization_that_would_pay_nothing_is_rejected() {
     let part = shares.split(1, env.scenario.ctx());
     let request = env.request(&mut vault, part, 1);
     // After a deep loss ten shares are worth one asset unit.
-    vault.set_ledger_for_testing(100_000, 0);
+    env.set_ledger(&mut vault, 100_000, 0);
     env.advance_to(MS_PER_DAY);
     env.finalize(&mut vault, request);
     abort
@@ -2188,7 +2220,7 @@ fun finalization_that_takes_all_idle_capital_succeeds() {
     let (mut env, mut vault, mut shares) = setup_queue(config());
     let part = shares.split(400_000, env.scenario.ctx());
     let request = env.request(&mut vault, part, 1);
-    vault.set_ledger_for_testing(400_000, 600_000);
+    env.set_ledger(&mut vault, 400_000, 600_000);
     env.advance_to(MS_PER_DAY);
     env.finalize(&mut vault, request);
     assert_eq!(vault.idle_assets(), 0);
@@ -2202,7 +2234,7 @@ fun finalization_one_unit_beyond_idle_capital_is_rejected() {
     let (mut env, mut vault, mut shares) = setup_queue(config());
     let part = shares.split(400_000, env.scenario.ctx());
     let request = env.request(&mut vault, part, 1);
-    vault.set_ledger_for_testing(399_999, 600_001);
+    env.set_ledger(&mut vault, 399_999, 600_001);
     env.advance_to(MS_PER_DAY);
     env.finalize(&mut vault, request);
     abort

@@ -1259,19 +1259,7 @@ fun set_deployment<Asset, Share>(
 }
 
 // === Test-only state ===
-// Stand-ins for Owner and Operator operations that are still stubs.
-
-/// Replace idle capital and reported deployed AUM, as capital movements and reports would.
-#[test_only]
-public fun set_ledger_for_testing<Asset, Share>(
-    vault: &mut Vault<Asset, Share>,
-    idle: u64,
-    deployed_aum: u64,
-) {
-    vault.idle.withdraw_all().destroy_for_testing();
-    vault.idle.join(balance::create_for_testing(idle));
-    vault.deployed_aum = deployed_aum;
-}
+// Stand-ins for Owner operations that are still stubs.
 
 #[test_only]
 public fun set_allow_list_enabled_for_testing<Asset, Share>(
