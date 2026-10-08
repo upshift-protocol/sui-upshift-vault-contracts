@@ -16,7 +16,7 @@ use sui::{
     table::{Self, Table}
 };
 use upshift_vault::{
-    auth::Auth,
+    auth::{Self, Auth},
     events,
     fees::{Self, Collector, FeeState},
     registry::Registry,
@@ -247,11 +247,12 @@ public fun derive_address<Share>(registry: &Registry): address {
 
 /// Issue vault-scoped authorization; aborts for a retired version or missing sender role.
 public fun auth<Asset, Share, Role: drop>(
-    _vault: &Vault<Asset, Share>,
-    _registry: &Registry,
-    _ctx: &TxContext,
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    ctx: &TxContext,
 ): Auth<Share, Role> {
-    abort
+    registry.assert_valid_version();
+    auth::new(&vault.roles, ctx.sender())
 }
 
 // === Governance and configuration ===
@@ -307,20 +308,28 @@ public fun accept_owner<Asset, Share>(
 /// Block deposits, instant redemptions, new requests and finalization.
 /// Cancellation, P2P transfers and authorized administration remain available.
 public fun pause<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.paused != true) {
+        vault.paused = true;
+        events::emit_paused<Asset, Share>(vault.id.to_inner());
+    };
 }
 
 /// Resume user operations under their ordinary permissioning and limit checks.
 public fun unpause<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.paused != false) {
+        vault.paused = false;
+        events::emit_unpaused<Asset, Share>(vault.id.to_inner());
+    };
 }
 
 /// Set user-operation permissioning; Coin mode rejects enabling the allow-list.
@@ -401,23 +410,31 @@ public fun set_fulfillment_window<Asset, Share>(
 }
 
 /// Enable queued withdrawal requests in place of instant redemption.
-/// Pending: lifecycle authority and activation rules.
+/// Only the Owner may call it; it has no other precondition.
 public fun attach_withdrawal_queue<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.queue_attached != true) {
+        vault.queue_attached = true;
+        events::emit_queue_attached<Asset, Share>(vault.id.to_inner());
+    };
 }
 
 /// Detach the queue for new requests; preserve existing finalize/cancel paths.
-/// Pending: lifecycle authority and activation rules.
+/// Only the Owner may call it; the queue can be attached again later.
 public fun release_vault<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.queue_attached != false) {
+        vault.queue_attached = false;
+        events::emit_queue_released<Asset, Share>(vault.id.to_inner());
+    };
 }
 
 /// Update share name, description and icon URL; symbol and decimals remain immutable.
@@ -983,19 +1000,6 @@ fun instant_fee<Asset, Share>(vault: &Vault<Asset, Share>, gross: u64): u64 {
 
 // === Test-only state ===
 // Stand-ins for Owner and Operator operations that are still stubs.
-
-#[test_only]
-public fun set_paused_for_testing<Asset, Share>(vault: &mut Vault<Asset, Share>, paused: bool) {
-    vault.paused = paused;
-}
-
-#[test_only]
-public fun set_queue_attached_for_testing<Asset, Share>(
-    vault: &mut Vault<Asset, Share>,
-    attached: bool,
-) {
-    vault.queue_attached = attached;
-}
 
 /// Replace idle capital and reported deployed AUM, as capital movements and reports would.
 #[test_only]

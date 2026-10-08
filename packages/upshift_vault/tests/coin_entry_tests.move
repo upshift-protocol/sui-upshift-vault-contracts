@@ -11,12 +11,22 @@ use sui::{
     test_scenario::{Self as ts, Scenario}
 };
 use upshift_vault::{
-    auth::Auth,
+    auth::{Self, Auth},
     coin_entry,
-    events::{Self, Deposited, Redeemed, RoleGranted, VaultCreated},
+    events::{
+        Self,
+        Deposited,
+        Paused,
+        QueueAttached,
+        QueueReleased,
+        Redeemed,
+        RoleGranted,
+        Unpaused,
+        VaultCreated,
+    },
     fees,
     registry::{Self, Registry},
-    roles::{Self, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
+    roles::{Self, OperatorRole, OwnerRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
@@ -289,6 +299,26 @@ fun redeem_checked(
         min_assets_out,
         env.scenario.ctx(),
     )
+}
+
+/// Issue Owner authorization, leaving OWNER as the sender.
+fun owner_auth(env: &mut Env, vault: &Vault<TEST_ASSET, TEST_SHARE>): Auth<TEST_SHARE, OwnerRole> {
+    env.scenario.next_tx(OWNER);
+    vault.auth(&env.registry, env.scenario.ctx())
+}
+
+/// The Owner pauses the vault; ALICE is the next sender.
+fun owner_pauses(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>) {
+    let auth = env.owner_auth(vault);
+    vault.pause(&env.registry, &auth);
+    env.scenario.next_tx(ALICE);
+}
+
+/// The Owner attaches the withdrawal queue; ALICE is the next sender.
+fun owner_attaches_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>) {
+    let auth = env.owner_auth(vault);
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    env.scenario.next_tx(ALICE);
 }
 
 // === Creation ===
@@ -818,7 +848,7 @@ fun assets_sent_to_the_vault_address_stay_outside_the_ledger() {
 #[test, expected_failure(abort_code = vault::EPaused, location = vault)]
 fun deposit_while_paused_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
-    vault.set_paused_for_testing(true);
+    env.owner_pauses(&mut vault);
     let _shares = env.deposit(&mut vault, 1_000_000);
     abort
 }
@@ -1082,7 +1112,7 @@ fun idle_capital_needs_to_cover_the_net_payout_not_the_gross_amount() {
 fun instant_redemption_is_rejected_while_a_queue_is_attached() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_queue_attached_for_testing(true);
+    env.owner_attaches_queue(&mut vault);
     let _assets = env.redeem(&mut vault, shares);
     abort
 }
@@ -1091,7 +1121,7 @@ fun instant_redemption_is_rejected_while_a_queue_is_attached() {
 fun redemption_while_paused_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_paused_for_testing(true);
+    env.owner_pauses(&mut vault);
     let _assets = env.redeem(&mut vault, shares);
     abort
 }
@@ -1278,4 +1308,150 @@ fun deposit_after_a_loss_moves_no_value_between_holders() {
     destroy(bob_shares);
     destroy(vault);
     env.teardown();
+}
+
+// === Authorization ===
+
+#[test]
+fun owner_and_operator_each_get_their_own_authorization() {
+    let (mut env, vault) = setup_vault(config());
+    env.scenario.next_tx(OWNER);
+    let owner: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    assert_eq!(owner.addr(), OWNER);
+    env.scenario.next_tx(OPERATOR);
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    assert_eq!(operator.addr(), OPERATOR);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun holder_cannot_get_owner_authorization() {
+    let (mut env, vault) = setup_vault(config());
+    let _auth: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun operator_cannot_get_owner_authorization() {
+    let (mut env, vault) = setup_vault(config());
+    env.scenario.next_tx(OPERATOR);
+    let _auth: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun authorization_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    env.retire_current_version();
+    let _auth = env.owner_auth(&vault);
+    abort
+}
+
+// === Pause ===
+
+#[test]
+fun owner_pauses_and_unpauses_with_one_event_each() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.pause(&env.registry, &auth);
+    assert!(vault.paused());
+    assert_eq!(event::events_by_type<Paused<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(OWNER);
+    vault.unpause(&env.registry, &auth);
+    assert!(!vault.paused());
+    assert_eq!(event::events_by_type<Unpaused<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun repeated_pause_and_unpause_change_nothing_and_emit_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.unpause(&env.registry, &auth);
+    assert!(!vault.paused());
+    assert_eq!(event::events_by_type<Unpaused<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    vault.pause(&env.registry, &auth);
+
+    env.scenario.next_tx(OWNER);
+    vault.pause(&env.registry, &auth);
+    assert!(vault.paused());
+    assert_eq!(event::events_by_type<Paused<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun pause_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.pause(&env.registry, &auth);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun unpause_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.pause(&env.registry, &auth);
+    env.retire_current_version();
+    vault.unpause(&env.registry, &auth);
+    abort
+}
+
+// === Queue attachment ===
+
+#[test]
+fun owner_attaches_and_releases_the_queue_with_one_event_each() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    assert!(vault.queue_attached());
+    assert_eq!(event::events_by_type<QueueAttached<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(OWNER);
+    vault.release_vault(&env.registry, &auth);
+    assert!(!vault.queue_attached());
+    assert_eq!(event::events_by_type<QueueReleased<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun repeated_attach_and_release_change_nothing_and_emit_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.release_vault(&env.registry, &auth);
+    assert!(!vault.queue_attached());
+    assert_eq!(event::events_by_type<QueueReleased<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+
+    env.scenario.next_tx(OWNER);
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    assert!(vault.queue_attached());
+    assert_eq!(event::events_by_type<QueueAttached<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun attach_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun release_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    env.retire_current_version();
+    vault.release_vault(&env.registry, &auth);
+    abort
 }

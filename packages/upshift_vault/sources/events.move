@@ -358,12 +358,12 @@ public(package) fun emit_config_updated<Asset, Share>(_vault_id: ID, _action: St
     abort
 }
 
-public(package) fun emit_paused<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_paused<Asset, Share>(vault_id: ID) {
+    event::emit(Paused<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_unpaused<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_unpaused<Asset, Share>(vault_id: ID) {
+    event::emit(Unpaused<Asset, Share> { vault_id });
 }
 
 public(package) fun emit_allow_list_updated<Asset, Share>(
@@ -408,12 +408,12 @@ public(package) fun emit_owner_accepted<Asset, Share>(
     abort
 }
 
-public(package) fun emit_queue_attached<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_queue_attached<Asset, Share>(vault_id: ID) {
+    event::emit(QueueAttached<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_queue_released<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_queue_released<Asset, Share>(vault_id: ID) {
+    event::emit(QueueReleased<Asset, Share> { vault_id });
 }
 
 public(package) fun emit_vault_created<Asset, Share>(
