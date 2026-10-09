@@ -123,6 +123,9 @@ const ENoFeeCollectors: vector<u8> = b"No fee collectors are set";
 const EInvalidFeeRecipient: vector<u8> = b"Fee recipient must not be the vault or Registry address";
 #[error(code = 33)]
 const ETimelockDelayTooLong: vector<u8> = b"Timelock delay must not exceed 30 days";
+#[error(code = 34)]
+const EFeePoolExceedsAssets: vector<u8> =
+    b"Collectable fees exceed the vault's assets; a deposit now would pay for them";
 
 // === Types ===
 
@@ -915,7 +918,8 @@ public fun finalize_withdrawal<Asset, Share>(
 }
 
 /// Mint shares for a Balance using current NAV and supply.
-/// Aborts for pause, payer/receiver permissioning, deposit-limit or minimum-output failure.
+/// Aborts for pause, payer/receiver permissioning, deposit-limit or minimum-output failure,
+/// and with no shares outstanding while collectable fees exceed the vault's assets.
 public(package) fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -938,6 +942,9 @@ public(package) fun deposit<Asset, Share>(
     let shares = vault.shares_for(assets);
     // Supply can be zero while assets remain, so the opening minimum is on minted shares.
     if (vault.total_supply() == 0) {
+        // The first shares are priced as if every unpaid fee were covered. Fees the assets
+        // do not cover would be paid out of this deposit.
+        assert!(vault.covers_collectable_fees(), EFeePoolExceedsAssets);
         assert!(shares >= OPENING_SHARES_PER_OFFSET * vault.share_offset, EBelowOpeningDeposit);
     };
     // A caller who set a minimum sees the slippage error, including for a zero mint.
@@ -1352,6 +1359,12 @@ fun assets_for<Asset, Share>(vault: &Vault<Asset, Share>, shares: u64): u64 {
         vault.total_assets(),
         vault.share_offset,
     )
+}
+
+/// Whether idle and deployed capital together cover the collectable fees.
+fun covers_collectable_fees<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    let gross = (vault.idle.value() as u128) + (vault.deployed_aum as u128);
+    (vault.total_collectable_fees as u128) <= gross
 }
 
 fun instant_fee<Asset, Share>(vault: &Vault<Asset, Share>, gross: u64): u64 {

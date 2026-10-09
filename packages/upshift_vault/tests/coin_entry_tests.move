@@ -4593,3 +4593,59 @@ fun creation_rejects_the_registry_as_a_performance_fee_recipient() {
     let _vault = env.create(treasury, metadata, config);
     abort
 }
+
+// === Deposits while fees exceed assets ===
+
+/// An empty vault that still owes 10,000 of fees: ALICE deposited 1,000,000 and redeemed
+/// all of it at 1%. The Operator then deployed `lost` of the 10,000 left idle, and that
+/// capital was reported worthless. BOB is the next sender.
+fun setup_unpaid_fees(lost: u64): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 100;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    destroy(env.redeem(&mut vault, shares));
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+    if (lost > 0) {
+        env.owner_registers(&mut vault, SUBACCOUNT);
+        env.operator_deploys(&mut vault, SUBACCOUNT, lost);
+        // A total loss is beyond the default bounds, so the Owner widens both.
+        let auth = env.owner_auth(&vault);
+        vault.set_aum_limits(&env.registry, &auth, 10_000, 10_000);
+        vault.set_aum_cumulative_limits(&env.registry, &auth, 10_000, 10_000);
+        env.operator_reports(&mut vault, 0);
+    };
+    env.scenario.next_tx(BOB);
+    (env, vault)
+}
+
+#[test]
+fun deposit_reopens_an_empty_vault_whose_assets_cover_its_fees() {
+    let (mut env, mut vault) = setup_unpaid_fees(0);
+    assert_eq!(vault.idle_assets(), 10_000);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    // The fees stay covered by what the earlier holder left, so the deposit keeps its value.
+    assert_eq!(shares.value(), 1_000_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EFeePoolExceedsAssets, location = vault)]
+fun deposit_into_an_empty_vault_one_unit_short_of_its_fees_is_rejected() {
+    let (mut env, mut vault) = setup_unpaid_fees(1);
+    assert_eq!(vault.idle_assets() + vault.deployed_aum(), 9_999);
+    // Priced at par, the deposit would be worth one unit less at once.
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EFeePoolExceedsAssets, location = vault)]
+fun deposit_into_an_empty_vault_that_lost_the_capital_behind_its_fees_is_rejected() {
+    let (mut env, mut vault) = setup_unpaid_fees(10_000);
+    assert_eq!(vault.idle_assets() + vault.deployed_aum(), 0);
+    let _shares = env.deposit(&mut vault, 1_000_000);
+    abort
+}
