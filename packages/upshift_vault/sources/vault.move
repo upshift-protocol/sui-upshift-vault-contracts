@@ -32,6 +32,7 @@ use fun derived_object::derive_address as ID.derive_address;
 use fun dof::add as UID.add;
 use fun dof::borrow as UID.borrow;
 use fun dof::borrow_mut as UID.borrow_mut;
+use fun fees::contains_address as vector.contains_address;
 use fun may_finalize as WithdrawalRequest.may_finalize;
 use fun timelock::cancel as UID.cancel_change;
 use fun timelock::execute as UID.execute_change;
@@ -42,6 +43,8 @@ use fun withdrawal::derive_address as ID.derive_withdrawal_address;
 
 const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
+/// The delay has no setter, so a value that cannot be waited out would fix the rate for good.
+const MAX_TIMELOCK_DELAY_MS: u64 = 2_592_000_000; // 30 days
 /// A deposit into a vault with no shares outstanding must mint at least this many times the offset.
 const OPENING_SHARES_PER_OFFSET: u64 = 100;
 /// Action name carried by the events of a timelocked management-fee change.
@@ -116,6 +119,10 @@ const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; rep
 const EAumIncreaseWhilePaused: vector<u8> = b"Deployed AUM cannot be increased while paused";
 #[error(code = 31)]
 const ENoFeeCollectors: vector<u8> = b"No fee collectors are set";
+#[error(code = 32)]
+const EInvalidFeeRecipient: vector<u8> = b"Fee recipient must not be the vault or Registry address";
+#[error(code = 33)]
+const ETimelockDelayTooLong: vector<u8> = b"Timelock delay must not exceed 30 days";
 
 // === Types ===
 
@@ -203,6 +210,7 @@ public(package) fun new_coin<Asset, Share>(
     );
     assert_cooldown(params.cooldown_ms());
     assert_fulfillment_window(params.fulfillment_window_ms());
+    assert_timelock_delay(params.timelock_delay_ms());
     // Coin shares move freely, so a list checked only at the vault could not restrict them.
     assert!(
         !params.allow_list_enabled() && params.allowed_addresses().is_empty(),
@@ -231,7 +239,7 @@ public(package) fun new_coin<Asset, Share>(
 
     // An empty vault prices one whole share at par.
     let initial_price = share_math::share_price(0, 0, share_offset, decimals);
-    Vault {
+    let vault = Vault {
         id,
         roles,
         mode: ShareMode::Coin,
@@ -258,7 +266,10 @@ public(package) fun new_coin<Asset, Share>(
         pending_shares: 0,
         fee_state: fees::new_state(*params.fees(), initial_price, clock.timestamp_ms()),
         timelock_delay_ms: params.timelock_delay_ms(),
-    }
+    };
+    vault.assert_fee_recipients(registry, vault.fee_state.fee_collectors());
+    vault.assert_fee_recipients(registry, vault.fee_state.performance_fee_recipients());
+    vault
 }
 
 /// Create a derived PAS vault with share capabilities attached as dynamic object fields.
@@ -786,44 +797,76 @@ public fun cancel_management_fee_change<Asset, Share>(
     );
 }
 
-/// Update the performance-fee rate in millionths without a timelock.
+/// Update the performance-fee rate in millionths without a timelock; at most 1,000,000.
+/// Gains not yet crystallized are charged at the new rate. An unchanged rate emits no event.
 public fun update_performance_fee<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _new_rate: u64,
+    new_rate: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.fee_state.set_performance_fee_rate(new_rate)) {
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"update_performance_fee".to_string(),
+        );
+    };
 }
 
-/// Update the instant-redemption rate in basis points without a timelock.
+/// Update the instant-redemption rate in basis points without a timelock; at most 10,000.
+/// It applies from the next redemption. An unchanged rate emits no event.
 public fun update_instant_redemption_fee<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _new_rate_bps: u64,
+    new_rate_bps: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.fee_state.set_instant_redemption_fee_bps(new_rate_bps)) {
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"update_instant_redemption_fee".to_string(),
+        );
+    };
 }
 
 /// Replace collectable-fee recipients; percentages must total 1,000,000.
+/// Aborts for an empty list or one naming the vault or the Registry. An unchanged list
+/// emits no event.
 public fun update_fee_collectors<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _collectors: vector<Collector>,
+    collectors: vector<Collector>,
 ) {
-    abort
+    registry.assert_valid_version();
+    vault.assert_fee_recipients(registry, &collectors);
+    if (vault.fee_state.set_fee_collectors(collectors)) {
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"update_fee_collectors".to_string(),
+        );
+    };
 }
 
 /// Replace performance-fee recipients; percentages must total 1,000,000.
+/// Aborts for an empty list or one naming the vault or the Registry. An unchanged list
+/// emits no event.
 public fun update_performance_fee_collectors<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _collectors: vector<Collector>,
+    collectors: vector<Collector>,
 ) {
-    abort
+    registry.assert_valid_version();
+    vault.assert_fee_recipients(registry, &collectors);
+    if (vault.fee_state.set_performance_fee_recipients(collectors)) {
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"update_performance_fee_collectors".to_string(),
+        );
+    };
 }
 
 // === User flows ===
@@ -1265,6 +1308,24 @@ fun assert_cooldown(cooldown_ms: u64) {
 /// Zero means a request never expires.
 fun assert_fulfillment_window(window_ms: u64) {
     assert!(window_ms <= MAX_FULFILLMENT_WINDOW_MS, EFulfillmentWindowTooLong);
+}
+
+fun assert_timelock_delay(delay_ms: u64) {
+    assert!(delay_ms <= MAX_TIMELOCK_DELAY_MS, ETimelockDelayTooLong);
+}
+
+/// Fees sent to the vault's or the Registry's address would land outside every ledger.
+fun assert_fee_recipients<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    recipients: &vector<Collector>,
+) {
+    let (vault_address, registry_address) = (vault.id.to_address(), object::id_address(registry));
+    assert!(
+        !recipients.contains_address(vault_address) &&
+        !recipients.contains_address(registry_address),
+        EInvalidFeeRecipient,
+    );
 }
 
 /// Membership is required only while permissioning is enabled; roles provide no bypass.

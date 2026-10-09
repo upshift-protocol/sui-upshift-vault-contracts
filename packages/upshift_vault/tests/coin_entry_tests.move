@@ -4086,3 +4086,434 @@ fun cancelling_a_management_fee_change_through_a_retired_version_is_rejected() {
     vault.cancel_management_fee_change(&env.registry, &auth);
     abort
 }
+
+// === Fee settings ===
+
+fun one_collector(addr: address): vector<Collector> {
+    vector[fees::collector(addr, 1_000_000)]
+}
+
+#[test]
+fun owner_updates_the_performance_fee_rate_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 300_000);
+
+    assert_eq!(vault.fee_state().performance_fee_rate(), 300_000);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"update_performance_fee".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_performance_fee_rate_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 200_000);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun performance_fee_rate_of_the_whole_gain_is_accepted() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 1_000_000);
+    assert_eq!(vault.fee_state().performance_fee_rate(), 1_000_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun performance_fee_rate_above_the_whole_gain_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 1_000_001);
+    abort
+}
+
+#[test]
+fun raised_performance_fee_rate_applies_to_gains_not_yet_crystallized() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 400_000);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    // 40% of the 60,000 gain is 24,000, paid as 7,999 and 16,000.
+    assert_eq!(vault.idle_assets(), 376_001);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_updates_the_instant_redemption_fee_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_instant_redemption_fee(&env.registry, &auth, 75);
+
+    assert_eq!(vault.fee_state().instant_redemption_fee_bps(), 75);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"update_instant_redemption_fee".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_instant_redemption_fee_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_instant_redemption_fee(&env.registry, &auth, 0);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun instant_redemption_fee_of_the_whole_amount_is_accepted() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_instant_redemption_fee(&env.registry, &auth, 10_000);
+    assert_eq!(vault.fee_state().instant_redemption_fee_bps(), 10_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun instant_redemption_fee_above_the_whole_amount_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_instant_redemption_fee(&env.registry, &auth, 10_001);
+    abort
+}
+
+#[test]
+fun updated_instant_redemption_fee_applies_to_the_next_redemption() {
+    let (mut env, mut vault) = setup_vault(config());
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    let auth = env.owner_auth(&vault);
+    vault.update_instant_redemption_fee(&env.registry, &auth, 100);
+
+    env.scenario.next_tx(ALICE);
+    let part = shares.split(500_000, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, part);
+    assert_eq!(assets.value(), 495_000);
+    assert_eq!(vault.total_collectable_fees(), 5_000);
+    destroy(assets);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_replaces_fee_collectors_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_fee_collectors(&env.registry, &auth, two_collectors());
+
+    assert_eq!(*vault.fee_state().fee_collectors(), two_collectors());
+    assert!(vault.fee_state().performance_fee_recipients().is_empty());
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"update_fee_collectors".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_replaces_performance_fee_recipients_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee_collectors(&env.registry, &auth, two_collectors());
+
+    assert_eq!(*vault.fee_state().performance_fee_recipients(), two_collectors());
+    assert!(vault.fee_state().fee_collectors().is_empty());
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"update_performance_fee_collectors".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun replacing_either_recipient_list_with_itself_emits_nothing() {
+    let mut config = config();
+    config.fee_collectors = two_collectors();
+    config.performance_fee_recipients = one_collector(COLLECTOR);
+    let (mut env, mut vault) = setup_vault(config);
+    let auth = env.owner_auth(&vault);
+    vault.update_fee_collectors(&env.registry, &auth, two_collectors());
+    vault.update_performance_fee_collectors(&env.registry, &auth, one_collector(COLLECTOR));
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun replaced_fee_collectors_receive_the_next_collection() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    let auth = env.owner_auth(&vault);
+    vault.update_fee_collectors(&env.registry, &auth, one_collector(COLLECTOR));
+    vault.collect_fees(&env.registry);
+    // A single collector takes the whole 5,000, so no dust is left.
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.idle_assets(), 500_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun replaced_performance_fee_recipients_receive_the_next_charge() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee_collectors(&env.registry, &auth, one_collector(COLLECTOR));
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    // A single recipient takes the whole 12,000.
+    assert_eq!(vault.idle_assets(), 388_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun address_listed_twice_as_a_fee_collector_is_paid_for_each_entry() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    let auth = env.owner_auth(&vault);
+    let twice = vector[fees::collector(COLLECTOR, 500_000), fees::collector(COLLECTOR, 500_000)];
+    vault.update_fee_collectors(&env.registry, &auth, twice);
+    vault.collect_fees(&env.registry);
+    // Both halves of the 5,000 pool go to the same address.
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.idle_assets(), 500_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ENoCollectors, location = fees)]
+fun fee_collectors_cannot_be_replaced_with_an_empty_list() {
+    let mut config = config();
+    config.fee_collectors = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    let auth = env.owner_auth(&vault);
+    vault.update_fee_collectors(&env.registry, &auth, vector[]);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoCollectors, location = fees)]
+fun empty_fee_collector_list_cannot_be_set_again_as_empty() {
+    // The list is empty from creation, so the replacement equals the current value.
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_fee_collectors(&env.registry, &auth, vector[]);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun fee_collectors_must_total_the_whole() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_fee_collectors(&env.registry, &auth, vector[fees::collector(COLLECTOR, 999_999)]);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun vault_address_cannot_be_a_fee_collector() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let collectors = one_collector(object::id_address(&vault));
+    vault.update_fee_collectors(&env.registry, &auth, collectors);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun registry_address_cannot_be_a_fee_collector() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let collectors = vector[
+        fees::collector(COLLECTOR, 500_000),
+        fees::collector(object::id_address(&env.registry), 500_000),
+    ];
+    vault.update_fee_collectors(&env.registry, &auth, collectors);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoCollectors, location = fees)]
+fun performance_fee_recipients_cannot_be_replaced_with_an_empty_list() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee_collectors(&env.registry, &auth, vector[]);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun performance_fee_recipients_must_total_the_whole() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee_collectors(
+        &env.registry,
+        &auth,
+        vector[fees::collector(COLLECTOR, 999_999)],
+    );
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun vault_address_cannot_be_a_performance_fee_recipient() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let recipients = vector[
+        fees::collector(COLLECTOR, 500_000),
+        fees::collector(object::id_address(&vault), 500_000),
+    ];
+    vault.update_performance_fee_collectors(&env.registry, &auth, recipients);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun registry_address_cannot_be_a_performance_fee_recipient() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let recipients = one_collector(object::id_address(&env.registry));
+    vault.update_performance_fee_collectors(&env.registry, &auth, recipients);
+    abort
+}
+
+#[test]
+fun fee_settings_change_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 300_000);
+    vault.update_instant_redemption_fee(&env.registry, &auth, 75);
+    vault.update_fee_collectors(&env.registry, &auth, two_collectors());
+    vault.update_performance_fee_collectors(&env.registry, &auth, one_collector(COLLECTOR));
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 4);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun updating_the_performance_fee_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.update_performance_fee(&env.registry, &auth, 300_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun updating_the_instant_redemption_fee_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.update_instant_redemption_fee(&env.registry, &auth, 75);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun replacing_fee_collectors_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.update_fee_collectors(&env.registry, &auth, two_collectors());
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun replacing_performance_fee_recipients_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.update_performance_fee_collectors(&env.registry, &auth, two_collectors());
+    abort
+}
+
+// === Creation: fee inputs ===
+
+#[test]
+fun creation_keeps_both_fee_recipient_lists() {
+    let mut config = config();
+    config.fee_collectors = two_collectors();
+    config.performance_fee_recipients = one_collector(COLLECTOR);
+    let (env, vault) = setup_vault(config);
+    assert_eq!(*vault.fee_state().fee_collectors(), two_collectors());
+    assert_eq!(*vault.fee_state().performance_fee_recipients(), one_collector(COLLECTOR));
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun creation_accepts_a_timelock_delay_of_thirty_days() {
+    let mut config = config();
+    config.timelock_delay_ms = 30 * MS_PER_DAY;
+    create_with(config);
+}
+
+#[test, expected_failure(abort_code = vault::ETimelockDelayTooLong, location = vault)]
+fun creation_rejects_a_timelock_delay_above_thirty_days() {
+    let mut config = config();
+    config.timelock_delay_ms = 30 * MS_PER_DAY + 1;
+    create_with(config);
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun creation_rejects_the_vault_as_a_fee_collector() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut config = config();
+    config.fee_collectors = one_collector(env.registry.derive_vault_address<TEST_SHARE>());
+    let _vault = env.create(treasury, metadata, config);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun creation_rejects_the_registry_as_a_fee_collector() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut config = config();
+    config.fee_collectors = one_collector(object::id_address(&env.registry));
+    let _vault = env.create(treasury, metadata, config);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun creation_rejects_the_vault_as_a_performance_fee_recipient() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut config = config();
+    config.performance_fee_recipients =
+        one_collector(env.registry.derive_vault_address<TEST_SHARE>());
+    let _vault = env.create(treasury, metadata, config);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidFeeRecipient, location = vault)]
+fun creation_rejects_the_registry_as_a_performance_fee_recipient() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut config = config();
+    config.performance_fee_recipients = one_collector(object::id_address(&env.registry));
+    let _vault = env.create(treasury, metadata, config);
+    abort
+}
