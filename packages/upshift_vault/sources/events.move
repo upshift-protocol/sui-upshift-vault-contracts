@@ -410,13 +410,19 @@ public(package) fun emit_performance_fee_charged<Asset, Share>(
 }
 
 public(package) fun emit_fees_collected<Asset, Share>(
-    _vault_id: ID,
-    _paid: u64,
-    _remaining: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    paid: u64,
+    remaining: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(FeesCollected<Asset, Share> {
+        vault_id,
+        paid,
+        remaining,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_config_updated<Asset, Share>(vault_id: ID, action: String) {
@@ -645,6 +651,17 @@ public fun management_fee_charged_for_testing<Asset, Share>(
     total_supply: u64,
 ): ManagementFeeCharged<Asset, Share> {
     ManagementFeeCharged { vault_id, fee, charged_at_ms, total_assets, total_supply }
+}
+
+#[test_only]
+public fun fees_collected_for_testing<Asset, Share>(
+    vault_id: ID,
+    paid: u64,
+    remaining: u64,
+    total_assets: u128,
+    total_supply: u64,
+): FeesCollected<Asset, Share> {
+    FeesCollected { vault_id, paid, remaining, total_assets, total_supply }
 }
 
 #[test_only]

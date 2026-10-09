@@ -106,6 +106,8 @@ const EZeroAmount: vector<u8> = b"Amount must not be zero";
 const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; report the gain first";
 #[error(code = 30)]
 const EAumIncreaseWhilePaused: vector<u8> = b"Deployed AUM cannot be increased while paused";
+#[error(code = 31)]
+const ENoFeeCollectors: vector<u8> = b"No fee collectors are set";
 
 // === Types ===
 
@@ -676,13 +678,26 @@ public fun charge_performance_fees<Asset, Share>(
 }
 
 /// Distribute collectable fees; anyone may call, and rounding dust stays in the pool.
-/// Aborts without collectors or sufficient idle capital.
-public fun collect_fees<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _ctx: &mut TxContext,
-) {
-    abort
+/// Aborts without collectors or sufficient idle capital. A pool too small to pay any
+/// collector is left alone. NAV is unchanged; available while paused.
+public fun collect_fees<Asset, Share>(vault: &mut Vault<Asset, Share>, registry: &Registry) {
+    registry.assert_valid_version();
+    let collectors = *vault.fee_state.fee_collectors();
+    assert!(!collectors.is_empty(), ENoFeeCollectors);
+    let payouts = fees::split_fee(vault.total_collectable_fees, &collectors);
+    let paid = payouts.fold!(0, |sum, payout| sum + payout);
+    if (paid == 0) return;
+    assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
+
+    vault.total_collectable_fees = vault.total_collectable_fees - paid;
+    vault.pay_from_idle(collectors, payouts);
+    events::emit_fees_collected<Asset, Share>(
+        vault.id.to_inner(),
+        paid,
+        vault.total_collectable_fees,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
 /// Schedule a management-fee rate in basis points using the current timelock delay.
@@ -1274,6 +1289,18 @@ fun accrue_management_fee<Asset, Share>(vault: &mut Vault<Asset, Share>, clock: 
         vault.total_assets(),
         vault.total_supply(),
     );
+}
+
+/// Send each recipient its payout from idle capital, to the recipient's address balance.
+/// A payout of zero sends nothing.
+fun pay_from_idle<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    recipients: vector<Collector>,
+    payouts: vector<u64>,
+) {
+    recipients.zip_do!(payouts, |recipient, payout| {
+        if (payout > 0) vault.idle.split(payout).send_funds(recipient.addr());
+    });
 }
 
 // === Test-only state ===

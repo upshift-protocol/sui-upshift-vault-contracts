@@ -20,6 +20,7 @@ use upshift_vault::{
         AumUpdated,
         ConfigUpdated,
         Deposited,
+        FeesCollected,
         ManagementFeeCharged,
         OperatorDeposited,
         OperatorWithdrew,
@@ -62,6 +63,9 @@ const PAYOUT: address = @0x10;
 /// Capital destinations the Owner registers.
 const SUBACCOUNT: address = @0x11;
 const OTHER_SUBACCOUNT: address = @0x12;
+/// Fee recipients.
+const COLLECTOR: address = @0x13;
+const OTHER_COLLECTOR: address = @0x14;
 
 const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
@@ -136,6 +140,11 @@ fun config(): Config {
         fee_collectors: vector[],
         performance_fee_recipients: vector[],
     }
+}
+
+/// One third to COLLECTOR and two thirds to OTHER_COLLECTOR, so most splits leave dust.
+fun two_collectors(): vector<Collector> {
+    vector[fees::collector(COLLECTOR, 333_333), fees::collector(OTHER_COLLECTOR, 666_667)]
 }
 
 fun build(config: Config): VaultParams {
@@ -3371,5 +3380,164 @@ fun charging_the_management_fee_through_a_retired_version_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
     env.retire_current_version();
     vault.charge_management_fee(&env.registry, &env.clock);
+    abort
+}
+
+// === Fee collection ===
+
+/// A vault whose pool holds a 5,000 instant fee: ALICE deposited 1,000,000 and redeemed
+/// half at 1%. Idle is 505,000 and total assets are 500,000. ALICE is the next sender.
+fun setup_pool(collectors: vector<Collector>): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 100;
+    config.fee_collectors = collectors;
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    let part = shares.split(500_000, env.scenario.ctx());
+    destroy(env.redeem(&mut vault, part));
+    destroy(shares);
+    env.scenario.next_tx(ALICE);
+    (env, vault)
+}
+
+#[test]
+fun collection_splits_the_pool_and_leaves_the_dust_without_moving_nav() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    assert_eq!(vault.total_collectable_fees(), 5_000);
+    // BOB holds no role.
+    env.scenario.next_tx(BOB);
+    vault.collect_fees(&env.registry);
+
+    // 5,000 splits into 1,666 and 3,333; the last unit stays in the pool.
+    assert_eq!(vault.total_collectable_fees(), 1);
+    assert_eq!(vault.idle_assets(), 500_001);
+    assert_eq!(vault.total_assets(), 500_000);
+    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(
+        event::events_by_type<FeesCollected<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::fees_collected_for_testing(object::id(&vault), 4_999, 1, 500_000, 500_000)],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun collection_skips_a_collector_whose_share_rounds_to_zero() {
+    let collectors = vector[
+        fees::collector(COLLECTOR, 1),
+        fees::collector(OTHER_COLLECTOR, 999_999),
+    ];
+    let (env, mut vault) = setup_pool(collectors);
+    vault.collect_fees(&env.registry);
+    // One millionth of 5,000 is nothing; the other collector takes 4,999.
+    assert_eq!(vault.total_collectable_fees(), 1);
+    assert_eq!(vault.idle_assets(), 500_001);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun collection_of_an_empty_pool_does_nothing() {
+    let mut config = config();
+    config.fee_collectors = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.scenario.next_tx(BOB);
+    vault.collect_fees(&env.registry);
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    assert_eq!(event::events_by_type<FeesCollected<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun collection_of_a_pool_too_small_to_split_does_nothing() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 100;
+    config.fee_collectors = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    // 1% of 100 is a fee of 1, which neither collector's share reaches.
+    let part = shares.split(100, env.scenario.ctx());
+    destroy(env.redeem(&mut vault, part));
+    assert_eq!(vault.total_collectable_fees(), 1);
+
+    env.scenario.next_tx(BOB);
+    vault.collect_fees(&env.registry);
+    assert_eq!(vault.total_collectable_fees(), 1);
+    assert_eq!(vault.idle_assets(), 999_901);
+    assert_eq!(event::events_by_type<FeesCollected<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENoFeeCollectors, location = vault)]
+fun collection_without_collectors_is_rejected() {
+    let (env, mut vault) = setup_pool(vector[]);
+    vault.collect_fees(&env.registry);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENoFeeCollectors, location = vault)]
+fun collection_without_collectors_is_rejected_even_with_an_empty_pool() {
+    let (env, mut vault) = setup_vault(config());
+    vault.collect_fees(&env.registry);
+    abort
+}
+
+#[test]
+fun collection_that_takes_all_idle_capital_succeeds() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    // Leave exactly the 4,999 the collectors are owed.
+    env.operator_deploys(&mut vault, SUBACCOUNT, 500_001);
+    vault.collect_fees(&env.registry);
+    assert_eq!(vault.idle_assets(), 0);
+    assert_eq!(vault.total_collectable_fees(), 1);
+    assert_eq!(vault.total_assets(), 500_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EInsufficientLiquidity, location = vault)]
+fun collection_one_unit_above_idle_capital_is_rejected() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 500_002);
+    vault.collect_fees(&env.registry);
+    abort
+}
+
+#[test]
+fun collection_succeeds_once_deployed_capital_returns() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    // The Operator may deploy the pool's share of idle capital too.
+    env.operator_deploys(&mut vault, SUBACCOUNT, 505_000);
+    assert_eq!(vault.idle_assets(), 0);
+    env.operator_returns(&mut vault, SUBACCOUNT, 10_000);
+    vault.collect_fees(&env.registry);
+    assert_eq!(vault.idle_assets(), 5_001);
+    assert_eq!(vault.total_collectable_fees(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun fees_are_collected_while_paused() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    env.owner_pauses(&mut vault);
+    vault.collect_fees(&env.registry);
+    assert_eq!(vault.total_collectable_fees(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun collecting_fees_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_pool(two_collectors());
+    env.retire_current_version();
+    vault.collect_fees(&env.registry);
     abort
 }
