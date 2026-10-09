@@ -39,6 +39,9 @@ const ENoGainAboveWatermark: vector<u8> = b"Share price is not above the high wa
 const EWatermarkWindowTooLong: vector<u8> = b"Watermark window must not exceed 365 days";
 #[error(code = 9)]
 const ENoSharesOutstanding: vector<u8> = b"No shares are outstanding";
+#[error(code = 10)]
+const EFeeShareTooLow: vector<u8> =
+    b"Each performance-fee recipient must receive at least one unit";
 
 /// Recipient and proportional payout weight; percentages are measured in millionths.
 public struct Collector has copy, drop, store {
@@ -161,6 +164,11 @@ public fun pct(collector: &Collector): u64 {
     collector.pct
 }
 
+/// Return whether any recipient in the list has this address.
+public fun contains_address(collectors: &vector<Collector>, addr: address): bool {
+    collectors.any!(|collector| collector.addr == addr)
+}
+
 // === Calculations ===
 
 /// Calculate annualized NAV * rate * elapsed / (10,000 * 365 days), rounded down.
@@ -196,6 +204,14 @@ public fun instant_redemption_fee(gross_assets: u64, rate_bps: u64): u64 {
 /// Return rounded-down payouts in collector order; leave dust in the collectable pool.
 public fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
     collectors.map_ref!(|collector| amount.mul_div(collector.pct, RATE_DENOMINATOR))
+}
+
+/// Split a performance fee like split_fee; the remainder stays with the vault's holders.
+/// Aborts if any recipient's payout rounds down to zero.
+public fun split_performance_fee(amount: u64, recipients: &vector<Collector>): vector<u64> {
+    let payouts = split_fee(amount, recipients);
+    assert!(payouts.all!(|payout| *payout > 0), EFeeShareTooLow);
+    payouts
 }
 
 // === State changes ===
@@ -250,24 +266,39 @@ public(package) fun set_management_fee_bps(state: &mut FeeState, value: u64) {
     state.management_fee_bps = value;
 }
 
-public(package) fun set_performance_fee_rate(state: &mut FeeState, value: u64) {
+/// Returns whether the rate changed.
+public(package) fun set_performance_fee_rate(state: &mut FeeState, value: u64): bool {
     assert_performance_fee_rate(value);
+    let changed = state.performance_fee_rate != value;
     state.performance_fee_rate = value;
+    changed
 }
 
-public(package) fun set_instant_redemption_fee_bps(state: &mut FeeState, value: u64) {
+/// Returns whether the rate changed.
+public(package) fun set_instant_redemption_fee_bps(state: &mut FeeState, value: u64): bool {
     assert_instant_redemption_fee_bps(value);
+    let changed = state.instant_redemption_fee_bps != value;
     state.instant_redemption_fee_bps = value;
+    changed
 }
 
-public(package) fun set_fee_collectors(state: &mut FeeState, value: vector<Collector>) {
+/// Returns whether the list changed.
+public(package) fun set_fee_collectors(state: &mut FeeState, value: vector<Collector>): bool {
     validate_collectors(&value);
+    let changed = state.fee_collectors != value;
     state.fee_collectors = value;
+    changed
 }
 
-public(package) fun set_performance_fee_recipients(state: &mut FeeState, value: vector<Collector>) {
+/// Returns whether the list changed.
+public(package) fun set_performance_fee_recipients(
+    state: &mut FeeState,
+    value: vector<Collector>,
+): bool {
     validate_collectors(&value);
+    let changed = state.performance_fee_recipients != value;
     state.performance_fee_recipients = value;
+    changed
 }
 
 // === Reads ===

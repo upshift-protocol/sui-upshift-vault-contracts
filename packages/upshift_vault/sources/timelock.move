@@ -5,7 +5,7 @@
 ///   (none) -- schedule(v, t) --> (v, ready at t + delay)
 ///   (v, ready) -- schedule(w, u) --> (w, ready at u + delay)   replaces v, restarts the delay
 ///   (v, ready) -- execute(now >= ready) --> (none), returns v
-///   (v, ready) -- cancel --> (none)
+///   (v, ready) -- cancel --> (none), returns v
 /// The delay is fixed when the change is scheduled. A scheduled change never expires.
 ///
 /// Callers authorize every operation and use each key with a single value type.
@@ -71,12 +71,13 @@ public(package) fun execute<Key: copy + drop + store, Value: store + drop>(
     value
 }
 
-/// Remove a scheduled value without executing it; aborts if absent.
+/// Remove a scheduled value without executing it and return it; aborts if absent.
 public(package) fun cancel<Key: copy + drop + store, Value: store + drop>(
     parent: &mut UID,
     key: Key,
-) {
-    parent.remove<Key, Value>(key);
+): Value {
+    let PendingChange { value, .. } = parent.remove<Key, Value>(key);
+    value
 }
 
 /// Return the scheduled Unix execution time in milliseconds, or None if absent.

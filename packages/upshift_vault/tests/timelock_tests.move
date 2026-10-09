@@ -124,6 +124,14 @@ fun cancelled_change_is_removed_and_can_be_scheduled_again() {
     teardown(parent, clock);
 }
 
+#[test]
+fun cancelling_returns_the_scheduled_value() {
+    let (mut parent, clock) = setup(1_000);
+    parent.schedule(RateKey(), 250u64, 500, &clock);
+    assert_eq!(parent.cancel<_, u64>(RateKey()), 250);
+    teardown(parent, clock);
+}
+
 #[test, expected_failure(abort_code = timelock::ENotReady, location = timelock)]
 fun change_cannot_execute_one_millisecond_early() {
     let (mut parent, mut clock) = setup(1_000);

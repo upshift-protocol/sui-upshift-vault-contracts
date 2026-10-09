@@ -84,6 +84,15 @@ fun collector_list_above_the_whole_is_rejected() {
 }
 
 #[test]
+fun contains_address_finds_only_listed_recipients() {
+    let collectors = two_collectors();
+    assert!(fees::contains_address(&collectors, @0xA));
+    assert!(fees::contains_address(&collectors, @0xB));
+    assert!(!fees::contains_address(&collectors, @0xC));
+    assert!(!fees::contains_address(&vector[], @0xA));
+}
+
+#[test]
 fun state_starts_from_the_params_at_the_creation_time() {
     let state = new_state();
     assert_eq!(state.management_fee_bps(), 200);
@@ -251,6 +260,35 @@ fun split_never_pays_out_more_than_the_amount() {
     });
 }
 
+#[test]
+fun performance_split_rounds_each_payout_down() {
+    // 333,333 and 666,667 millionths of 10 are 3.33 and 6.67.
+    assert_eq!(fees::split_performance_fee(10, &two_collectors()), vector[3, 6]);
+}
+
+#[test]
+fun performance_split_accepts_a_payout_of_one_unit() {
+    // 333,333 millionths of 4 is 1.33, the smallest payout that is not zero.
+    assert_eq!(fees::split_performance_fee(4, &two_collectors()), vector[1, 2]);
+}
+
+#[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]
+fun performance_split_rejects_a_payout_that_rounds_to_zero() {
+    // 333,333 millionths of 3 is 0.99.
+    fees::split_performance_fee(3, &two_collectors());
+}
+
+#[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]
+fun performance_split_of_a_zero_fee_is_rejected() {
+    fees::split_performance_fee(0, &two_collectors());
+}
+
+#[test]
+fun performance_split_among_no_recipients_pays_no_one() {
+    assert_eq!(fees::split_performance_fee(10, &vector[]), vector[]);
+    assert_eq!(fees::split_performance_fee(0, &vector[]), vector[]);
+}
+
 // === Accrual state ===
 
 #[test]
@@ -345,6 +383,20 @@ fun setters_replace_rates_and_recipient_lists() {
     assert_eq!(state.instant_redemption_fee_bps(), 10_000);
     assert_eq!(*state.fee_collectors(), vector[fees::collector(@0xD, 1_000_000)]);
     assert_eq!(*state.performance_fee_recipients(), two_collectors());
+    destroy(state);
+}
+
+#[test]
+fun setters_report_whether_the_value_changed() {
+    let mut state = new_state();
+    assert!(state.set_performance_fee_rate(300_000));
+    assert!(!state.set_performance_fee_rate(300_000));
+    assert!(state.set_instant_redemption_fee_bps(75));
+    assert!(!state.set_instant_redemption_fee_bps(75));
+    assert!(state.set_fee_collectors(vector[fees::collector(@0xD, 1_000_000)]));
+    assert!(!state.set_fee_collectors(vector[fees::collector(@0xD, 1_000_000)]));
+    assert!(state.set_performance_fee_recipients(two_collectors()));
+    assert!(!state.set_performance_fee_recipients(two_collectors()));
     destroy(state);
 }
 
