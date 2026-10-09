@@ -63,6 +63,17 @@ The Owner registers capital destinations with `vault::register_subaccount`. Oper
 - A report may move deployed AUM by at most the per-report bound, and reports within 24 hours share a cumulative bound that starts at +10% / -5%. The Owner sets them with `vault::set_aum_limits` and `vault::set_aum_cumulative_limits`. While the vault is paused, a report cannot raise deployed AUM.
 - A subaccount's principal is the capital sent to it and not yet returned. It is a reconciliation record outside total assets, and a subaccount can be deregistered only once it is zero.
 
+### Fees
+
+Charging and collecting fees need no authorization, and stay available while the vault is paused.
+
+- `vault::charge_management_fee` charges the annual rate on current total assets for the time since the last charge. The fee joins the collectable fees, which are deducted from total assets. Nothing accrues between calls, so call it after an AUM report.
+- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. It does not charge the management fee first.
+- `vault::collect_fees` pays the collectable fees to the fee collectors. Idle capital is not reserved for it: it aborts while too little is idle.
+- The Owner changes the performance and instant-redemption rates and both recipient lists directly. A management-fee change is scheduled with `vault::schedule_management_fee_change` and applied with `vault::execute_management_fee_change` once the vault's timelock delay has passed; the time up to then is charged at the old rate.
+
+Fees are sent to the recipients' address balances.
+
 ## Roles and authorization
 
 | Role | Scope | Responsibility |

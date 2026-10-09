@@ -22,7 +22,7 @@ Each successful check prints `PASS`. A failed assertion or command makes the scr
 | [check_auth_types.mjs](check_auth_types.mjs) | Check visibility, authorization types and creation-input abilities by compiling temporary external Move packages. | No |
 | [test_share_publish.mjs](test_share_publish.mjs) | Publish two share templates and verify currency creation, capabilities, metadata and mint/burn. | Yes |
 | [test_registry_publish.mjs](test_registry_publish.mjs) | Publish/upgrade the core package and verify Registry roles, events and compatibility-version retirement. | Yes |
-| [test_coin_vault.mjs](test_coin_vault.mjs) | Create a Coin vault from published share templates, then deposit, redeem, queue withdrawals and move capital. | Yes |
+| [test_coin_vault.mjs](test_coin_vault.mjs) | Create a Coin vault from published share templates, then deposit, redeem, queue withdrawals, move capital and charge fees. | Yes |
 | [lib/sui_localnet.mjs](lib/sui_localnet.mjs) | Shared command execution, package copying, local-network setup and cleanup helpers. Imported by the scripts; not a standalone test. | When `withLocalNetwork` is called |
 
 ### check_auth_types.mjs
@@ -71,6 +71,8 @@ Publishes the core package and three share templates on a disposable local netwo
 - With the queue attached, instant redemption aborts and requests escrow shares. A third party finalizes a request to the payout's address balance, and the owner cancels another.
 - While the vault is paused, deposits and finalization abort.
 - The Operator deploys idle capital to a registered subaccount's address balance, reports a gain within the bound and returns it. A deployment to an unregistered address, a return above deployed AUM, a report above the bound and deregistering a subaccount that still holds principal all abort.
+- The Owner sets the fee recipients and the performance rate. An address with no role then collects the fee pool and charges the performance fee, and each recipient's address balance grows by its share. A recipient list naming the vault and a second charge on the same gain abort.
+- A scheduled management-fee change aborts before its delay has passed. Executing it charges the time so far at the old rate, and later charges use the new rate.
 
 ## Shared local-network helpers
 

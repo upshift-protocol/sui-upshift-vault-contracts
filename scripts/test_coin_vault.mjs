@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Create a Coin vault on an isolated local Sui network, then deposit, redeem, queue withdrawals
-// and move capital to a subaccount and back.
+// Create a Coin vault on an isolated local Sui network, then deposit, redeem, queue withdrawals,
+// move capital to a subaccount and back, and charge and collect fees.
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   ROOT, copyPackage, created, emitted, otherAddress, publishedPackage, withLocalNetwork,
 } from "./lib/sui_localnet.mjs";
@@ -13,6 +14,13 @@ const COIN_REGISTRY = "@0xC";
 const U64_MAX = String(2n ** 64n - 1n);
 const SHARE_OFFSET = 1_000n;
 const INSTANT_FEE_BPS = 50n;
+// 100% a year, so that a few seconds on the capital added for the fee steps charge whole units.
+const MANAGEMENT_FEE_BPS = 10_000n;
+const NEW_MANAGEMENT_FEE_BPS = 5_000n;
+const PERFORMANCE_FEE_RATE = 200_000n;
+// Long enough that the attempt right after scheduling is still early, short enough to wait out.
+const TIMELOCK_DELAY_MS = 10_000n;
+const MS_PER_YEAR = 31_536_000_000n;
 const DEPOSIT = 1_000_000n;
 
 async function verifyCoinVault({ client, reject, temporary }) {
@@ -75,13 +83,15 @@ async function verifyCoinVault({ client, reject, temporary }) {
     "--make-move-vec", `<${core}::fees::Collector>`, "[]", "--assign", "fee_collectors",
     "--make-move-vec", `<${core}::fees::Collector>`, "[]", "--assign", "performance_recipients",
     "--move-call", `${core}::fees::new_params`,
-    "0", "0", String(INSTANT_FEE_BPS), "0", "fee_collectors", "performance_recipients",
+    String(MANAGEMENT_FEE_BPS), String(PERFORMANCE_FEE_RATE), String(INSTANT_FEE_BPS),
+    // No watermark window, so a gain can be charged within this run.
+    "0", "fee_collectors", "performance_recipients",
     "--assign", "fees",
     "--move-call", `${core}::vault_params::new`,
     `@${sender}`, `vector[@${sender}]`, String(SHARE_OFFSET),
     "0", U64_MAX, U64_MAX, U64_MAX, "1000", "500", "false", "vector[]",
     // No cooldown, so a request can be finalized within this run.
-    "0", "604800000", "172800000", "fees",
+    "0", "604800000", String(TIMELOCK_DELAY_MS), "fees",
     "--assign", "params",
     "--move-call", `${core}::registry::auth<${core}::roles::VaultCreatorRole>`,
     `@${registryId}`, "--assign", "authorization",
@@ -321,6 +331,157 @@ async function verifyCoinVault({ client, reject, temporary }) {
   );
   assert.equal(BigInt((await vault()).subaccount_count), 0n);
   console.log("PASS Capital return: principal repaid, then the Owner deregisters the subaccount");
+
+  // Fee recipients are addresses that hold no role. Fees arrive in their address balances.
+  const [collector, otherCollector, smallCollector, performanceRecipient] =
+    ["c01", "c02", "c03", "fee"].map((suffix) => `0x${"0".repeat(61)}${suffix}`);
+  const assetReceipts = (transaction) => transaction.balanceChanges
+    .filter((change) => change.coinType === asset.type)
+    .map((change) => [change.owner.AddressOwner, change.amount])
+    .sort();
+  const addressBalance = async (address) => {
+    const [held] = (await client("balance", address))[0];
+    assert.equal(held.balance.coinType, asset.type);
+    return held.balance.addressBalance;
+  };
+  // Build a recipient list and pass it to an Owner call in the same transaction.
+  const recipientsCall = (name, recipients) => [
+    "ptb",
+    ...recipients.flatMap(([address, pct], index) => [
+      "--move-call", `${core}::fees::collector`, `@${address}`, String(pct),
+      "--assign", `recipient_${index}`,
+    ]),
+    "--make-move-vec", `<${core}::fees::Collector>`,
+    `[${recipients.map((_, index) => `recipient_${index}`).join(", ")}]`, "--assign", "recipients",
+    "--move-call",
+    `${core}::vault::auth<${asset.type},${share.type},${core}::roles::OwnerRole>`,
+    `@${vaultId}`, `@${registryId}`, "--assign", "authorization",
+    "--move-call", `${core}::vault::${name}${types}`,
+    `@${vaultId}`, `@${registryId}`, "authorization", "recipients",
+    "--gas-budget", GAS_BUDGET, "--json",
+  ];
+  const configUpdated = (transaction) => emitted(transaction, core, "ConfigUpdated");
+  await reject(
+    "vault::EInvalidFeeRecipient",
+    ...recipientsCall("update_fee_collectors", [[vaultId, 1_000_000n]]),
+  );
+  assert.deepEqual(
+    configUpdated(await client(...recipientsCall(
+      "update_fee_collectors",
+      [[collector, 333_333n], [otherCollector, 666_666n], [smallCollector, 1n]],
+    ))),
+    [{ vault_id: vaultId, action: "update_fee_collectors" }],
+  );
+  assert.deepEqual(
+    configUpdated(await client(...recipientsCall(
+      "update_performance_fee_collectors", [[performanceRecipient, 1_000_000n]],
+    ))),
+    [{ vault_id: vaultId, action: "update_performance_fee_collectors" }],
+  );
+  assert.deepEqual(configUpdated(await asOwner("update_performance_fee", "250000")), [
+    { vault_id: vaultId, action: "update_performance_fee" },
+  ]);
+  assert.deepEqual(configUpdated(await asOwner("update_performance_fee", "250000")), []);
+  console.log("PASS Fee settings: the Owner sets both recipient lists and the performance rate");
+
+  // Charging and collecting take no authorization; an address with no role calls them.
+  const outsiderCall = (name, ...args) => [
+    "call", "--package", core, "--module", "vault", "--function", name,
+    "--type-args", asset.type, share.type, "--args", vaultId, registryId, ...args,
+    "--sender", outsider, "--gas-budget", GAS_BUDGET,
+  ];
+  // The pool holds the 5,000 instant fee. The two large shares round down to 1,666 and 3,333,
+  // the one-millionth share rounds to nothing, and one unit stays in the pool.
+  const collected = await client(...outsiderCall("collect_fees"));
+  assert.equal(collected.transaction.data.sender, outsider);
+  assert.deepEqual(emitted(collected, core, "FeesCollected"), [{
+    vault_id: vaultId, paid: "4999", remaining: "1",
+    total_assets: "650000", total_supply: "600000",
+  }]);
+  assert.deepEqual(assetReceipts(collected), [[collector, "1666"], [otherCollector, "3333"]]);
+  assert.equal(await addressBalance(collector), "1666");
+  assert.equal(await addressBalance(otherCollector), "3333");
+  assert.equal(BigInt((await vault()).idle), 650_001n);
+  console.log("PASS Fee collection: anyone pays the pool to the collectors' address balances");
+
+  // Total assets of 650,000 on 600,000 shares are 50,000 above the par watermark; 25% is 12,500.
+  const charged = await client(...outsiderCall("charge_performance_fees", "0x6"));
+  const performance = emitted(charged, core, "PerformanceFeeCharged");
+  assert.equal(performance.length, 1, JSON.stringify(performance));
+  assert.equal(performance[0].fee, "12500");
+  // The watermark becomes the price before the fee: 651,000 / 601,000 with the offset.
+  assert.equal(performance[0].high_watermark, "1083194675");
+  assert.equal(performance[0].total_assets, "637500");
+  assert.deepEqual(assetReceipts(charged), [[performanceRecipient, "12500"]]);
+  assert.equal(await addressBalance(performanceRecipient), "12500");
+  await reject("fees::ENoGainAboveWatermark", ...outsiderCall("charge_performance_fees", "0x6"));
+  console.log("PASS Performance fee: anyone charges a gain once and the recipient is paid from idle");
+
+  // A few seconds of management fee on the amounts so far is below one unit, so add capital.
+  await client(...depositOf(await mint(asset, 10n ** 15n)));
+  const scheduleOf = (rate) => ownerCall("schedule_management_fee_change", String(rate), CLOCK);
+  const executeCall = ownerCall("execute_management_fee_change", CLOCK);
+  const changeOf = (transaction, name) => {
+    const events = emitted(transaction, core, name);
+    assert.equal(events.length, 1, JSON.stringify(events));
+    assert.equal(events[0].vault_id, vaultId);
+    assert.equal(events[0].action, "management_fee");
+    return events[0];
+  };
+  assert.equal(changeOf(await client(...scheduleOf(7_000n)), "ChangeScheduled").value, "7000");
+  assert.equal(
+    changeOf(await asOwner("cancel_management_fee_change"), "ChangeCancelled").value, "7000",
+  );
+  await reject("timelock::ENotScheduled", ...executeCall);
+
+  const scheduled = changeOf(
+    await client(...scheduleOf(NEW_MANAGEMENT_FEE_BPS)), "ChangeScheduled",
+  );
+  assert.equal(scheduled.value, String(NEW_MANAGEMENT_FEE_BPS));
+  await reject("timelock::ENotReady", ...executeCall);
+  // Wait for the network clock to pass the ready time, with a margin for its granularity.
+  await delay(Math.max(0, Number(scheduled.ready_at_ms) - Date.now()) + 3_000);
+
+  const netAssets = (state) =>
+    BigInt(state.idle) + BigInt(state.deployed_aum) - BigInt(state.total_collectable_fees);
+  const managementFee = (assets, rate, from, to) =>
+    assets * rate * (BigInt(to) - BigInt(from)) / (MS_PER_YEAR * 10_000n);
+  const charge = (transaction) => {
+    const events = emitted(transaction, core, "ManagementFeeCharged");
+    assert.equal(events.length, 1, JSON.stringify(events));
+    return events[0];
+  };
+  // Execution first charges the time since creation at the old rate.
+  const before = await vault();
+  const executed = await client(...executeCall);
+  const accrued = charge(executed);
+  assert(BigInt(accrued.fee) > 0n);
+  assert.equal(BigInt(accrued.fee), managementFee(
+    netAssets(before), MANAGEMENT_FEE_BPS,
+    before.fee_state.fees_timestamp_ms, accrued.charged_at_ms,
+  ));
+  const change = changeOf(executed, "ChangeExecuted");
+  assert.equal(change.previous, String(MANAGEMENT_FEE_BPS));
+  assert.equal(change.value, String(NEW_MANAGEMENT_FEE_BPS));
+  const changed = await vault();
+  assert.equal(changed.fee_state.management_fee_bps, String(NEW_MANAGEMENT_FEE_BPS));
+  assert.equal(
+    BigInt(changed.total_collectable_fees),
+    BigInt(before.total_collectable_fees) + BigInt(accrued.fee),
+  );
+
+  // From then on anyone charges at the new rate, on assets net of the fees already charged.
+  await delay(2_000);
+  const later = charge(await client(...outsiderCall("charge_management_fee", "0x6")));
+  assert(BigInt(later.fee) > 0n);
+  assert.equal(BigInt(later.fee), managementFee(
+    netAssets(changed), NEW_MANAGEMENT_FEE_BPS, accrued.charged_at_ms, later.charged_at_ms,
+  ));
+  assert.equal(
+    BigInt((await vault()).total_collectable_fees),
+    BigInt(changed.total_collectable_fees) + BigInt(later.fee),
+  );
+  console.log("PASS Management fee: a rate change waits for its delay and charges the old rate first");
 
   // Capabilities sit with their holder between create_share and vault creation.
   // Shares minted in that gap make creation abort.
