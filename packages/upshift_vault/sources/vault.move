@@ -685,9 +685,9 @@ public fun charge_management_fee<Asset, Share>(
 
 /// Crystallize performance fees and pay recipients from idle capital; anyone may call.
 /// Aborts before the watermark window elapses, with no shares outstanding, without a
-/// price above the watermark, when a recipient's payout rounds to zero or with
-/// insufficient idle capital. With no recipients nothing is paid and the watermark
-/// still moves. Management fees are not accrued here. Available while paused.
+/// price above the watermark, when a fee leaves a recipient's payout at zero or with
+/// insufficient idle capital. With no recipients or a fee of zero, nothing is paid and
+/// the watermark still moves. Management fees are not accrued here. Available while paused.
 public fun charge_performance_fees<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,

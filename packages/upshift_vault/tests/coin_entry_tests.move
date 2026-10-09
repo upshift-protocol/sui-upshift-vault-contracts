@@ -3780,8 +3780,9 @@ fun performance_fee_is_rejected_when_a_recipient_would_get_nothing() {
     abort
 }
 
-#[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]
-fun zero_performance_rate_with_recipients_is_rejected() {
+/// The vault of setup_gain with a performance rate of zero and two recipients.
+/// ALICE is the next sender.
+fun setup_gain_at_zero_rate(): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
     let mut config = config();
     config.performance_fee_rate = 0;
     config.performance_fee_recipients = two_collectors();
@@ -3791,8 +3792,64 @@ fun zero_performance_rate_with_recipients_is_rejected() {
     env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
     env.advance_to(30 * MS_PER_DAY);
     env.operator_reports(&mut vault, 660_000);
+    (env, vault)
+}
+
+#[test]
+fun zero_performance_fee_pays_no_one_and_still_moves_the_watermark() {
+    let (mut env, mut vault) = setup_gain_at_zero_rate();
+    env.scenario.next_tx(BOB);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+
+    assert_eq!(vault.idle_assets(), 400_000);
+    assert_eq!(vault.total_assets(), 1_060_000);
+    assert_eq!(vault.fee_state().high_watermark(), 1_059_940);
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
+    assert_eq!(
+        event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::performance_fee_charged_for_testing(
+                object::id(&vault),
+                0,
+                1_059_940,
+                START_MS + 30 * MS_PER_DAY,
+                1_060_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
+fun gain_crystallized_at_a_zero_rate_is_not_charged_by_a_later_rate() {
+    let (mut env, mut vault) = setup_gain_at_zero_rate();
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    // The Owner takes the whole gain from now on; the 60,000 is already behind the watermark.
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 1_000_000);
+    env.advance_to(60 * MS_PER_DAY);
     vault.charge_performance_fees(&env.registry, &env.clock);
     abort
+}
+
+#[test]
+fun gain_too_small_for_a_fee_only_moves_the_watermark() {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.advance_to(30 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 600_004);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    // 20% of a gain of 4 is 0.8, which rounds down to no fee.
+    assert_eq!(vault.idle_assets(), 400_000);
+    assert_eq!(vault.fee_state().high_watermark(), 1_000_003);
+    destroy(vault);
+    env.teardown();
 }
 
 #[test]

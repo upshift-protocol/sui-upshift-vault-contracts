@@ -278,9 +278,9 @@ fun performance_split_rejects_a_payout_that_rounds_to_zero() {
     fees::split_performance_fee(3, &two_collectors());
 }
 
-#[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]
-fun performance_split_of_a_zero_fee_is_rejected() {
-    fees::split_performance_fee(0, &two_collectors());
+#[test]
+fun performance_split_of_a_zero_fee_pays_no_one() {
+    assert_eq!(fees::split_performance_fee(0, &two_collectors()), vector[0, 0]);
 }
 
 #[test]

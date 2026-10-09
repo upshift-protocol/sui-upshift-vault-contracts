@@ -207,10 +207,10 @@ public fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
 }
 
 /// Split a performance fee like split_fee; the remainder stays with the vault's holders.
-/// Aborts if any recipient's payout rounds down to zero.
+/// A fee of zero pays no one. Aborts if a fee leaves any recipient's payout at zero.
 public fun split_performance_fee(amount: u64, recipients: &vector<Collector>): vector<u64> {
     let payouts = split_fee(amount, recipients);
-    assert!(payouts.all!(|payout| *payout > 0), EFeeShareTooLow);
+    assert!(amount == 0 || payouts.all!(|payout| *payout > 0), EFeeShareTooLow);
     payouts
 }
 
