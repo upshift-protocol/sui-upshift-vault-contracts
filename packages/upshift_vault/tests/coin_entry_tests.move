@@ -18,6 +18,9 @@ use upshift_vault::{
     events::{
         Self,
         AumUpdated,
+        ChangeCancelled,
+        ChangeExecuted,
+        ChangeScheduled,
         ConfigUpdated,
         Deposited,
         FeesCollected,
@@ -42,6 +45,7 @@ use upshift_vault::{
     registry::{Self, Registry},
     roles::{Self, OperatorRole, OwnerRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
+    timelock,
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
     versioning,
@@ -3787,5 +3791,298 @@ fun charging_the_performance_fee_through_a_retired_version_is_rejected() {
     let (mut env, mut vault) = setup_gain(two_collectors());
     env.retire_current_version();
     vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+// === Management-fee timelock ===
+
+/// The Owner schedules `rate_bps` at the current test time; ALICE is the next sender.
+fun owner_schedules_rate(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, rate_bps: u64) {
+    let auth = env.owner_auth(vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, rate_bps, &env.clock);
+    env.scenario.next_tx(ALICE);
+}
+
+#[test]
+fun no_management_fee_change_is_pending_at_creation() {
+    let (env, vault) = setup_vault(config());
+    assert_eq!(vault.pending_management_fee(), option::none());
+    assert_eq!(vault.management_fee_ready_at_ms(), option::none());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_schedules_a_management_fee_change_that_waits_for_the_delay() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, 300, &env.clock);
+
+    assert_eq!(vault.pending_management_fee(), option::some(300));
+    assert_eq!(vault.management_fee_ready_at_ms(), option::some(START_MS + 2 * MS_PER_DAY));
+    assert_eq!(vault.fee_state().management_fee_bps(), 200);
+    assert_eq!(
+        event::events_by_type<ChangeScheduled<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::change_scheduled_for_testing(
+                object::id(&vault),
+                b"management_fee".to_string(),
+                300,
+                START_MS + 2 * MS_PER_DAY,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_change_to_the_full_rate_can_be_scheduled() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 10_000);
+    assert_eq!(vault.pending_management_fee(), option::some(10_000));
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun management_fee_change_above_the_full_rate_is_rejected_when_scheduled() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 10_001);
+    abort
+}
+
+#[test]
+fun scheduling_the_current_management_rate_is_allowed() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 200);
+    assert_eq!(vault.pending_management_fee(), option::some(200));
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_change_executes_exactly_at_its_ready_time() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(2 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+
+    assert_eq!(vault.fee_state().management_fee_bps(), 300);
+    assert_eq!(vault.pending_management_fee(), option::none());
+    assert_eq!(vault.management_fee_ready_at_ms(), option::none());
+    assert_eq!(
+        event::events_by_type<ChangeExecuted<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::change_executed_for_testing(
+                object::id(&vault),
+                b"management_fee".to_string(),
+                200,
+                300,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = timelock::ENotReady, location = timelock)]
+fun management_fee_change_one_millisecond_early_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(2 * MS_PER_DAY - 1);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test]
+fun executing_a_change_charges_the_old_rate_first_and_the_new_rate_afterwards() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_schedules_rate(&mut vault, 400);
+    env.advance_to(HALF_YEAR_MS);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+
+    // The first half-year is charged at 2% before the rate becomes 4%.
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + HALF_YEAR_MS);
+    assert_eq!(
+        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::management_fee_charged_for_testing(
+                object::id(&vault),
+                10_000,
+                START_MS + HALF_YEAR_MS,
+                990_000,
+                1_000_000,
+            ),
+        ],
+    );
+
+    // The second half-year costs 4% a year on 990,000.
+    env.advance_to(2 * HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 29_800);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun rescheduling_replaces_the_pending_rate_and_restarts_the_delay() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, 500, &env.clock);
+
+    assert_eq!(vault.pending_management_fee(), option::some(500));
+    assert_eq!(vault.management_fee_ready_at_ms(), option::some(START_MS + 3 * MS_PER_DAY));
+    // Replacing is reported as a new schedule, not as a cancellation.
+    assert_eq!(
+        event::events_by_type<ChangeScheduled<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::change_scheduled_for_testing(
+                object::id(&vault),
+                b"management_fee".to_string(),
+                500,
+                START_MS + 3 * MS_PER_DAY,
+            ),
+        ],
+    );
+    assert_eq!(event::events_by_type<ChangeCancelled<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = timelock::ENotReady, location = timelock)]
+fun rescheduled_change_cannot_execute_at_the_first_ready_time() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(MS_PER_DAY);
+    env.owner_schedules_rate(&mut vault, 500);
+    env.advance_to(2 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test]
+fun owner_cancels_a_scheduled_management_fee_change() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    let auth = env.owner_auth(&vault);
+    vault.cancel_management_fee_change(&env.registry, &auth);
+
+    assert_eq!(vault.pending_management_fee(), option::none());
+    assert_eq!(vault.management_fee_ready_at_ms(), option::none());
+    assert_eq!(vault.fee_state().management_fee_bps(), 200);
+    assert_eq!(
+        event::events_by_type<ChangeCancelled<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::change_cancelled_for_testing(
+                object::id(&vault),
+                b"management_fee".to_string(),
+                300,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = timelock::ENotScheduled, location = timelock)]
+fun cancelled_management_fee_change_cannot_execute() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    let auth = env.owner_auth(&vault);
+    vault.cancel_management_fee_change(&env.registry, &auth);
+    env.advance_to(2 * MS_PER_DAY);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::ENotScheduled, location = timelock)]
+fun executed_management_fee_change_cannot_execute_again() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(2 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::ENotScheduled, location = timelock)]
+fun executing_without_a_scheduled_management_fee_change_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = timelock::ENotScheduled, location = timelock)]
+fun cancelling_without_a_scheduled_management_fee_change_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.cancel_management_fee_change(&env.registry, &auth);
+    abort
+}
+
+#[test]
+fun zero_delay_lets_a_scheduled_change_execute_at_once() {
+    let mut config = config();
+    config.timelock_delay_ms = 0;
+    let (mut env, mut vault) = setup_vault(config);
+    let auth = env.owner_auth(&vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, 300, &env.clock);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    assert_eq!(vault.fee_state().management_fee_bps(), 300);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_change_is_scheduled_and_executed_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(2 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    assert_eq!(vault.fee_state().management_fee_bps(), 300);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun scheduling_a_management_fee_change_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.schedule_management_fee_change(&env.registry, &auth, 300, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun executing_a_management_fee_change_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(2 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun cancelling_a_management_fee_change_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.cancel_management_fee_change(&env.registry, &auth);
     abort
 }

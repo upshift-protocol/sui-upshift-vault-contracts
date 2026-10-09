@@ -21,6 +21,7 @@ use upshift_vault::{
     registry::Registry,
     roles::{Self, Roles, OwnerRole, OperatorRole, VaultCreatorRole},
     share_math,
+    timelock,
     vault_params::VaultParams,
     withdrawal::{Self, WithdrawalRequest}
 };
@@ -32,12 +33,19 @@ use fun dof::add as UID.add;
 use fun dof::borrow as UID.borrow;
 use fun dof::borrow_mut as UID.borrow_mut;
 use fun may_finalize as WithdrawalRequest.may_finalize;
+use fun timelock::cancel as UID.cancel_change;
+use fun timelock::execute as UID.execute_change;
+use fun timelock::pending_value as UID.pending_change;
+use fun timelock::ready_at_ms as UID.change_ready_at_ms;
+use fun timelock::schedule as UID.schedule_change;
 use fun withdrawal::derive_address as ID.derive_withdrawal_address;
 
 const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
 /// A deposit into a vault with no shares outstanding must mint at least this many times the offset.
 const OPENING_SHARES_PER_OFFSET: u64 = 100;
+/// Action name carried by the events of a timelocked management-fee change.
+const MANAGEMENT_FEE_ACTION: vector<u8> = b"management_fee";
 
 #[error(code = 0)]
 const EDecimalsMismatch: vector<u8> = b"Asset and share currencies must have the same decimals";
@@ -718,35 +726,64 @@ public fun collect_fees<Asset, Share>(vault: &mut Vault<Asset, Share>, registry:
     );
 }
 
-/// Schedule a management-fee rate in basis points using the current timelock delay.
+/// Schedule a management-fee rate in basis points; it can be applied once the vault's
+/// timelock delay has passed. A change already scheduled is replaced and its delay restarts.
+/// Aborts for a rate above 10,000.
 public fun schedule_management_fee_change<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _new_rate_bps: u64,
-    _clock: &Clock,
+    new_rate_bps: u64,
+    clock: &Clock,
 ) {
-    abort
+    registry.assert_valid_version();
+    fees::assert_management_fee_bps(new_rate_bps);
+    let delay_ms = vault.timelock_delay_ms;
+    let (ready_at_ms, _) = vault.id.schedule_change(MgmtFeeKey(), new_rate_bps, delay_ms, clock);
+    events::emit_change_scheduled<Asset, Share>(
+        vault.id.to_inner(),
+        MANAGEMENT_FEE_ACTION.to_string(),
+        new_rate_bps,
+        ready_at_ms,
+    );
 }
 
 /// Apply a ready management-fee change after accruing at the old rate.
 /// Aborts if no change is scheduled or its timelock has not elapsed.
 public fun execute_management_fee_change<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _clock: &Clock,
+    clock: &Clock,
 ) {
-    abort
+    registry.assert_valid_version();
+    let new_rate_bps = vault.id.execute_change(MgmtFeeKey(), clock);
+    // Fees up to now are charged at the old rate before it is replaced.
+    vault.accrue_management_fee(clock);
+    let previous = vault.fee_state.management_fee_bps();
+    vault.fee_state.set_management_fee_bps(new_rate_bps);
+    events::emit_change_executed<Asset, Share>(
+        vault.id.to_inner(),
+        MANAGEMENT_FEE_ACTION.to_string(),
+        previous,
+        new_rate_bps,
+    );
 }
 
 /// Remove the scheduled management-fee change without applying its rate.
+/// Aborts if no change is scheduled.
 public fun cancel_management_fee_change<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
 ) {
-    abort
+    registry.assert_valid_version();
+    let rate_bps = vault.id.cancel_change(MgmtFeeKey());
+    events::emit_change_cancelled<Asset, Share>(
+        vault.id.to_inner(),
+        MANAGEMENT_FEE_ACTION.to_string(),
+        rate_bps,
+    );
 }
 
 /// Update the performance-fee rate in millionths without a timelock.
@@ -1155,13 +1192,13 @@ public fun timelock_delay_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
 }
 
 /// Return the scheduled management-fee rate in basis points, or None if absent.
-public fun pending_management_fee<Asset, Share>(_vault: &Vault<Asset, Share>): Option<u64> {
-    abort
+public fun pending_management_fee<Asset, Share>(vault: &Vault<Asset, Share>): Option<u64> {
+    vault.id.pending_change(MgmtFeeKey())
 }
 
 /// Return the scheduled change's Unix execution time in milliseconds, or None if absent.
-public fun management_fee_ready_at_ms<Asset, Share>(_vault: &Vault<Asset, Share>): Option<u64> {
-    abort
+public fun management_fee_ready_at_ms<Asset, Share>(vault: &Vault<Asset, Share>): Option<u64> {
+    vault.id.change_ready_at_ms<_, u64>(MgmtFeeKey())
 }
 
 /// Check current allow-list membership; membership and the enabled flag are separate state.

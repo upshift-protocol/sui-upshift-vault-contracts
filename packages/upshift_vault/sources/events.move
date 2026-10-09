@@ -183,17 +183,23 @@ public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
 public struct ChangeScheduled<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     action: String,
+    /// Scheduled value, in the unit of the setting that `action` names.
+    value: u64,
     ready_at_ms: u64,
 }
 
 public struct ChangeExecuted<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     action: String,
+    previous: u64,
+    value: u64,
 }
 
 public struct ChangeCancelled<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     action: String,
+    /// Scheduled value that was removed without being applied.
+    value: u64,
 }
 
 public struct RoleGranted has copy, drop {
@@ -501,19 +507,25 @@ public(package) fun emit_vault_created<Asset, Share>(
 }
 
 public(package) fun emit_change_scheduled<Asset, Share>(
-    _vault_id: ID,
-    _action: String,
-    _ready_at_ms: u64,
+    vault_id: ID,
+    action: String,
+    value: u64,
+    ready_at_ms: u64,
 ) {
-    abort
+    event::emit(ChangeScheduled<Asset, Share> { vault_id, action, value, ready_at_ms });
 }
 
-public(package) fun emit_change_executed<Asset, Share>(_vault_id: ID, _action: String) {
-    abort
+public(package) fun emit_change_executed<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    previous: u64,
+    value: u64,
+) {
+    event::emit(ChangeExecuted<Asset, Share> { vault_id, action, previous, value });
 }
 
-public(package) fun emit_change_cancelled<Asset, Share>(_vault_id: ID, _action: String) {
-    abort
+public(package) fun emit_change_cancelled<Asset, Share>(vault_id: ID, action: String, value: u64) {
+    event::emit(ChangeCancelled<Asset, Share> { vault_id, action, value });
 }
 
 public(package) fun emit_role_granted(scope_id: ID, role: TypeName, addr: address) {
@@ -688,6 +700,35 @@ public fun fees_collected_for_testing<Asset, Share>(
     total_supply: u64,
 ): FeesCollected<Asset, Share> {
     FeesCollected { vault_id, paid, remaining, total_assets, total_supply }
+}
+
+#[test_only]
+public fun change_scheduled_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    value: u64,
+    ready_at_ms: u64,
+): ChangeScheduled<Asset, Share> {
+    ChangeScheduled { vault_id, action, value, ready_at_ms }
+}
+
+#[test_only]
+public fun change_executed_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    previous: u64,
+    value: u64,
+): ChangeExecuted<Asset, Share> {
+    ChangeExecuted { vault_id, action, previous, value }
+}
+
+#[test_only]
+public fun change_cancelled_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    value: u64,
+): ChangeCancelled<Asset, Share> {
+    ChangeCancelled { vault_id, action, value }
 }
 
 #[test_only]
