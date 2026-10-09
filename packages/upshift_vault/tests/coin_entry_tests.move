@@ -20,6 +20,7 @@ use upshift_vault::{
         AumUpdated,
         ConfigUpdated,
         Deposited,
+        ManagementFeeCharged,
         OperatorDeposited,
         OperatorWithdrew,
         Paused,
@@ -35,7 +36,7 @@ use upshift_vault::{
         WithdrawalFinalized,
         WithdrawalRequested,
     },
-    fees,
+    fees::{Self, Collector},
     registry::{Self, Registry},
     roles::{Self, OperatorRole, OwnerRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
@@ -70,6 +71,8 @@ const OFFSET: u64 = 1_000;
 /// Fewest shares a deposit may mint while none are outstanding: 100 * OFFSET.
 const OPENING: u64 = 100_000;
 const MS_PER_DAY: u64 = 86_400_000;
+/// Half of the 365-day year that management fees are annualized over.
+const HALF_YEAR_MS: u64 = 15_768_000_000;
 const START_MS: u64 = 1_000;
 
 public struct TEST_ASSET has key { id: UID }
@@ -91,7 +94,12 @@ public struct Config has copy, drop {
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
     timelock_delay_ms: u64,
+    management_fee_bps: u64,
+    performance_fee_rate: u64,
     instant_redemption_fee_bps: u64,
+    watermark_window_ms: u64,
+    fee_collectors: vector<Collector>,
+    performance_fee_recipients: vector<Collector>,
 }
 
 /// Shared state of one test. The Registry stays taken for the whole scenario.
@@ -104,6 +112,7 @@ public struct Env {
 }
 
 /// No minimum, no caps and no instant fee, so a test sets only the limit it exercises.
+/// 2% management and 20% performance fees with a 30-day window; no recipients yet.
 fun config(): Config {
     Config {
         owner: OWNER,
@@ -120,11 +129,15 @@ fun config(): Config {
         cooldown_ms: MS_PER_DAY,
         fulfillment_window_ms: 7 * MS_PER_DAY,
         timelock_delay_ms: 2 * MS_PER_DAY,
+        management_fee_bps: 200,
+        performance_fee_rate: 200_000,
         instant_redemption_fee_bps: 0,
+        watermark_window_ms: 30 * MS_PER_DAY,
+        fee_collectors: vector[],
+        performance_fee_recipients: vector[],
     }
 }
 
-/// 2% management and 20% performance fees with a 30-day window; no recipients yet.
 fun build(config: Config): VaultParams {
     vault_params::new(
         config.owner,
@@ -142,12 +155,12 @@ fun build(config: Config): VaultParams {
         config.fulfillment_window_ms,
         config.timelock_delay_ms,
         fees::new_params(
-            200,
-            200_000,
+            config.management_fee_bps,
+            config.performance_fee_rate,
             config.instant_redemption_fee_bps,
-            30 * MS_PER_DAY,
-            vector[],
-            vector[],
+            config.watermark_window_ms,
+            config.fee_collectors,
+            config.performance_fee_recipients,
         ),
     )
 }
@@ -3141,5 +3154,222 @@ fun setting_cumulative_limits_through_a_retired_version_is_rejected() {
     let auth = env.owner_auth(&vault);
     env.retire_current_version();
     vault.set_aum_cumulative_limits(&env.registry, &auth, 2_000, 1_500);
+    abort
+}
+
+// === Management fee ===
+
+#[test]
+fun management_fee_accrues_on_idle_and_deployed_capital_into_the_pool() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    env.advance_to(HALF_YEAR_MS);
+    // BOB holds no role.
+    env.scenario.next_tx(BOB);
+    vault.charge_management_fee(&env.registry, &env.clock);
+
+    // 2% a year on 1,000,000 for half a year.
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+    assert_eq!(vault.idle_assets(), 400_000);
+    assert_eq!(vault.deployed_aum(), 600_000);
+    assert_eq!(vault.total_assets(), 990_000);
+    assert_eq!(vault.share_price(), 990_000);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + HALF_YEAR_MS);
+    assert_eq!(
+        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::management_fee_charged_for_testing(
+                object::id(&vault),
+                10_000,
+                START_MS + HALF_YEAR_MS,
+                990_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_rounds_down() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.advance_to(MS_PER_DAY);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    // 2% a year on 1,000,000 for one day is 54.79.
+    assert_eq!(vault.total_collectable_fees(), 54);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun later_management_fee_covers_only_the_time_since_the_last_charge_on_net_assets() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.advance_to(HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+
+    // The second half-year is charged on 990,000: the pool is no longer part of NAV.
+    env.advance_to(2 * HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 19_900);
+    assert_eq!(vault.total_assets(), 980_100);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_charged_twice_at_the_same_time_charges_once() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.advance_to(HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+    // The second call charges nothing and still reports itself.
+    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 2);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_is_charged_on_a_gain_reported_before_it() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    env.advance_to(HALF_YEAR_MS);
+    env.operator_reports(&mut vault, 660_000);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    // 2% a year on 1,060,000 for half a year.
+    assert_eq!(vault.total_collectable_fees(), 10_600);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_adds_to_instant_fees_already_in_the_pool() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 100;
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    let part = shares.split(500_000, env.scenario.ctx());
+    destroy(env.redeem(&mut vault, part));
+    assert_eq!(vault.total_collectable_fees(), 5_000);
+
+    env.advance_to(HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    // 2% a year on the 500,000 left for half a year, on top of the instant fee.
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+    assert_eq!(vault.total_assets(), 495_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun zero_management_rate_charges_nothing_and_still_advances_the_timestamp() {
+    let mut config = config();
+    config.management_fee_bps = 0;
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.advance_to(HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + HALF_YEAR_MS);
+    assert_eq!(
+        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::management_fee_charged_for_testing(
+                object::id(&vault),
+                0,
+                START_MS + HALF_YEAR_MS,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_on_an_empty_vault_is_zero_and_advances_the_timestamp() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.advance_to(HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + HALF_YEAR_MS);
+
+    // A deposit made now owes nothing for the time before the charge.
+    destroy(env.deposit(&mut vault, 1_000_000));
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_with_no_time_elapsed_is_zero_and_still_emits() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.scenario.next_tx(BOB);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS);
+    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_left_uncharged_can_exceed_net_assets() {
+    let mut config = config();
+    config.management_fee_bps = 10_000;
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    // 100% a year for two years: the charge is not capped at what the vault holds.
+    env.advance_to(4 * HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 2_000_000);
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun fee_charged_while_a_request_waits_stays_behind_when_it_is_finalized() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 54);
+
+    // The last 1,000,000 shares are paid 999,946, the price after the fee.
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.idle_assets(), 54);
+    assert_eq!(vault.total_assets(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_is_charged_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_pauses(&mut vault);
+    env.advance_to(HALF_YEAR_MS);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 10_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun charging_the_management_fee_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.retire_current_version();
+    vault.charge_management_fee(&env.registry, &env.clock);
     abort
 }

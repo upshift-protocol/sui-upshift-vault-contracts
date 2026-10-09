@@ -651,12 +651,15 @@ public fun operator_update_aum<Asset, Share>(
 // === Fees and timelocks ===
 
 /// Accrue management fees into the collectable pool; anyone may call.
+/// Charges current NAV for the time since the last charge. A charge of zero still
+/// advances the accrual timestamp. Available while paused.
 public fun charge_management_fee<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _clock: &Clock,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    clock: &Clock,
 ) {
-    abort
+    registry.assert_valid_version();
+    vault.accrue_management_fee(clock);
 }
 
 /// Crystallize performance fees and pay recipients from idle capital.
@@ -1256,6 +1259,21 @@ fun set_deployment<Asset, Share>(
     *&mut vault.subaccounts[subaccount] = principal;
     vault.deployed_principal = deployed_principal;
     vault.deployed_aum = deployed_aum;
+}
+
+/// Charge the management fee accrued on current NAV since the last charge and credit
+/// it to the collectable pool.
+fun accrue_management_fee<Asset, Share>(vault: &mut Vault<Asset, Share>, clock: &Clock) {
+    let (nav, now_ms) = (vault.total_assets(), clock.timestamp_ms());
+    let fee = vault.fee_state.accrue_management_fee(nav, now_ms);
+    vault.total_collectable_fees = vault.total_collectable_fees + fee;
+    events::emit_management_fee_charged<Asset, Share>(
+        vault.id.to_inner(),
+        fee,
+        now_ms,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
 // === Test-only state ===
