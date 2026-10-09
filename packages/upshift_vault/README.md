@@ -39,7 +39,7 @@ Each share type has one vault, at an ID derived from the Registry ID and the sha
 
 `coin_entry::deposit` and `coin_entry::redeem` take and return Coin values for the sender. The `_checked` variants also abort when the output is below the caller's minimum.
 
-- A deposit must be within `min_deposit` and `max_deposit_amount`, and keep total assets within `deposit_cap`. With no shares outstanding, it must mint at least 100 times the share offset.
+- A deposit must be within `min_deposit` and `max_deposit_amount`, and keep total assets within `deposit_cap`. With no shares outstanding, it must mint at least 100 times the share offset, and it aborts while the collectable fees exceed the vault's assets.
 - A redemption is capped on gross assets by `max_withdrawal_amount`, is paid from idle capital, and is unavailable while a withdrawal queue is attached.
 - The instant-redemption fee rounds up and stays in the vault as collectable fees.
 - Both abort while the vault is paused, and when they would mint or pay nothing.
@@ -67,8 +67,8 @@ The Owner registers capital destinations with `vault::register_subaccount`. Oper
 
 Charging and collecting fees need no authorization, and stay available while the vault is paused.
 
-- `vault::charge_management_fee` charges the annual rate on current total assets for the time since the last charge. The fee joins the collectable fees, which are deducted from total assets. Nothing accrues between calls, so call it after an AUM report.
-- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. It does not charge the management fee first.
+- `vault::charge_management_fee` charges the annual rate on current total assets for the whole time since the last charge, up to those total assets. The fee joins the collectable fees, which are deducted from total assets. Deposits, redemptions and AUM reports charge nothing, so call it after a report and before a deposit.
+- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. A fee that rounds to zero still moves the watermark. It does not charge the management fee first.
 - `vault::collect_fees` pays the collectable fees to the fee collectors. Idle capital is not reserved for it: it aborts while too little is idle.
 - The Owner changes the performance and instant-redemption rates and both recipient lists directly. A management-fee change is scheduled with `vault::schedule_management_fee_change` and applied with `vault::execute_management_fee_change` once the vault's timelock delay has passed; the time up to then is charged at the old rate.
 
