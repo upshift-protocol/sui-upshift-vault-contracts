@@ -25,6 +25,7 @@ use upshift_vault::{
         OperatorDeposited,
         OperatorWithdrew,
         Paused,
+        PerformanceFeeCharged,
         QueueAttached,
         QueueDetached,
         Redeemed,
@@ -3539,5 +3540,252 @@ fun collecting_fees_through_a_retired_version_is_rejected() {
     let (mut env, mut vault) = setup_pool(two_collectors());
     env.retire_current_version();
     vault.collect_fees(&env.registry);
+    abort
+}
+
+// === Performance fee ===
+
+/// A vault 30 days after creation, when the watermark window has just elapsed, with a
+/// reported gain of 60,000: 400,000 idle, 660,000 deployed and 1,000,000 shares.
+/// At 20% the fee is 12,000. ALICE is the next sender.
+fun setup_gain(recipients: vector<Collector>): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
+    let mut config = config();
+    config.performance_fee_recipients = recipients;
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.advance_to(30 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 660_000);
+    (env, vault)
+}
+
+#[test]
+fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    // BOB holds no role.
+    env.scenario.next_tx(BOB);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+
+    // 12,000 splits into 3,999 and 8,000; the last unit stays with the holders.
+    assert_eq!(vault.idle_assets(), 388_001);
+    assert_eq!(vault.deployed_aum(), 660_000);
+    assert_eq!(vault.total_assets(), 1_048_001);
+    // The watermark is the price before the fee: 1,061,000 / 1,001,000 with the offset.
+    assert_eq!(vault.fee_state().high_watermark(), 1_059_940);
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
+    // Nothing goes to the collectable pool, and no management fee is accrued.
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS);
+    assert_eq!(
+        event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::performance_fee_charged_for_testing(
+                object::id(&vault),
+                11_999,
+                1_059_940,
+                START_MS + 30 * MS_PER_DAY,
+                1_048_001,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun performance_fee_without_recipients_pays_nothing_and_moves_the_watermark() {
+    let (mut env, mut vault) = setup_gain(vector[]);
+    env.scenario.next_tx(BOB);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+
+    assert_eq!(vault.idle_assets(), 400_000);
+    assert_eq!(vault.total_assets(), 1_060_000);
+    assert_eq!(vault.fee_state().high_watermark(), 1_059_940);
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
+    assert_eq!(
+        event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::performance_fee_charged_for_testing(
+                object::id(&vault),
+                0,
+                1_059_940,
+                START_MS + 30 * MS_PER_DAY,
+                1_060_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun performance_fee_is_measured_after_the_management_fee_charged_before_it() {
+    let (env, mut vault) = setup_gain(two_collectors());
+    // 2% a year on 1,060,000 for 30 days is 1,742.
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 1_742);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+
+    // The gain is 58,258 once the pool is netted out: a fee of 11,651, paid as 3,883 and 7,767.
+    assert_eq!(vault.idle_assets(), 388_350);
+    assert_eq!(vault.total_assets(), 1_046_608);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun performance_fee_after_the_next_window_charges_only_gains_above_the_new_watermark() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    assert_eq!(vault.total_assets(), 1_048_001);
+
+    env.advance_to(60 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 726_000);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    // Total assets of 1,114,001 are 54,061 above the watermark value of 1,059,940.
+    // 20% of that is 10,812, paid as 3,603 and 7,208.
+    assert_eq!(vault.idle_assets(), 377_190);
+    assert_eq!(vault.total_assets(), 1_103_190);
+    assert_eq!(vault.fee_state().high_watermark(), 1_113_887);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun performance_fee_that_takes_all_idle_capital_succeeds() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    // Leave exactly the 11,999 the recipients are owed.
+    env.operator_deploys(&mut vault, SUBACCOUNT, 388_001);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    assert_eq!(vault.idle_assets(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EInsufficientLiquidity, location = vault)]
+fun performance_fee_one_unit_above_idle_capital_is_rejected() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    env.operator_deploys(&mut vault, SUBACCOUNT, 388_002);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test]
+fun performance_fee_succeeds_once_deployed_capital_returns() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    env.operator_deploys(&mut vault, SUBACCOUNT, 400_000);
+    assert_eq!(vault.idle_assets(), 0);
+    env.operator_returns(&mut vault, SUBACCOUNT, 12_000);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    assert_eq!(vault.idle_assets(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowNotElapsed, location = fees)]
+fun performance_fee_one_millisecond_before_the_window_elapses_is_rejected() {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.advance_to(30 * MS_PER_DAY - 1);
+    env.operator_reports(&mut vault, 660_000);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowNotElapsed, location = fees)]
+fun second_performance_fee_inside_the_same_window_is_rejected() {
+    let (env, mut vault) = setup_gain(two_collectors());
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
+fun performance_fee_without_a_gain_is_rejected() {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.advance_to(30 * MS_PER_DAY);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoSharesOutstanding, location = fees)]
+fun performance_fee_with_no_shares_outstanding_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.advance_to(30 * MS_PER_DAY);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoSharesOutstanding, location = fees)]
+fun performance_fee_is_not_charged_on_assets_the_last_holder_left_behind() {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.advance_to(30 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 660_000);
+    env.operator_returns(&mut vault, SUBACCOUNT, 660_000);
+    // Every share redeemed above par leaves 60 behind, which the offset prices above the watermark.
+    destroy(env.redeem(&mut vault, shares));
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.total_assets(), 60);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]
+fun performance_fee_is_rejected_when_a_recipient_would_get_nothing() {
+    // One millionth of the 12,000 fee rounds down to zero.
+    let recipients = vector[
+        fees::collector(COLLECTOR, 1),
+        fees::collector(OTHER_COLLECTOR, 999_999),
+    ];
+    let (env, mut vault) = setup_gain(recipients);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]
+fun zero_performance_rate_with_recipients_is_rejected() {
+    let mut config = config();
+    config.performance_fee_rate = 0;
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.advance_to(30 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 660_000);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test]
+fun performance_fee_is_charged_while_paused() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    env.owner_pauses(&mut vault);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    assert_eq!(vault.idle_assets(), 388_001);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun charging_the_performance_fee_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    env.retire_current_version();
+    vault.charge_performance_fees(&env.registry, &env.clock);
     abort
 }

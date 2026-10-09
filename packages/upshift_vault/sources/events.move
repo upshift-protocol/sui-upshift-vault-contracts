@@ -399,14 +399,21 @@ public(package) fun emit_management_fee_charged<Asset, Share>(
 }
 
 public(package) fun emit_performance_fee_charged<Asset, Share>(
-    _vault_id: ID,
-    _fee: u64,
-    _high_watermark: u128,
-    _charged_at_ms: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    fee: u64,
+    high_watermark: u128,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(PerformanceFeeCharged<Asset, Share> {
+        vault_id,
+        fee,
+        high_watermark,
+        charged_at_ms,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_fees_collected<Asset, Share>(
@@ -651,6 +658,25 @@ public fun management_fee_charged_for_testing<Asset, Share>(
     total_supply: u64,
 ): ManagementFeeCharged<Asset, Share> {
     ManagementFeeCharged { vault_id, fee, charged_at_ms, total_assets, total_supply }
+}
+
+#[test_only]
+public fun performance_fee_charged_for_testing<Asset, Share>(
+    vault_id: ID,
+    fee: u64,
+    high_watermark: u128,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
+): PerformanceFeeCharged<Asset, Share> {
+    PerformanceFeeCharged {
+        vault_id,
+        fee,
+        high_watermark,
+        charged_at_ms,
+        total_assets,
+        total_supply,
+    }
 }
 
 #[test_only]

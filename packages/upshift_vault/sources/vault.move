@@ -664,17 +664,35 @@ public fun charge_management_fee<Asset, Share>(
     vault.accrue_management_fee(clock);
 }
 
-/// Crystallize performance fees and pay recipients from idle capital.
-/// Aborts before the watermark window, without a gain or with insufficient liquidity.
-/// Pending: Operator-only versus permissionless caller authorization.
+/// Crystallize performance fees and pay recipients from idle capital; anyone may call.
+/// Aborts before the watermark window elapses, with no shares outstanding, without a
+/// price above the watermark, when a recipient's payout rounds to zero or with
+/// insufficient idle capital. With no recipients nothing is paid and the watermark
+/// still moves. Management fees are not accrued here. Available while paused.
 public fun charge_performance_fees<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _auth: &Auth<Share, OperatorRole>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    clock: &Clock,
 ) {
-    abort
+    registry.assert_valid_version();
+    let (nav, supply, now_ms) = (vault.total_assets(), vault.total_supply(), clock.timestamp_ms());
+    let (offset, decimals) = (vault.share_offset, vault.decimals);
+    let fee = vault.fee_state.crystallize_performance_fee(nav, supply, offset, decimals, now_ms);
+    let recipients = *vault.fee_state.performance_fee_recipients();
+    // The remainder of the split stays in idle, with the vault's holders.
+    let payouts = fees::split_performance_fee(fee, &recipients);
+    let paid = payouts.fold!(0, |sum, payout| sum + payout);
+    assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
+
+    vault.pay_from_idle(recipients, payouts);
+    events::emit_performance_fee_charged<Asset, Share>(
+        vault.id.to_inner(),
+        paid,
+        vault.fee_state.high_watermark(),
+        now_ms,
+        vault.total_assets(),
+        vault.total_supply(),
+    );
 }
 
 /// Distribute collectable fees; anyone may call, and rounding dust stays in the pool.
