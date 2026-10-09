@@ -217,6 +217,8 @@ public fun split_performance_fee(amount: u64, recipients: &vector<Collector>): v
 // === State changes ===
 
 /// Return accrued fees and advance the accrual timestamp; the caller updates the pool.
+/// The fee is at most the assets it is charged on: a pool larger than the vault's assets
+/// could never be collected, however long the gap since the last charge.
 public(package) fun accrue_management_fee(
     state: &mut FeeState,
     total_assets: u128,
@@ -225,7 +227,7 @@ public(package) fun accrue_management_fee(
     let elapsed_ms = now_ms - state.fees_timestamp_ms;
     let fee = management_fee(total_assets, state.management_fee_bps, elapsed_ms);
     state.fees_timestamp_ms = now_ms;
-    fee
+    (fee as u128).min(total_assets) as u64
 }
 
 /// Calculate performance fees and advance the watermark to the gross pre-fee price.

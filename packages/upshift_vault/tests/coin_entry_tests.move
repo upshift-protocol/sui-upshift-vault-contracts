@@ -3336,17 +3336,36 @@ fun management_fee_with_no_time_elapsed_is_zero_and_still_emits() {
 }
 
 #[test]
-fun management_fee_left_uncharged_can_exceed_net_assets() {
+fun management_fee_left_uncharged_takes_at_most_the_net_assets() {
     let mut config = config();
     config.management_fee_bps = 10_000;
+    config.fee_collectors = two_collectors();
     let (mut env, mut vault) = setup_vault(config);
     destroy(env.deposit(&mut vault, 1_000_000));
-    // 100% a year for two years: the charge is not capped at what the vault holds.
+    // 100% a year for two years would be twice what the vault holds.
     env.advance_to(4 * HALF_YEAR_MS);
+    env.scenario.next_tx(BOB);
     vault.charge_management_fee(&env.registry, &env.clock);
-    assert_eq!(vault.total_collectable_fees(), 2_000_000);
+    assert_eq!(vault.total_collectable_fees(), 1_000_000);
     assert_eq!(vault.idle_assets(), 1_000_000);
     assert_eq!(vault.total_assets(), 0);
+    assert_eq!(
+        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::management_fee_charged_for_testing(
+                object::id(&vault),
+                1_000_000,
+                START_MS + 4 * HALF_YEAR_MS,
+                0,
+                1_000_000,
+            ),
+        ],
+    );
+
+    // The assets cover the pool, so the collectors can still be paid.
+    vault.collect_fees(&env.registry);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.idle_assets(), 0);
     destroy(vault);
     env.teardown();
 }

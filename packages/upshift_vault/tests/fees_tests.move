@@ -305,6 +305,25 @@ fun accrual_charges_the_elapsed_time_and_advances_the_timestamp() {
 }
 
 #[test]
+fun accrual_is_capped_at_the_assets_it_is_charged_on() {
+    let mut state = new_state();
+    state.set_management_fee_bps(10_000);
+    // 100% a year for two years would be twice the assets.
+    assert_eq!(state.accrue_management_fee(1_000_000, 1_000 + 2 * MS_PER_YEAR), 1_000_000);
+    assert_eq!(state.fees_timestamp_ms(), 1_000 + 2 * MS_PER_YEAR);
+    destroy(state);
+}
+
+#[test]
+fun accrual_equal_to_the_assets_is_charged_in_full() {
+    let mut state = new_state();
+    state.set_management_fee_bps(10_000);
+    // 100% a year for one year is exactly the assets.
+    assert_eq!(state.accrue_management_fee(1_000_000, 1_000 + MS_PER_YEAR), 1_000_000);
+    destroy(state);
+}
+
+#[test]
 fun accrual_before_a_rate_change_uses_the_old_rate() {
     let mut state = new_state();
     let assets = 1_000_000_000_000;
