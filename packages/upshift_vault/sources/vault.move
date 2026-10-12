@@ -107,8 +107,6 @@ const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
 #[error(code = 25)]
 const EInvalidSubaccount: vector<u8> =
     b"Subaccount must not be the zero, vault or Registry address";
-#[error(code = 26)]
-const ESubaccountHasPrincipal: vector<u8> = b"Subaccount still has principal outstanding";
 #[error(code = 27)]
 const ESubaccountNotRegistered: vector<u8> = b"Subaccount is not registered";
 #[error(code = 28)]
@@ -168,12 +166,9 @@ public struct Vault<phantom Asset, phantom Share> has key {
     paused: bool,
     allow_list_enabled: bool,
     allow_list: Table<address, bool>,
-    /// Registered capital destinations and the principal each one holds: capital sent
-    /// to it and not yet returned. Principal is a reconciliation record, not part of NAV.
-    subaccounts: Table<address, u64>,
+    /// Registered capital destinations; the value is always true.
+    subaccounts: Table<address, bool>,
     subaccount_count: u64,
-    /// Sum of the principal of every subaccount.
-    deployed_principal: u64,
     queue_attached: bool,
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
@@ -261,7 +256,6 @@ public(package) fun new_coin<Asset, Share>(
         allow_list: table::new(ctx),
         subaccounts: table::new(ctx),
         subaccount_count: 0,
-        deployed_principal: 0,
         queue_attached: false,
         cooldown_ms: params.cooldown_ms(),
         fulfillment_window_ms: params.fulfillment_window_ms(),
@@ -535,9 +529,8 @@ public fun update_metadata<Asset, Share>(
 
 // === Subaccounts and capital ===
 
-/// Register an approved capital destination with no principal; registering it again
-/// changes nothing. Aborts for the zero, vault or Registry address.
-/// Pending: per-subaccount or aggregate principal, and any additional return permission.
+/// Register an approved capital destination; registering it again changes nothing.
+/// Aborts for the zero, vault or Registry address.
 public fun register_subaccount<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -551,15 +544,14 @@ public fun register_subaccount<Asset, Share>(
         EInvalidSubaccount,
     );
     if (!vault.subaccounts.contains(subaccount)) {
-        vault.subaccounts.add(subaccount, 0);
+        vault.subaccounts.add(subaccount, true);
         vault.subaccount_count = vault.subaccount_count + 1;
         events::emit_subaccount_registered<Asset, Share>(vault.id.to_inner(), subaccount);
     };
 }
 
 /// Remove a registered capital destination; an unregistered address changes nothing.
-/// Aborts while the subaccount still holds principal.
-/// Pending: who may write down the principal of a subaccount that took a loss.
+/// Capital already sent there stays in deployed AUM and can still be returned.
 public fun deregister_subaccount<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -568,14 +560,13 @@ public fun deregister_subaccount<Asset, Share>(
 ) {
     registry.assert_valid_version();
     if (vault.subaccounts.contains(subaccount)) {
-        assert!(vault.subaccounts[subaccount] == 0, ESubaccountHasPrincipal);
         vault.subaccounts.remove(subaccount);
         vault.subaccount_count = vault.subaccount_count - 1;
         events::emit_subaccount_deregistered<Asset, Share>(vault.id.to_inner(), subaccount);
     };
 }
 
-/// Move idle capital to a registered subaccount, increasing deployed AUM and its principal.
+/// Move idle capital to a registered subaccount, increasing deployed AUM.
 /// Aborts for an unregistered destination, a zero amount or insufficient idle capital.
 /// NAV is unchanged; available while paused.
 public fun operator_withdraw<Asset, Share>(
@@ -591,29 +582,23 @@ public fun operator_withdraw<Asset, Share>(
     assert!(amount > 0, EZeroAmount);
     assert!(amount <= vault.idle.value(), EInsufficientLiquidity);
 
-    let (principal, deployed_principal, deployed_aum) = (
-        vault.subaccounts[subaccount] + amount,
-        vault.deployed_principal + amount,
-        vault.deployed_aum + amount,
-    );
-    vault.set_deployment(subaccount, principal, deployed_principal, deployed_aum);
+    vault.deployed_aum = vault.deployed_aum + amount;
     // The Operator may not be the destination, so the capital goes to the address balance.
     vault.idle.split(amount).send_funds(subaccount);
     events::emit_operator_withdrew<Asset, Share>(
         vault.id.to_inner(),
         subaccount,
         amount,
-        principal,
-        deployed_aum,
+        vault.deployed_aum,
         vault.total_assets(),
         vault.total_supply(),
     );
 }
 
-/// Return capital to idle, reducing deployed AUM and the named subaccount's principal.
+/// Return capital to idle, reducing deployed AUM.
 /// Aborts for an unregistered subaccount, a zero amount or a return above vault-wide
 /// deployed AUM: report a gain before returning it. Available while paused.
-/// The subaccount names whose principal is repaid; the Coin's origin is not verified.
+/// The subaccount is recorded in the event; the Coin's origin is not verified.
 public fun operator_deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -627,27 +612,19 @@ public fun operator_deposit<Asset, Share>(
     assert!(amount > 0, EZeroAmount);
     assert!(amount <= vault.deployed_aum, EReturnExceedsDeployedAum);
 
-    // A return above the principal is a gain; principal stops at zero.
-    let repaid = amount.min(vault.subaccounts[subaccount]);
-    let (principal, deployed_principal, deployed_aum) = (
-        vault.subaccounts[subaccount] - repaid,
-        vault.deployed_principal - repaid,
-        vault.deployed_aum - amount,
-    );
-    vault.set_deployment(subaccount, principal, deployed_principal, deployed_aum);
+    vault.deployed_aum = vault.deployed_aum - amount;
     vault.idle.join(payment.into_balance());
     events::emit_operator_deposited<Asset, Share>(
         vault.id.to_inner(),
         subaccount,
         amount,
-        principal,
-        deployed_aum,
+        vault.deployed_aum,
         vault.total_assets(),
         vault.total_supply(),
     );
 }
 
-/// Replace aggregate deployed AUM with the Operator's report; principal is unchanged.
+/// Replace aggregate deployed AUM with the Operator's report.
 /// Aborts above the per-report or cumulative bounds, and for an increase while paused.
 /// A report from zero or one that repeats the current value is not bounded.
 public fun operator_update_aum<Asset, Share>(
@@ -1215,11 +1192,6 @@ public fun subaccount_count<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.subaccount_count
 }
 
-/// Return the principal held across all subaccounts; it is not part of NAV.
-public fun deployed_principal<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
-    vault.deployed_principal
-}
-
 public fun cooldown_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.cooldown_ms
 }
@@ -1258,11 +1230,6 @@ public fun is_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address):
 
 public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
     vault.subaccounts.contains(addr)
-}
-
-/// Return the capital sent to a subaccount and not yet returned; zero if unregistered.
-public fun subaccount_principal<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): u64 {
-    if (vault.subaccounts.contains(addr)) vault.subaccounts[addr] else 0
 }
 
 /// Preview shares minted for an asset amount using the current ledger.
@@ -1389,20 +1356,6 @@ fun close_request<Asset, Share>(vault: &mut Vault<Asset, Share>, shares: u64) {
     let (requests, escrowed) = (vault.pending_requests - 1, vault.pending_shares - shares);
     vault.pending_requests = requests;
     vault.pending_shares = escrowed;
-}
-
-/// Write a subaccount's principal together with both vault-wide totals.
-/// Callers compute every new value before this writes any of them.
-fun set_deployment<Asset, Share>(
-    vault: &mut Vault<Asset, Share>,
-    subaccount: address,
-    principal: u64,
-    deployed_principal: u64,
-    deployed_aum: u64,
-) {
-    *&mut vault.subaccounts[subaccount] = principal;
-    vault.deployed_principal = deployed_principal;
-    vault.deployed_aum = deployed_aum;
 }
 
 /// Charge the management fee accrued on current NAV since the last charge and credit

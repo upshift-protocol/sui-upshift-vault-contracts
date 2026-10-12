@@ -593,8 +593,6 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
     assert!(!vault.is_allowed(ALICE));
     assert!(!vault.is_subaccount(ALICE));
     assert_eq!(vault.subaccount_count(), 0);
-    assert_eq!(vault.subaccount_principal(ALICE), 0);
-    assert_eq!(vault.deployed_principal(), 0);
     assert_eq!(vault.pending_requests(), 0);
     assert_eq!(vault.pending_shares(), 0);
 
@@ -2384,15 +2382,13 @@ fun queue_counters_follow_each_request_as_it_leaves() {
 // === Subaccounts ===
 
 #[test]
-fun owner_registers_a_subaccount_with_no_principal_and_one_event() {
+fun owner_registers_a_subaccount_with_one_event() {
     let (mut env, mut vault) = setup_vault(config());
     let auth = env.owner_auth(&vault);
     vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
     assert!(vault.is_subaccount(SUBACCOUNT));
     assert!(!vault.is_subaccount(OTHER_SUBACCOUNT));
     assert_eq!(vault.subaccount_count(), 1);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 0);
-    assert_eq!(vault.deployed_principal(), 0);
     assert_eq!(
         event::events_by_type<SubaccountRegistered<TEST_ASSET, TEST_SHARE>>(),
         vector[events::subaccount_registered_for_testing(object::id(&vault), SUBACCOUNT)],
@@ -2535,23 +2531,16 @@ fun deregistered_subaccount_can_be_registered_again() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = vault::ESubaccountHasPrincipal, location = vault)]
-fun subaccount_that_holds_principal_cannot_be_deregistered() {
-    let (mut env, mut vault) = setup_deployed(600_000);
-    env.operator_returns(&mut vault, SUBACCOUNT, 599_999);
-    let auth = env.owner_auth(&vault);
-    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
-    abort
-}
-
 #[test]
-fun subaccount_can_be_deregistered_once_its_principal_is_returned() {
+fun subaccount_can_be_deregistered_while_capital_is_deployed() {
     let (mut env, mut vault) = setup_deployed(600_000);
-    env.operator_returns(&mut vault, SUBACCOUNT, 600_000);
     let auth = env.owner_auth(&vault);
     vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
     assert!(!vault.is_subaccount(SUBACCOUNT));
     assert_eq!(vault.subaccount_count(), 0);
+    // The capital already sent stays in deployed AUM.
+    assert_eq!(vault.deployed_aum(), 600_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
     destroy(vault);
     env.teardown();
 }
@@ -2559,7 +2548,7 @@ fun subaccount_can_be_deregistered_once_its_principal_is_returned() {
 // === Deployment ===
 
 #[test]
-fun deployment_moves_idle_capital_into_deployed_aum_and_principal() {
+fun deployment_moves_idle_capital_into_deployed_aum() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
     env.owner_registers(&mut vault, SUBACCOUNT);
@@ -2568,9 +2557,7 @@ fun deployment_moves_idle_capital_into_deployed_aum_and_principal() {
 
     assert_eq!(vault.idle_assets(), 400_000);
     assert_eq!(vault.deployed_aum(), 600_000);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 600_000);
-    assert_eq!(vault.deployed_principal(), 600_000);
-    // Principal is not counted again: the price stays at par.
+    // Moving capital leaves total assets and the price alone.
     assert_eq!(vault.total_assets(), 1_000_000);
     assert_eq!(vault.share_price(), PAR);
     assert_eq!(
@@ -2579,7 +2566,6 @@ fun deployment_moves_idle_capital_into_deployed_aum_and_principal() {
             events::operator_withdrew_for_testing(
                 object::id(&vault),
                 SUBACCOUNT,
-                600_000,
                 600_000,
                 600_000,
                 1_000_000,
@@ -2593,19 +2579,16 @@ fun deployment_moves_idle_capital_into_deployed_aum_and_principal() {
 }
 
 #[test]
-fun each_subaccount_keeps_its_own_principal_across_deployments() {
+fun deployments_to_several_subaccounts_add_up_in_deployed_aum() {
     let (mut env, mut vault) = setup_deployed(100_000);
     env.owner_registers(&mut vault, OTHER_SUBACCOUNT);
     env.operator_deploys(&mut vault, OTHER_SUBACCOUNT, 200_000);
     let auth = env.operator_auth(&vault);
     vault.operator_withdraw(&env.registry, &auth, SUBACCOUNT, 50_000);
 
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 150_000);
-    assert_eq!(vault.subaccount_principal(OTHER_SUBACCOUNT), 200_000);
-    assert_eq!(vault.deployed_principal(), 350_000);
     assert_eq!(vault.deployed_aum(), 350_000);
     assert_eq!(vault.idle_assets(), 650_000);
-    // The event reports the principal of the subaccount that was paid.
+    // The event names the subaccount that was paid.
     assert_eq!(
         event::events_by_type<OperatorWithdrew<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -2613,7 +2596,6 @@ fun each_subaccount_keeps_its_own_principal_across_deployments() {
                 object::id(&vault),
                 SUBACCOUNT,
                 50_000,
-                150_000,
                 350_000,
                 1_000_000,
                 1_000_000,
@@ -2695,7 +2677,7 @@ fun deployment_through_a_retired_version_is_rejected() {
 // === Capital return ===
 
 #[test]
-fun return_moves_deployed_aum_back_to_idle_and_repays_principal() {
+fun return_moves_deployed_aum_back_to_idle() {
     let (mut env, mut vault) = setup_deployed(600_000);
     let auth = env.operator_auth(&vault);
     let payment = coin::mint_for_testing<TEST_ASSET>(250_000, env.scenario.ctx());
@@ -2703,8 +2685,6 @@ fun return_moves_deployed_aum_back_to_idle_and_repays_principal() {
 
     assert_eq!(vault.idle_assets(), 650_000);
     assert_eq!(vault.deployed_aum(), 350_000);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 350_000);
-    assert_eq!(vault.deployed_principal(), 350_000);
     assert_eq!(vault.total_assets(), 1_000_000);
     assert_eq!(vault.share_price(), PAR);
     assert_eq!(
@@ -2715,75 +2695,11 @@ fun return_moves_deployed_aum_back_to_idle_and_repays_principal() {
                 SUBACCOUNT,
                 250_000,
                 350_000,
-                350_000,
                 1_000_000,
                 1_000_000,
             ),
         ],
     );
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
-fun return_repays_only_the_named_subaccount() {
-    let (mut env, mut vault) = setup_deployed(100_000);
-    env.owner_registers(&mut vault, OTHER_SUBACCOUNT);
-    env.operator_deploys(&mut vault, OTHER_SUBACCOUNT, 200_000);
-    let auth = env.operator_auth(&vault);
-    let payment = coin::mint_for_testing<TEST_ASSET>(60_000, env.scenario.ctx());
-    vault.operator_deposit(&env.registry, payment, &auth, SUBACCOUNT);
-
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 40_000);
-    assert_eq!(vault.subaccount_principal(OTHER_SUBACCOUNT), 200_000);
-    assert_eq!(vault.deployed_principal(), 240_000);
-    assert_eq!(vault.deployed_aum(), 240_000);
-    assert_eq!(
-        event::events_by_type<OperatorDeposited<TEST_ASSET, TEST_SHARE>>(),
-        vector[
-            events::operator_deposited_for_testing(
-                object::id(&vault),
-                SUBACCOUNT,
-                60_000,
-                40_000,
-                240_000,
-                1_000_000,
-                1_000_000,
-            ),
-        ],
-    );
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
-fun return_above_a_subaccounts_principal_leaves_the_others_untouched() {
-    let (mut env, mut vault) = setup_deployed(100_000);
-    env.owner_registers(&mut vault, OTHER_SUBACCOUNT);
-    env.operator_deploys(&mut vault, OTHER_SUBACCOUNT, 200_000);
-    // More than SUBACCOUNT holds, but within the vault-wide deployed AUM of 300,000.
-    env.operator_returns(&mut vault, SUBACCOUNT, 150_000);
-
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 0);
-    assert_eq!(vault.subaccount_principal(OTHER_SUBACCOUNT), 200_000);
-    assert_eq!(vault.deployed_principal(), 200_000);
-    assert_eq!(vault.deployed_aum(), 150_000);
-    assert_eq!(vault.idle_assets(), 850_000);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
-fun return_naming_a_subaccount_without_principal_repays_no_one() {
-    let (mut env, mut vault) = setup_deployed(600_000);
-    env.owner_registers(&mut vault, OTHER_SUBACCOUNT);
-    env.operator_returns(&mut vault, OTHER_SUBACCOUNT, 100_000);
-
-    // Deployed AUM falls, but the principal stays with the subaccount that holds it.
-    assert_eq!(vault.deployed_aum(), 500_000);
-    assert_eq!(vault.subaccount_principal(OTHER_SUBACCOUNT), 0);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 600_000);
-    assert_eq!(vault.deployed_principal(), 600_000);
     destroy(vault);
     env.teardown();
 }
@@ -2840,7 +2756,7 @@ fun return_through_a_retired_version_is_rejected() {
 }
 
 #[test]
-fun return_of_a_reported_gain_stops_principal_at_zero() {
+fun return_of_a_reported_gain_succeeds_in_full() {
     let (mut env, mut vault) = setup_deployed(600_000);
     env.operator_reports(&mut vault, 660_000);
     let auth = env.operator_auth(&vault);
@@ -2849,8 +2765,6 @@ fun return_of_a_reported_gain_stops_principal_at_zero() {
 
     assert_eq!(vault.idle_assets(), 1_060_000);
     assert_eq!(vault.deployed_aum(), 0);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 0);
-    assert_eq!(vault.deployed_principal(), 0);
     assert_eq!(
         event::events_by_type<OperatorDeposited<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -2858,7 +2772,6 @@ fun return_of_a_reported_gain_stops_principal_at_zero() {
                 object::id(&vault),
                 SUBACCOUNT,
                 660_000,
-                0,
                 0,
                 1_060_000,
                 1_000_000,
@@ -2872,7 +2785,7 @@ fun return_of_a_reported_gain_stops_principal_at_zero() {
 // === AUM report ===
 
 #[test]
-fun report_of_a_gain_raises_deployed_aum_and_the_price_but_not_principal() {
+fun report_of_a_gain_raises_deployed_aum_and_the_price() {
     let (mut env, mut vault) = setup_deployed(500_000);
     let auth = env.operator_auth(&vault);
     // Exactly the +10% bound of the 500,000 deployed.
@@ -2882,8 +2795,6 @@ fun report_of_a_gain_raises_deployed_aum_and_the_price_but_not_principal() {
     assert_eq!(vault.idle_assets(), 500_000);
     assert_eq!(vault.total_assets(), 1_050_000);
     assert_eq!(vault.share_price(), 1_049_950);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 500_000);
-    assert_eq!(vault.deployed_principal(), 500_000);
     assert_eq!(
         event::events_by_type<AumUpdated<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -2908,7 +2819,6 @@ fun report_of_a_loss_lowers_deployed_aum_and_the_price() {
     assert_eq!(vault.deployed_aum(), 475_000);
     assert_eq!(vault.total_assets(), 975_000);
     assert_eq!(vault.share_price(), 975_000);
-    assert_eq!(vault.subaccount_principal(SUBACCOUNT), 500_000);
     destroy(vault);
     env.teardown();
 }
@@ -3033,18 +2943,19 @@ fun report_through_a_retired_version_is_rejected() {
     abort
 }
 
-#[test, expected_failure(abort_code = vault::ESubaccountHasPrincipal, location = vault)]
-fun subaccount_written_down_to_nothing_still_cannot_be_deregistered() {
+#[test]
+fun subaccount_can_be_deregistered_after_a_reported_loss() {
     let (mut env, mut vault) = setup_deployed(600_000);
     let auth = env.owner_auth(&vault);
     vault.set_aum_limits(&env.registry, &auth, 10_000, 10_000);
     vault.set_aum_cumulative_limits(&env.registry, &auth, 10_000, 10_000);
     env.operator_reports(&mut vault, 0);
     assert_eq!(vault.deployed_aum(), 0);
-    // The loss left 600,000 of principal that no return can repay any more.
     let auth = env.owner_auth(&vault);
     vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
-    abort
+    assert!(!vault.is_subaccount(SUBACCOUNT));
+    destroy(vault);
+    env.teardown();
 }
 
 #[test, expected_failure(arithmetic_error, location = vault)]
