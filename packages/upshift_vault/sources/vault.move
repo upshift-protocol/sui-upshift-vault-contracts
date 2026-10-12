@@ -572,7 +572,7 @@ public fun deregister_subaccount<Asset, Share>(
 public fun operator_withdraw<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
-    _auth: &Auth<Share, OperatorRole>,
+    auth: &Auth<Share, OperatorRole>,
     subaccount: address,
     amount: u64,
 ) {
@@ -587,6 +587,7 @@ public fun operator_withdraw<Asset, Share>(
     vault.idle.split(amount).send_funds(subaccount);
     events::emit_operator_withdrew<Asset, Share>(
         vault.id.to_inner(),
+        auth.addr(),
         subaccount,
         amount,
         vault.deployed_aum,
@@ -595,19 +596,17 @@ public fun operator_withdraw<Asset, Share>(
     );
 }
 
-/// Return capital to idle, reducing deployed AUM.
-/// Aborts for an unregistered subaccount, a zero amount or a return above vault-wide
-/// deployed AUM: report a gain before returning it. Available while paused.
-/// The subaccount is recorded in the event; the Coin's origin is not verified.
+/// Return capital to idle, reducing deployed AUM. No subaccount is named: the Coin's
+/// origin cannot be verified, so the event records the Operator that returned it.
+/// Aborts for a zero amount or a return above vault-wide deployed AUM: report a gain
+/// before returning it. Available while paused.
 public fun operator_deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     payment: Coin<Asset>,
-    _auth: &Auth<Share, OperatorRole>,
-    subaccount: address,
+    auth: &Auth<Share, OperatorRole>,
 ) {
     registry.assert_valid_version();
-    assert!(vault.subaccounts.contains(subaccount), ESubaccountNotRegistered);
     let amount = payment.value();
     assert!(amount > 0, EZeroAmount);
     assert!(amount <= vault.deployed_aum, EReturnExceedsDeployedAum);
@@ -616,7 +615,7 @@ public fun operator_deposit<Asset, Share>(
     vault.idle.join(payment.into_balance());
     events::emit_operator_deposited<Asset, Share>(
         vault.id.to_inner(),
-        subaccount,
+        auth.addr(),
         amount,
         vault.deployed_aum,
         vault.total_assets(),

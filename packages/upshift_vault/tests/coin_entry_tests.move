@@ -462,16 +462,11 @@ fun operator_deploys(
     env.scenario.next_tx(ALICE);
 }
 
-/// The Operator returns capital for `subaccount`; ALICE is the next sender.
-fun operator_returns(
-    env: &mut Env,
-    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
-    subaccount: address,
-    amount: u64,
-) {
+/// The Operator returns capital; ALICE is the next sender.
+fun operator_returns(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, amount: u64) {
     let auth = env.operator_auth(vault);
     let payment = coin::mint_for_testing<TEST_ASSET>(amount, env.scenario.ctx());
-    vault.operator_deposit(&env.registry, payment, &auth, subaccount);
+    vault.operator_deposit(&env.registry, payment, &auth);
     env.scenario.next_tx(ALICE);
 }
 
@@ -519,7 +514,7 @@ fun set_ledger(
     };
     if (idle > 0) {
         let payment = coin::mint_for_testing<TEST_ASSET>(idle, env.scenario.ctx());
-        vault.operator_deposit(&env.registry, payment, &operator, SUBACCOUNT);
+        vault.operator_deposit(&env.registry, payment, &operator);
     };
     env.scenario.next_tx(ALICE);
 }
@@ -2565,6 +2560,7 @@ fun deployment_moves_idle_capital_into_deployed_aum() {
         vector[
             events::operator_withdrew_for_testing(
                 object::id(&vault),
+                OPERATOR,
                 SUBACCOUNT,
                 600_000,
                 600_000,
@@ -2594,6 +2590,7 @@ fun deployments_to_several_subaccounts_add_up_in_deployed_aum() {
         vector[
             events::operator_withdrew_for_testing(
                 object::id(&vault),
+                OPERATOR,
                 SUBACCOUNT,
                 50_000,
                 350_000,
@@ -2681,7 +2678,7 @@ fun return_moves_deployed_aum_back_to_idle() {
     let (mut env, mut vault) = setup_deployed(600_000);
     let auth = env.operator_auth(&vault);
     let payment = coin::mint_for_testing<TEST_ASSET>(250_000, env.scenario.ctx());
-    vault.operator_deposit(&env.registry, payment, &auth, SUBACCOUNT);
+    vault.operator_deposit(&env.registry, payment, &auth);
 
     assert_eq!(vault.idle_assets(), 650_000);
     assert_eq!(vault.deployed_aum(), 350_000);
@@ -2692,7 +2689,7 @@ fun return_moves_deployed_aum_back_to_idle() {
         vector[
             events::operator_deposited_for_testing(
                 object::id(&vault),
-                SUBACCOUNT,
+                OPERATOR,
                 250_000,
                 350_000,
                 1_000_000,
@@ -2707,7 +2704,7 @@ fun return_moves_deployed_aum_back_to_idle() {
 #[test]
 fun return_of_all_deployed_aum_succeeds() {
     let (mut env, mut vault) = setup_deployed(600_000);
-    env.operator_returns(&mut vault, SUBACCOUNT, 600_000);
+    env.operator_returns(&mut vault, 600_000);
     assert_eq!(vault.deployed_aum(), 0);
     assert_eq!(vault.idle_assets(), 1_000_000);
     destroy(vault);
@@ -2717,21 +2714,72 @@ fun return_of_all_deployed_aum_succeeds() {
 #[test, expected_failure(abort_code = vault::EReturnExceedsDeployedAum, location = vault)]
 fun return_one_unit_above_deployed_aum_is_rejected() {
     let (mut env, mut vault) = setup_deployed(600_000);
-    env.operator_returns(&mut vault, SUBACCOUNT, 600_001);
+    env.operator_returns(&mut vault, 600_001);
     abort
 }
 
-#[test, expected_failure(abort_code = vault::ESubaccountNotRegistered, location = vault)]
-fun return_for_an_unregistered_subaccount_is_rejected() {
+#[test]
+fun return_succeeds_with_no_subaccount_registered() {
     let (mut env, mut vault) = setup_deployed(600_000);
-    env.operator_returns(&mut vault, OTHER_SUBACCOUNT, 1);
-    abort
+    let auth = env.owner_auth(&vault);
+    vault.deregister_subaccount(&env.registry, &auth, SUBACCOUNT);
+    assert_eq!(vault.subaccount_count(), 0);
+    env.operator_returns(&mut vault, 600_000);
+    assert_eq!(vault.deployed_aum(), 0);
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun capital_events_name_the_operator_that_moved_the_capital() {
+    let mut config = config();
+    config.operators = vector[OPERATOR, BOB];
+    let (mut env, mut vault) = setup_vault(config);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+
+    // BOB is the second Operator; the events name him, not OPERATOR.
+    env.scenario.next_tx(BOB);
+    let auth: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    vault.operator_withdraw(&env.registry, &auth, SUBACCOUNT, 600_000);
+    let payment = coin::mint_for_testing<TEST_ASSET>(250_000, env.scenario.ctx());
+    vault.operator_deposit(&env.registry, payment, &auth);
+    assert_eq!(
+        event::events_by_type<OperatorWithdrew<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::operator_withdrew_for_testing(
+                object::id(&vault),
+                BOB,
+                SUBACCOUNT,
+                600_000,
+                600_000,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    assert_eq!(
+        event::events_by_type<OperatorDeposited<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::operator_deposited_for_testing(
+                object::id(&vault),
+                BOB,
+                250_000,
+                350_000,
+                1_000_000,
+                1_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
 }
 
 #[test, expected_failure(abort_code = vault::EZeroAmount, location = vault)]
 fun return_of_nothing_is_rejected() {
     let (mut env, mut vault) = setup_deployed(600_000);
-    env.operator_returns(&mut vault, SUBACCOUNT, 0);
+    env.operator_returns(&mut vault, 0);
     abort
 }
 
@@ -2739,7 +2787,7 @@ fun return_of_nothing_is_rejected() {
 fun return_works_while_paused() {
     let (mut env, mut vault) = setup_deployed(600_000);
     env.owner_pauses(&mut vault);
-    env.operator_returns(&mut vault, SUBACCOUNT, 100_000);
+    env.operator_returns(&mut vault, 100_000);
     assert_eq!(vault.deployed_aum(), 500_000);
     destroy(vault);
     env.teardown();
@@ -2751,7 +2799,7 @@ fun return_through_a_retired_version_is_rejected() {
     let auth = env.operator_auth(&vault);
     let payment = coin::mint_for_testing<TEST_ASSET>(1, env.scenario.ctx());
     env.retire_current_version();
-    vault.operator_deposit(&env.registry, payment, &auth, SUBACCOUNT);
+    vault.operator_deposit(&env.registry, payment, &auth);
     abort
 }
 
@@ -2761,7 +2809,7 @@ fun return_of_a_reported_gain_succeeds_in_full() {
     env.operator_reports(&mut vault, 660_000);
     let auth = env.operator_auth(&vault);
     let payment = coin::mint_for_testing<TEST_ASSET>(660_000, env.scenario.ctx());
-    vault.operator_deposit(&env.registry, payment, &auth, SUBACCOUNT);
+    vault.operator_deposit(&env.registry, payment, &auth);
 
     assert_eq!(vault.idle_assets(), 1_060_000);
     assert_eq!(vault.deployed_aum(), 0);
@@ -2770,7 +2818,7 @@ fun return_of_a_reported_gain_succeeds_in_full() {
         vector[
             events::operator_deposited_for_testing(
                 object::id(&vault),
-                SUBACCOUNT,
+                OPERATOR,
                 660_000,
                 0,
                 1_060_000,
@@ -3451,7 +3499,7 @@ fun collection_succeeds_once_deployed_capital_returns() {
     // The Operator may deploy the pool's share of idle capital too.
     env.operator_deploys(&mut vault, SUBACCOUNT, 505_000);
     assert_eq!(vault.idle_assets(), 0);
-    env.operator_returns(&mut vault, SUBACCOUNT, 10_000);
+    env.operator_returns(&mut vault, 10_000);
     vault.collect_fees(&env.registry);
     assert_eq!(vault.idle_assets(), 5_001);
     assert_eq!(vault.total_collectable_fees(), 1);
@@ -3612,7 +3660,7 @@ fun performance_fee_succeeds_once_deployed_capital_returns() {
     let (mut env, mut vault) = setup_gain(two_collectors());
     env.operator_deploys(&mut vault, SUBACCOUNT, 400_000);
     assert_eq!(vault.idle_assets(), 0);
-    env.operator_returns(&mut vault, SUBACCOUNT, 12_000);
+    env.operator_returns(&mut vault, 12_000);
     vault.charge_performance_fees(&env.registry, &env.clock);
     assert_eq!(vault.idle_assets(), 1);
     destroy(vault);
@@ -3670,7 +3718,7 @@ fun performance_fee_is_not_charged_on_assets_the_last_holder_left_behind() {
     env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
     env.advance_to(30 * MS_PER_DAY);
     env.operator_reports(&mut vault, 660_000);
-    env.operator_returns(&mut vault, SUBACCOUNT, 660_000);
+    env.operator_returns(&mut vault, 660_000);
     // Every share redeemed above par leaves 60 behind, which the offset prices above the watermark.
     destroy(env.redeem(&mut vault, shares));
     assert_eq!(vault.total_supply(), 0);
