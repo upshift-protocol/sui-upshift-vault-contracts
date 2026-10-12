@@ -289,7 +289,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   // Idle is 605,000: the unredeemed 600,000 and the 5,000 fee. Deploying leaves the price alone.
   const deployed = await client(...deployOf(500_000n));
   assert.deepEqual(emitted(deployed, core, "OperatorWithdrew"), [{
-    vault_id: vaultId, operator: sender, subaccount, assets: "500000",
+    vault_id: vaultId, subaccount, assets: "500000",
     deployed_aum: "500000", total_assets: "600000", total_supply: "600000",
   }]);
   // The capital arrives in the subaccount's address balance; no Coin object is created.
@@ -322,7 +322,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   );
   assert.equal(BigInt((await vault()).subaccount_count), 0n);
   assert.deepEqual(emitted(await client(...returnOf(proceeds)), core, "OperatorDeposited"), [{
-    vault_id: vaultId, operator: sender, assets: "550000",
+    vault_id: vaultId, assets: "550000",
     deployed_aum: "0", total_assets: "650000", total_supply: "600000",
   }]);
   const recalled = await vault();

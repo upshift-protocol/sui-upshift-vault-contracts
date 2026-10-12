@@ -559,7 +559,7 @@ public fun deregister_subaccount<Asset, Share>(
 public fun operator_withdraw<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
-    auth: &Auth<Share, OperatorRole>,
+    _auth: &Auth<Share, OperatorRole>,
     subaccount: address,
     amount: u64,
 ) {
@@ -574,7 +574,6 @@ public fun operator_withdraw<Asset, Share>(
     vault.idle.split(amount).send_funds(subaccount);
     events::emit_operator_withdrew<Asset, Share>(
         vault.id.to_inner(),
-        auth.addr(),
         subaccount,
         amount,
         vault.deployed_aum,
@@ -584,14 +583,14 @@ public fun operator_withdraw<Asset, Share>(
 }
 
 /// Return capital to idle, reducing deployed AUM. No subaccount is named: the Coin's
-/// origin cannot be verified, so the event records the Operator that returned it.
+/// origin cannot be verified.
 /// Aborts for a zero amount or a return above vault-wide deployed AUM: report a gain
 /// before returning it. Available while paused.
 public fun operator_deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     payment: Coin<Asset>,
-    auth: &Auth<Share, OperatorRole>,
+    _auth: &Auth<Share, OperatorRole>,
 ) {
     registry.assert_valid_version();
     let amount = payment.value();
@@ -602,7 +601,6 @@ public fun operator_deposit<Asset, Share>(
     vault.idle.join(payment.into_balance());
     events::emit_operator_deposited<Asset, Share>(
         vault.id.to_inner(),
-        auth.addr(),
         amount,
         vault.deployed_aum,
         vault.total_assets(),

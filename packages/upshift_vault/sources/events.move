@@ -66,8 +66,6 @@ public struct WithdrawalCancelled<phantom Asset, phantom Share> has copy, drop {
 
 public struct OperatorWithdrew<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
-    /// Operator whose authorization moved the capital.
-    operator: address,
     subaccount: address,
     assets: u64,
     deployed_aum: u64,
@@ -77,8 +75,6 @@ public struct OperatorWithdrew<phantom Asset, phantom Share> has copy, drop {
 
 public struct OperatorDeposited<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
-    /// Operator whose authorization returned the capital.
-    operator: address,
     assets: u64,
     deployed_aum: u64,
     total_assets: u128,
@@ -332,7 +328,6 @@ public(package) fun emit_withdrawal_cancelled<Asset, Share>(
 
 public(package) fun emit_operator_withdrew<Asset, Share>(
     vault_id: ID,
-    operator: address,
     subaccount: address,
     assets: u64,
     deployed_aum: u64,
@@ -341,7 +336,6 @@ public(package) fun emit_operator_withdrew<Asset, Share>(
 ) {
     event::emit(OperatorWithdrew<Asset, Share> {
         vault_id,
-        operator,
         subaccount,
         assets,
         deployed_aum,
@@ -352,7 +346,6 @@ public(package) fun emit_operator_withdrew<Asset, Share>(
 
 public(package) fun emit_operator_deposited<Asset, Share>(
     vault_id: ID,
-    operator: address,
     assets: u64,
     deployed_aum: u64,
     total_assets: u128,
@@ -360,7 +353,6 @@ public(package) fun emit_operator_deposited<Asset, Share>(
 ) {
     event::emit(OperatorDeposited<Asset, Share> {
         vault_id,
-        operator,
         assets,
         deployed_aum,
         total_assets,
@@ -601,7 +593,6 @@ public fun subaccount_deregistered_for_testing<Asset, Share>(
 #[test_only]
 public fun operator_withdrew_for_testing<Asset, Share>(
     vault_id: ID,
-    operator: address,
     subaccount: address,
     assets: u64,
     deployed_aum: u64,
@@ -610,7 +601,6 @@ public fun operator_withdrew_for_testing<Asset, Share>(
 ): OperatorWithdrew<Asset, Share> {
     OperatorWithdrew {
         vault_id,
-        operator,
         subaccount,
         assets,
         deployed_aum,
@@ -622,7 +612,6 @@ public fun operator_withdrew_for_testing<Asset, Share>(
 #[test_only]
 public fun operator_deposited_for_testing<Asset, Share>(
     vault_id: ID,
-    operator: address,
     assets: u64,
     deployed_aum: u64,
     total_assets: u128,
@@ -630,7 +619,6 @@ public fun operator_deposited_for_testing<Asset, Share>(
 ): OperatorDeposited<Asset, Share> {
     OperatorDeposited {
         vault_id,
-        operator,
         assets,
         deployed_aum,
         total_assets,

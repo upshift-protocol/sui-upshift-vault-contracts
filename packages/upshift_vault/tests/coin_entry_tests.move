@@ -2526,7 +2526,6 @@ fun deployment_moves_idle_capital_into_deployed_aum() {
         vector[
             events::operator_withdrew_for_testing(
                 object::id(&vault),
-                OPERATOR,
                 SUBACCOUNT,
                 600_000,
                 600_000,
@@ -2556,7 +2555,6 @@ fun deployments_to_several_subaccounts_add_up_in_deployed_aum() {
         vector[
             events::operator_withdrew_for_testing(
                 object::id(&vault),
-                OPERATOR,
                 SUBACCOUNT,
                 50_000,
                 350_000,
@@ -2655,7 +2653,6 @@ fun return_moves_deployed_aum_back_to_idle() {
         vector[
             events::operator_deposited_for_testing(
                 object::id(&vault),
-                OPERATOR,
                 250_000,
                 350_000,
                 1_000_000,
@@ -2693,51 +2690,6 @@ fun return_succeeds_with_no_subaccount_registered() {
     env.operator_returns(&mut vault, 600_000);
     assert_eq!(vault.deployed_aum(), 0);
     assert_eq!(vault.idle_assets(), 1_000_000);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
-fun capital_events_name_the_operator_that_moved_the_capital() {
-    let mut config = config();
-    config.operators = vector[OPERATOR, BOB];
-    let (mut env, mut vault) = setup_vault(config);
-    destroy(env.deposit(&mut vault, 1_000_000));
-    env.owner_registers(&mut vault, SUBACCOUNT);
-
-    // BOB is the second Operator; the events name him, not OPERATOR.
-    env.scenario.next_tx(BOB);
-    let auth: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
-    vault.operator_withdraw(&env.registry, &auth, SUBACCOUNT, 600_000);
-    let payment = coin::mint_for_testing<TEST_ASSET>(250_000, env.scenario.ctx());
-    vault.operator_deposit(&env.registry, payment, &auth);
-    assert_eq!(
-        event::events_by_type<OperatorWithdrew<TEST_ASSET, TEST_SHARE>>(),
-        vector[
-            events::operator_withdrew_for_testing(
-                object::id(&vault),
-                BOB,
-                SUBACCOUNT,
-                600_000,
-                600_000,
-                1_000_000,
-                1_000_000,
-            ),
-        ],
-    );
-    assert_eq!(
-        event::events_by_type<OperatorDeposited<TEST_ASSET, TEST_SHARE>>(),
-        vector[
-            events::operator_deposited_for_testing(
-                object::id(&vault),
-                BOB,
-                250_000,
-                350_000,
-                1_000_000,
-                1_000_000,
-            ),
-        ],
-    );
     destroy(vault);
     env.teardown();
 }
@@ -2784,7 +2736,6 @@ fun return_of_a_reported_gain_succeeds_in_full() {
         vector[
             events::operator_deposited_for_testing(
                 object::id(&vault),
-                OPERATOR,
                 660_000,
                 0,
                 1_060_000,
