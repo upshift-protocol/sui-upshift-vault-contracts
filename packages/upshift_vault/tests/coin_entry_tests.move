@@ -673,6 +673,20 @@ fun creation_rejects_a_fulfillment_window_above_ninety_days() {
     create_with(config);
 }
 
+#[test, expected_failure(abort_code = vault::EZeroTransactionLimit, location = vault)]
+fun creation_rejects_a_zero_deposit_maximum() {
+    let mut config = config();
+    config.max_deposit_amount = 0;
+    create_with(config);
+}
+
+#[test, expected_failure(abort_code = vault::EZeroTransactionLimit, location = vault)]
+fun creation_rejects_a_zero_withdrawal_maximum() {
+    let mut config = config();
+    config.max_withdrawal_amount = 0;
+    create_with(config);
+}
+
 #[test, expected_failure(abort_code = vault::EAllowListNotSupported, location = vault)]
 fun coin_vault_rejects_an_enabled_allow_list() {
     let mut config = config();
@@ -2779,6 +2793,232 @@ fun queue_counters_follow_each_request_as_it_leaves() {
     destroy(shares);
     destroy(vault);
     env.teardown();
+}
+
+// === Limit settings ===
+
+/// The Owner sets the three caps; ALICE is the next sender.
+fun owner_updates_limits(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    deposit_cap: u64,
+    max_deposit_amount: u64,
+    max_withdrawal_amount: u64,
+) {
+    let auth = env.owner_auth(vault);
+    vault.update_limits(
+        &env.registry,
+        &auth,
+        deposit_cap,
+        max_deposit_amount,
+        max_withdrawal_amount,
+    );
+    env.scenario.next_tx(ALICE);
+}
+
+#[test]
+fun owner_updates_the_limits_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_limits(&env.registry, &auth, 5_000_000, 2_000_000, 3_000_000);
+
+    assert_eq!(vault.deposit_cap(), 5_000_000);
+    assert_eq!(vault.max_deposit_amount(), 2_000_000);
+    assert_eq!(vault.max_withdrawal_amount(), 3_000_000);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(object::id(&vault), b"update_limits".to_string()),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun each_limit_alone_counts_as_a_change() {
+    let (mut env, mut vault) = setup_vault(config());
+    let max = u64::max_value!();
+    let auth = env.owner_auth(&vault);
+    vault.update_limits(&env.registry, &auth, max - 1, max, max);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(OWNER);
+    vault.update_limits(&env.registry, &auth, max - 1, max - 1, max);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(OWNER);
+    vault.update_limits(&env.registry, &auth, max - 1, max - 1, max - 1);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_limits_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let max = u64::max_value!();
+    let auth = env.owner_auth(&vault);
+    vault.update_limits(&env.registry, &auth, max, max, max);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EZeroTransactionLimit, location = vault)]
+fun limits_reject_a_zero_deposit_maximum() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_updates_limits(&mut vault, 5_000_000, 0, 3_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EZeroTransactionLimit, location = vault)]
+fun limits_reject_a_zero_withdrawal_maximum() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_updates_limits(&mut vault, 5_000_000, 2_000_000, 0);
+    abort
+}
+
+#[test]
+fun limits_accept_per_transaction_maximums_of_one_and_a_zero_cap() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_updates_limits(&mut vault, 0, 1, 1);
+    assert_eq!(vault.deposit_cap(), 0);
+    assert_eq!(vault.max_deposit_amount(), 1);
+    assert_eq!(vault.max_withdrawal_amount(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxDeposit, location = vault)]
+fun lowered_deposit_maximum_rejects_a_larger_deposit() {
+    let (mut env, mut vault) = setup_vault(config());
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, 500_000, max);
+    destroy(env.deposit(&mut vault, 500_000));
+    let _shares = env.deposit(&mut vault, 500_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EDepositCapExceeded, location = vault)]
+fun lowered_deposit_cap_rejects_a_deposit_over_it() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, 1_200_000, max, max);
+    destroy(env.deposit(&mut vault, 200_000));
+    let _shares = env.deposit(&mut vault, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun lowered_withdrawal_maximum_blocks_a_pending_request() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, max, 399_999);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun pending_request_finalizes_once_the_withdrawal_maximum_is_raised_again() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, max, 399_999);
+    env.owner_updates_limits(&mut vault, max, max, 400_000);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    assert_eq!(vault.total_supply(), 600_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_sets_the_minimum_deposit_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_min_deposit(&env.registry, &auth, 150_000);
+    assert_eq!(vault.min_deposit(), 150_000);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(object::id(&vault), b"set_min_deposit".to_string()),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_minimum_deposit_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_min_deposit(&env.registry, &auth, 0);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EBelowMinDeposit, location = vault)]
+fun raised_minimum_deposit_rejects_a_smaller_deposit() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_min_deposit(&env.registry, &auth, 150_000);
+    env.scenario.next_tx(ALICE);
+    destroy(env.deposit(&mut vault, 150_000));
+    let _shares = env.deposit(&mut vault, 149_999);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EBelowMinDeposit, location = vault)]
+fun minimum_deposit_above_the_deposit_maximum_is_accepted_and_refuses_every_deposit() {
+    let (mut env, mut vault) = setup_vault(config());
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, 500_000, max);
+    // The two settings are not checked against each other.
+    let auth = env.owner_auth(&vault);
+    vault.set_min_deposit(&env.registry, &auth, 600_000);
+    env.scenario.next_tx(ALICE);
+    let _shares = env.deposit(&mut vault, 500_000);
+    abort
+}
+
+#[test]
+fun limits_and_the_minimum_deposit_can_be_set_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.update_limits(&env.registry, &auth, 5_000_000, 2_000_000, 3_000_000);
+    vault.set_min_deposit(&env.registry, &auth, 150_000);
+    assert_eq!(vault.deposit_cap(), 5_000_000);
+    assert_eq!(vault.min_deposit(), 150_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun updating_the_limits_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.update_limits(&env.registry, &auth, 5_000_000, 2_000_000, 3_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun setting_the_minimum_deposit_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.set_min_deposit(&env.registry, &auth, 150_000);
+    abort
 }
 
 // === Subaccounts ===

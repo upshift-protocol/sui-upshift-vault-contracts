@@ -116,6 +116,9 @@ const ETimelockDelayTooLong: vector<u8> = b"Timelock delay must not exceed 30 da
 #[error(code = 31)]
 const EFeePoolExceedsAssets: vector<u8> =
     b"Collectable fees exceed the vault's assets; a deposit now would pay for them";
+#[error(code = 32)]
+const EZeroTransactionLimit: vector<u8> =
+    b"Per-transaction deposit and withdrawal limits must be at least 1";
 
 // === Types ===
 
@@ -197,6 +200,7 @@ public(package) fun new_coin<Asset, Share>(
     assert_cooldown(params.cooldown_ms());
     assert_fulfillment_window(params.fulfillment_window_ms());
     assert_timelock_delay(params.timelock_delay_ms());
+    assert_transaction_limits(params.max_deposit_amount(), params.max_withdrawal_amount());
     // Coin shares move freely, so a list checked only at the vault could not restrict them.
     assert!(
         !params.allow_list_enabled() && params.allowed_addresses().is_empty(),
@@ -431,25 +435,46 @@ public fun set_allowed<Asset, Share>(
 
 /// Set vault-wide deposit and per-transaction deposit/withdrawal caps in asset base units.
 /// Existing requests use the current withdrawal cap at finalization.
+/// Aborts for a per-transaction cap of zero. Unchanged caps emit no event.
 public fun update_limits<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _deposit_cap: u64,
-    _max_deposit_amount: u64,
-    _max_withdrawal_amount: u64,
+    deposit_cap: u64,
+    max_deposit_amount: u64,
+    max_withdrawal_amount: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    assert_transaction_limits(max_deposit_amount, max_withdrawal_amount);
+    let changed =
+        vault.deposit_cap != deposit_cap || vault.max_deposit_amount != max_deposit_amount ||
+        vault.max_withdrawal_amount != max_withdrawal_amount;
+    vault.deposit_cap = deposit_cap;
+    vault.max_deposit_amount = max_deposit_amount;
+    vault.max_withdrawal_amount = max_withdrawal_amount;
+    if (changed) {
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"update_limits".to_string(),
+        );
+    };
 }
 
-/// Set the minimum deposit in asset base units.
+/// Set the minimum deposit in asset base units. An unchanged value emits no event.
 public fun set_min_deposit<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _amount: u64,
+    amount: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.min_deposit != amount) {
+        vault.min_deposit = amount;
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"set_min_deposit".to_string(),
+        );
+    };
 }
 
 /// Set the per-report AUM bounds in basis points; each must be at most 10,000.
@@ -1291,6 +1316,11 @@ fun assert_fulfillment_window(window_ms: u64) {
 
 fun assert_timelock_delay(delay_ms: u64) {
     assert!(delay_ms <= MAX_TIMELOCK_DELAY_MS, ETimelockDelayTooLong);
+}
+
+/// A cap of zero would refuse every deposit or every withdrawal.
+fun assert_transaction_limits(max_deposit_amount: u64, max_withdrawal_amount: u64) {
+    assert!(max_deposit_amount > 0 && max_withdrawal_amount > 0, EZeroTransactionLimit);
 }
 
 /// Fees sent to the vault's or the Registry's address would land outside every ledger.
