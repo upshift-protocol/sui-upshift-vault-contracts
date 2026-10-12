@@ -232,15 +232,13 @@ public(package) fun accrue_management_fee(
 
 /// Calculate performance fees and advance the watermark to the gross pre-fee price.
 /// The price is derived here from the totals the gain is measured on, so the two cannot disagree.
-/// With no shares outstanding there is no holder whose gain to charge: what the last holder
-/// left behind is priced above par by the offset alone and would otherwise count as gain.
+/// With no shares outstanding there is no holder whose gain to charge.
 /// Aborts before the watermark window elapses, with no shares outstanding, without a price
 /// above the watermark, or where share_math::share_price aborts.
 public(package) fun crystallize_performance_fee(
     state: &mut FeeState,
     total_assets: u128,
     total_supply: u64,
-    share_offset: u64,
     decimals: u8,
     now_ms: u64,
 ): u64 {
@@ -249,7 +247,7 @@ public(package) fun crystallize_performance_fee(
         EWatermarkWindowNotElapsed,
     );
     assert!(total_supply > 0, ENoSharesOutstanding);
-    let share_price = share_math::share_price(total_assets, total_supply, share_offset, decimals);
+    let share_price = share_math::share_price(total_assets, total_supply, decimals);
     assert!(share_price > state.high_watermark, ENoGainAboveWatermark);
     let fee = performance_fee(
         total_assets,

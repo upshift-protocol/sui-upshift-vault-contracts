@@ -77,8 +77,6 @@ const DECIMALS: u8 = 6;
 const PAR: u128 = 1_000_000;
 /// Smallest share offset a vault may choose.
 const OFFSET: u64 = 1_000;
-/// Fewest shares a deposit may mint while none are outstanding: 100 * OFFSET.
-const OPENING: u64 = 100_000;
 const MS_PER_DAY: u64 = 86_400_000;
 /// Half of the 365-day year that management fees are annualized over.
 const HALF_YEAR_MS: u64 = 15_768_000_000;
@@ -807,13 +805,13 @@ fun first_deposit_mints_one_share_per_asset_unit() {
 fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
     let (mut env, mut vault) = setup_vault(config());
     let alice_shares = env.deposit(&mut vault, 1_000_000);
-    // A reported gain of 500,000: one share is now worth about 1.5 asset units.
+    // A reported gain of 500,000: one share is now worth 1.5 asset units.
     env.set_ledger(&mut vault, 1_000_000, 500_000);
 
     env.scenario.next_tx(BOB);
-    assert_eq!(vault.preview_deposit(300_000), 200_066);
+    assert_eq!(vault.preview_deposit(300_000), 200_000);
     let bob_shares = env.deposit(&mut vault, 300_000);
-    assert_eq!(bob_shares.value(), 200_066);
+    assert_eq!(bob_shares.value(), 200_000);
     assert_eq!(
         event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -822,9 +820,9 @@ fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
                 BOB,
                 BOB,
                 300_000,
-                200_066,
+                200_000,
                 1_800_000,
-                1_200_066,
+                1_200_000,
             ),
         ],
     );
@@ -835,41 +833,44 @@ fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
 }
 
 #[test]
-fun opening_deposit_of_one_hundred_offsets_succeeds() {
+fun deposit_into_assets_left_with_no_supply_mints_at_par() {
     let (mut env, mut vault) = setup_vault(config());
-    let shares = env.deposit(&mut vault, OPENING);
-    assert_eq!(shares.value(), OPENING);
+    // 500 was reported and returned to idle while no shares were outstanding.
+    env.set_ledger(&mut vault, 500, 0);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.total_assets(), 500);
+    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.preview_deposit(150_000), 150_000);
+    let shares = env.deposit(&mut vault, 150_000);
+    assert_eq!(shares.value(), 150_000);
+    // The depositor holds every share, so what was there is now theirs.
+    assert_eq!(vault.total_assets(), 150_500);
     destroy(shares);
     destroy(vault);
     env.teardown();
-}
-
-#[test, expected_failure(abort_code = vault::EBelowOpeningDeposit, location = vault)]
-fun opening_deposit_one_unit_short_is_rejected() {
-    let (mut env, mut vault) = setup_vault(config());
-    let _shares = env.deposit(&mut vault, OPENING - 1);
-    abort
 }
 
 #[test]
-fun opening_minimum_counts_minted_shares_when_assets_were_left_behind() {
+fun deposit_and_redemption_round_down_at_an_uneven_price_above_par() {
     let (mut env, mut vault) = setup_vault(config());
-    // The last holder left 500 behind, so a deposit mints two thirds of its amount.
-    env.set_ledger(&mut vault, 500, 0);
-    let shares = env.deposit(&mut vault, 150_000);
-    assert_eq!(shares.value(), OPENING);
-    destroy(shares);
+    let alice_shares = env.deposit(&mut vault, 1_000_000);
+    // 1,500,001 on 1,000,000 shares: the price does not divide evenly.
+    env.set_ledger(&mut vault, 1_500_001, 0);
+
+    env.scenario.next_tx(BOB);
+    // 300,000 * 1,000,000 / 1,500,001 is 199,999.87.
+    let bob_shares = env.deposit(&mut vault, 300_000);
+    assert_eq!(bob_shares.value(), 199_999);
+    // 199,999 * 1,800,001 / 1,199,999 is 299,998.92.
+    let bob_assets = env.redeem(&mut vault, bob_shares);
+    assert_eq!(bob_assets.value(), 299_998);
+    // Both roundings stay with the remaining holder.
+    assert_eq!(vault.total_assets(), 1_500_003);
+    assert_eq!(vault.total_supply(), 1_000_000);
+    destroy(alice_shares);
+    destroy(bob_assets);
     destroy(vault);
     env.teardown();
-}
-
-#[test, expected_failure(abort_code = vault::EBelowOpeningDeposit, location = vault)]
-fun opening_deposit_above_the_amount_floor_can_still_mint_too_few_shares() {
-    let (mut env, mut vault) = setup_vault(config());
-    env.set_ledger(&mut vault, 500, 0);
-    // 149,999 is above 100 * offset, but it mints only 99,999 shares.
-    let _shares = env.deposit(&mut vault, 149_999);
-    abort
 }
 
 #[test]
@@ -1434,17 +1435,17 @@ fun redemption_from_a_vault_that_lost_everything_is_rejected() {
 }
 
 #[test]
-fun last_holder_leaving_above_par_leaves_assets_behind_with_no_supply() {
+fun last_holder_leaving_above_par_takes_every_asset() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
     // A gain of 500,000 was returned to idle.
     env.set_ledger(&mut vault, 1_500_000, 0);
     let assets = env.redeem(&mut vault, shares);
-    assert_eq!(assets.value(), 1_499_500);
+    assert_eq!(assets.value(), 1_500_000);
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 500);
-    // The next deposit is an opening deposit priced against what was left.
-    assert_eq!(vault.preview_deposit(150_000), OPENING);
+    assert_eq!(vault.total_assets(), 0);
+    // The vault is empty again, so the next deposit is at par.
+    assert_eq!(vault.preview_deposit(150_000), 150_000);
     destroy(assets);
     destroy(vault);
     env.teardown();
@@ -1471,7 +1472,7 @@ fun redeeming_the_whole_supply_never_pays_more_than_total_assets() {
     env.set_ledger(&mut vault, 1_500_000, 0);
     env.scenario.next_tx(BOB);
     let bob_shares = env.deposit(&mut vault, 600_000);
-    assert_eq!(bob_shares.value(), 400_133);
+    assert_eq!(bob_shares.value(), 400_000);
     let total_before = vault.total_assets();
     assert_eq!(total_before, 2_100_000);
 
@@ -2047,14 +2048,14 @@ fun finalization_pays_the_current_price_to_the_payout_without_a_fee() {
     let part = shares.split(400_000, env.scenario.ctx());
     let request = env.request(&mut vault, part, 1);
     let request_id = object::id(&request);
-    // A gain of 500,000 is reported during the cooldown: one share is worth about 1.5.
+    // A gain of 500,000 is reported during the cooldown: one share is worth 1.5.
     env.set_ledger(&mut vault, 1_200_000, 300_000);
     env.advance_to(MS_PER_DAY);
 
     env.scenario.next_tx(ALICE);
     env.finalize(&mut vault, request);
-    assert_eq!(vault.idle_assets(), 600_200);
-    assert_eq!(vault.total_assets(), 900_200);
+    assert_eq!(vault.idle_assets(), 600_000);
+    assert_eq!(vault.total_assets(), 900_000);
     assert_eq!(vault.total_supply(), 600_000);
     assert_eq!(vault.total_collectable_fees(), 0);
     assert_eq!(vault.pending_requests(), 0);
@@ -2068,8 +2069,8 @@ fun finalization_pays_the_current_price_to_the_payout_without_a_fee() {
                 ALICE,
                 PAYOUT,
                 400_000,
-                599_800,
-                900_200,
+                600_000,
+                900_000,
                 600_000,
             ),
         ],
@@ -2842,7 +2843,7 @@ fun report_of_a_gain_raises_deployed_aum_and_the_price() {
     assert_eq!(vault.deployed_aum(), 550_000);
     assert_eq!(vault.idle_assets(), 500_000);
     assert_eq!(vault.total_assets(), 1_050_000);
-    assert_eq!(vault.share_price(), 1_049_950);
+    assert_eq!(vault.share_price(), 1_050_000);
     assert_eq!(
         event::events_by_type<AumUpdated<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -3553,8 +3554,8 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
     assert_eq!(vault.idle_assets(), 388_001);
     assert_eq!(vault.deployed_aum(), 660_000);
     assert_eq!(vault.total_assets(), 1_048_001);
-    // The watermark is the price before the fee: 1,061,000 / 1,001,000 with the offset.
-    assert_eq!(vault.fee_state().high_watermark(), 1_059_940);
+    // The watermark is the price before the fee: 1,060,000 / 1,000,000.
+    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
     // Nothing goes to the collectable pool, and no management fee is accrued.
     assert_eq!(vault.total_collectable_fees(), 0);
@@ -3565,7 +3566,7 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
             events::performance_fee_charged_for_testing(
                 object::id(&vault),
                 11_999,
-                1_059_940,
+                1_060_000,
                 START_MS + 30 * MS_PER_DAY,
                 1_048_001,
                 1_000_000,
@@ -3584,7 +3585,7 @@ fun performance_fee_without_recipients_pays_nothing_and_moves_the_watermark() {
 
     assert_eq!(vault.idle_assets(), 400_000);
     assert_eq!(vault.total_assets(), 1_060_000);
-    assert_eq!(vault.fee_state().high_watermark(), 1_059_940);
+    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
     assert_eq!(
         event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
@@ -3592,7 +3593,7 @@ fun performance_fee_without_recipients_pays_nothing_and_moves_the_watermark() {
             events::performance_fee_charged_for_testing(
                 object::id(&vault),
                 0,
-                1_059_940,
+                1_060_000,
                 START_MS + 30 * MS_PER_DAY,
                 1_060_000,
                 1_000_000,
@@ -3627,11 +3628,11 @@ fun performance_fee_after_the_next_window_charges_only_gains_above_the_new_water
     env.advance_to(60 * MS_PER_DAY);
     env.operator_reports(&mut vault, 726_000);
     vault.charge_performance_fees(&env.registry, &env.clock);
-    // Total assets of 1,114,001 are 54,061 above the watermark value of 1,059,940.
-    // 20% of that is 10,812, paid as 3,603 and 7,208.
-    assert_eq!(vault.idle_assets(), 377_190);
-    assert_eq!(vault.total_assets(), 1_103_190);
-    assert_eq!(vault.fee_state().high_watermark(), 1_113_887);
+    // Total assets of 1,114,001 are 54,001 above the watermark value of 1,060,000.
+    // 20% of that is 10,800, paid as 3,599 and 7,200.
+    assert_eq!(vault.idle_assets(), 377_202);
+    assert_eq!(vault.total_assets(), 1_103_202);
+    assert_eq!(vault.fee_state().high_watermark(), 1_114_001);
     destroy(vault);
     env.teardown();
 }
@@ -3709,7 +3710,23 @@ fun performance_fee_with_no_shares_outstanding_is_rejected() {
 }
 
 #[test, expected_failure(abort_code = fees::ENoSharesOutstanding, location = fees)]
-fun performance_fee_is_not_charged_on_assets_the_last_holder_left_behind() {
+fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding() {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    destroy(env.redeem(&mut vault, shares));
+    env.advance_to(30 * MS_PER_DAY);
+    // A report from zero is unbounded: 60 of deployed AUM now belongs to no holder.
+    env.operator_reports(&mut vault, 60);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.total_assets(), 60);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
+fun reopened_vault_keeps_its_watermark_until_the_price_passes_it() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
     let (mut env, mut vault) = setup_vault(config);
@@ -3718,11 +3735,17 @@ fun performance_fee_is_not_charged_on_assets_the_last_holder_left_behind() {
     env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
     env.advance_to(30 * MS_PER_DAY);
     env.operator_reports(&mut vault, 660_000);
+    vault.charge_performance_fees(&env.registry, &env.clock);
     env.operator_returns(&mut vault, 660_000);
-    // Every share redeemed above par leaves 60 behind, which the offset prices above the watermark.
     destroy(env.redeem(&mut vault, shares));
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 60);
+    assert_eq!(vault.total_assets(), 0);
+
+    // A new holder enters at par; the watermark of the earlier gain is still in force.
+    destroy(env.deposit(&mut vault, 1_000_000));
+    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
+    env.advance_to(60 * MS_PER_DAY);
     vault.charge_performance_fees(&env.registry, &env.clock);
     abort
 }
@@ -3762,7 +3785,7 @@ fun zero_performance_fee_pays_no_one_and_still_moves_the_watermark() {
 
     assert_eq!(vault.idle_assets(), 400_000);
     assert_eq!(vault.total_assets(), 1_060_000);
-    assert_eq!(vault.fee_state().high_watermark(), 1_059_940);
+    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
     assert_eq!(
         event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
@@ -3770,7 +3793,7 @@ fun zero_performance_fee_pays_no_one_and_still_moves_the_watermark() {
             events::performance_fee_charged_for_testing(
                 object::id(&vault),
                 0,
-                1_059_940,
+                1_060_000,
                 START_MS + 30 * MS_PER_DAY,
                 1_060_000,
                 1_000_000,
@@ -3806,7 +3829,7 @@ fun gain_too_small_for_a_fee_only_moves_the_watermark() {
     vault.charge_performance_fees(&env.registry, &env.clock);
     // 20% of a gain of 4 is 0.8, which rounds down to no fee.
     assert_eq!(vault.idle_assets(), 400_000);
-    assert_eq!(vault.fee_state().high_watermark(), 1_000_003);
+    assert_eq!(vault.fee_state().high_watermark(), 1_000_004);
     destroy(vault);
     env.teardown();
 }

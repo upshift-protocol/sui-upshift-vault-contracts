@@ -45,8 +45,6 @@ const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
 /// The delay has no setter, so a value that cannot be waited out would fix the rate for good.
 const MAX_TIMELOCK_DELAY_MS: u64 = 2_592_000_000; // 30 days
-/// A deposit into a vault with no shares outstanding must mint at least this many times the offset.
-const OPENING_SHARES_PER_OFFSET: u64 = 100;
 /// Action name carried by the events of a timelocked management-fee change.
 const MANAGEMENT_FEE_ACTION: vector<u8> = b"management_fee";
 
@@ -73,9 +71,6 @@ const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
 const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-transaction maximum";
 #[error(code = 10)]
 const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
-#[error(code = 11)]
-const EBelowOpeningDeposit: vector<u8> =
-    b"A deposit with no shares outstanding must mint at least 100 times the share offset";
 #[error(code = 12)]
 const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
 #[error(code = 13)]
@@ -236,7 +231,7 @@ public(package) fun new_coin<Asset, Share>(
     });
 
     // An empty vault prices one whole share at par.
-    let initial_price = share_math::share_price(0, 0, share_offset, decimals);
+    let initial_price = share_math::share_price(0, 0, decimals);
     let vault = Vault {
         id,
         roles,
@@ -421,7 +416,7 @@ public fun update_limits<Asset, Share>(
     abort
 }
 
-/// Set the minimum deposit in asset base units; the first deposit also requires 100 * offset.
+/// Set the minimum deposit in asset base units.
 public fun set_min_deposit<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
@@ -674,8 +669,7 @@ public fun charge_performance_fees<Asset, Share>(
 ) {
     registry.assert_valid_version();
     let (nav, supply, now_ms) = (vault.total_assets(), vault.total_supply(), clock.timestamp_ms());
-    let (offset, decimals) = (vault.share_offset, vault.decimals);
-    let fee = vault.fee_state.crystallize_performance_fee(nav, supply, offset, decimals, now_ms);
+    let fee = vault.fee_state.crystallize_performance_fee(nav, supply, vault.decimals, now_ms);
     let recipients = *vault.fee_state.performance_fee_recipients();
     // The remainder of the split stays in idle, with the vault's holders.
     let payouts = fees::split_performance_fee(fee, &recipients);
@@ -916,12 +910,10 @@ public(package) fun deposit<Asset, Share>(
         EDepositCapExceeded,
     );
     let shares = vault.shares_for(assets);
-    // Supply can be zero while assets remain, so the opening minimum is on minted shares.
     if (vault.total_supply() == 0) {
-        // The first shares are priced as if every unpaid fee were covered. Fees the assets
-        // do not cover would be paid out of this deposit.
+        // The first shares are priced at par, as if every unpaid fee were covered. Fees the
+        // assets do not cover would be paid out of this deposit.
         assert!(vault.covers_collectable_fees(), EFeePoolExceedsAssets);
-        assert!(shares >= OPENING_SHARES_PER_OFFSET * vault.share_offset, EBelowOpeningDeposit);
     };
     // A caller who set a minimum sees the slippage error, including for a zero mint.
     assert!(shares >= min_shares_out, ESlippageExceeded);
@@ -1112,12 +1104,7 @@ public fun metadata_cap_id<Asset, Share>(vault: &Vault<Asset, Share>): ID {
 
 /// Return the current share price in asset base units per 10^decimals shares.
 public fun share_price<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
-    share_math::share_price(
-        vault.total_assets(),
-        vault.total_supply(),
-        vault.share_offset,
-        vault.decimals,
-    )
+    share_math::share_price(vault.total_assets(), vault.total_supply(), vault.decimals)
 }
 
 public fun idle_assets<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
@@ -1306,25 +1293,14 @@ fun assert_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
     assert!(!vault.allow_list_enabled || vault.is_allowed(addr), ENotAllowed);
 }
 
-/// Convert assets to shares on the current ledger. Every conversion goes through here or
-/// assets_for, so pricing always uses this vault's own offset.
+/// Convert assets to shares on the current ledger.
 fun shares_for<Asset, Share>(vault: &Vault<Asset, Share>, assets: u64): u64 {
-    share_math::shares_for_deposit(
-        assets,
-        vault.total_supply(),
-        vault.total_assets(),
-        vault.share_offset,
-    )
+    share_math::shares_for_deposit(assets, vault.total_supply(), vault.total_assets())
 }
 
 /// Convert shares to gross assets on the current ledger.
 fun assets_for<Asset, Share>(vault: &Vault<Asset, Share>, shares: u64): u64 {
-    share_math::assets_for_redemption(
-        shares,
-        vault.total_supply(),
-        vault.total_assets(),
-        vault.share_offset,
-    )
+    share_math::assets_for_redemption(shares, vault.total_supply(), vault.total_assets())
 }
 
 /// Whether idle and deployed capital together cover the collectable fees.
