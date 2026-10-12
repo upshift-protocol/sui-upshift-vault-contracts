@@ -3202,6 +3202,131 @@ fun setting_the_fulfillment_window_through_a_retired_version_is_rejected() {
     abort
 }
 
+// === Metadata ===
+
+#[test]
+fun owner_updates_the_share_metadata_with_one_event() {
+    let (mut env, vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Vault Share".to_string(),
+        b"Receipt for deposits".to_string(),
+        b"https://example.com/share.png".to_string(),
+    );
+
+    assert_eq!(env.share_currency.name(), b"Vault Share".to_string());
+    assert_eq!(env.share_currency.description(), b"Receipt for deposits".to_string());
+    assert_eq!(env.share_currency.icon_url(), b"https://example.com/share.png".to_string());
+    // The symbol and the decimals cannot be changed.
+    assert_eq!(env.share_currency.symbol(), b"SHR".to_string());
+    assert_eq!(env.share_currency.decimals(), DECIMALS);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(object::id(&vault), b"update_metadata".to_string()),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun each_metadata_value_alone_counts_as_a_change() {
+    let (mut env, vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    let empty = b"".to_string();
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Vault Share".to_string(),
+        empty,
+        empty,
+    );
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(OWNER);
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Vault Share".to_string(),
+        b"Receipt".to_string(),
+        empty,
+    );
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(OWNER);
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Vault Share".to_string(),
+        b"Receipt".to_string(),
+        b"https://example.com/share.png".to_string(),
+    );
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    assert_eq!(env.share_currency.name(), b"Vault Share".to_string());
+    assert_eq!(env.share_currency.description(), b"Receipt".to_string());
+    assert_eq!(env.share_currency.icon_url(), b"https://example.com/share.png".to_string());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_metadata_emits_nothing() {
+    let (mut env, vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Test Share".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+    );
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun metadata_can_be_updated_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Vault Share".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+    );
+    assert_eq!(env.share_currency.name(), b"Vault Share".to_string());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun updating_the_metadata_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.update_metadata(
+        &env.registry,
+        &mut env.share_currency,
+        &auth,
+        b"Vault Share".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+    );
+    abort
+}
+
 // === Subaccounts ===
 
 #[test]

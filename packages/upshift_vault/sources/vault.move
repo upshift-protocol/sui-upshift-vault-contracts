@@ -577,16 +577,26 @@ public fun detach_withdrawal_queue<Asset, Share>(
 }
 
 /// Update share name, description and icon URL; symbol and decimals remain immutable.
+/// Writes and emits only when a value differs from the Currency. Available while paused.
 public fun update_metadata<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _currency: &mut Currency<Share>,
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    currency: &mut Currency<Share>,
     _auth: &Auth<Share, OwnerRole>,
-    _name: String,
-    _description: String,
-    _icon_url: String,
+    name: String,
+    description: String,
+    icon_url: String,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (
+        currency.name() == name && currency.description() == description &&
+        currency.icon_url() == icon_url
+    ) return;
+    let metadata_cap = vault.borrow_metadata_cap();
+    currency.set_name(metadata_cap, name);
+    currency.set_description(metadata_cap, description);
+    currency.set_icon_url(metadata_cap, icon_url);
+    events::emit_config_updated<Asset, Share>(vault.id.to_inner(), b"update_metadata".to_string());
 }
 
 // === Subaccounts and capital ===
