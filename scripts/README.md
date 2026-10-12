@@ -70,7 +70,7 @@ Publishes the core package and three share templates on a disposable local netwo
 - Creation aborts with `ENonzeroShareSupply` for a share currency with supply already minted.
 - With the queue attached, instant redemption aborts and requests escrow shares. A third party finalizes a request to the payout's address balance, and the owner cancels another.
 - While the vault is paused, deposits and finalization abort.
-- The Operator deploys idle capital to a registered subaccount's address balance, reports a gain within the bound and returns it. A deployment to an unregistered address, a return above deployed AUM, a report above the bound and deregistering a subaccount that still holds principal all abort.
+- The Operator deploys idle capital to a registered subaccount's address balance and reports a gain within the bound. The Owner deregisters the subaccount while the capital is out, and the Operator then returns it. A deployment to an unregistered address, a return above deployed AUM and a report above the bound all abort.
 - The Owner sets the fee recipients and the performance rate. An address with no role then collects the fee pool and charges the performance fee, and each recipient's address balance grows by its share. A recipient list naming the vault and a second charge on the same gain abort.
 - A scheduled management-fee change aborts before its delay has passed. Executing it charges the time so far at the old rate, and later charges use the new rate.
 

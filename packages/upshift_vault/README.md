@@ -39,7 +39,7 @@ Each share type has one vault, at an ID derived from the Registry ID and the sha
 
 `coin_entry::deposit` and `coin_entry::redeem` take and return Coin values for the sender. The `_checked` variants also abort when the output is below the caller's minimum.
 
-- A deposit must be within `min_deposit` and `max_deposit_amount`, and keep total assets within `deposit_cap`. With no shares outstanding, it must mint at least 100 times the share offset, and it aborts while the collectable fees exceed the vault's assets.
+- A deposit must be within `min_deposit` and `max_deposit_amount`, and keep total assets within `deposit_cap`. Shares are priced pro-rata, at par while none are outstanding. A deposit with no shares outstanding aborts while the collectable fees exceed the vault's assets.
 - A redemption is capped on gross assets by `max_withdrawal_amount`, is paid from idle capital, and is unavailable while a withdrawal queue is attached.
 - The instant-redemption fee rounds up and stays in the vault as collectable fees.
 - Both abort while the vault is paused, and when they would mint or pay nothing.
@@ -58,10 +58,10 @@ The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. Whi
 
 The Owner registers capital destinations with `vault::register_subaccount`. Operator calls take an `Auth<Share, OperatorRole>` from `vault::auth`.
 
-- `vault::operator_withdraw` sends idle capital to a registered subaccount's address balance, and `vault::operator_deposit` returns it. Neither changes total assets, and both stay available while the vault is paused.
+- `vault::operator_withdraw` sends idle capital to a registered subaccount's address balance, and `vault::operator_deposit` returns it without naming a subaccount. Neither changes total assets, and both stay available while the vault is paused. Their events record the Operator that moved the capital.
 - `vault::operator_update_aum` reports the value of the deployed capital, which moves the share price. A return above deployed AUM aborts, so a gain is reported before it is returned.
 - A report may move deployed AUM by at most the per-report bound, and reports within 24 hours share a cumulative bound that starts at +10% / -5%. The Owner sets them with `vault::set_aum_limits` and `vault::set_aum_cumulative_limits`. While the vault is paused, a report cannot raise deployed AUM.
-- A subaccount's principal is the capital sent to it and not yet returned. It is a reconciliation record outside total assets, and a subaccount can be deregistered only once it is zero.
+- The vault tracks total deployed AUM only. A subaccount can be deregistered while capital sent to it is still deployed, and that capital can still be returned.
 
 ### Fees
 

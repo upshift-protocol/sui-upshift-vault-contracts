@@ -12,7 +12,6 @@ const GAS_BUDGET = "500000000";
 const CLOCK = "@0x6";
 const COIN_REGISTRY = "@0xC";
 const U64_MAX = String(2n ** 64n - 1n);
-const SHARE_OFFSET = 1_000n;
 const INSTANT_FEE_BPS = 50n;
 // 100% a year, so that a few seconds on the capital added for the fee steps charge whole units.
 const MANAGEMENT_FEE_BPS = 10_000n;
@@ -88,7 +87,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
     "0", "fee_collectors", "performance_recipients",
     "--assign", "fees",
     "--move-call", `${core}::vault_params::new`,
-    `@${sender}`, `vector[@${sender}]`, String(SHARE_OFFSET),
+    `@${sender}`, `vector[@${sender}]`,
     "0", U64_MAX, U64_MAX, U64_MAX, "1000", "500", "false", "vector[]",
     // No cooldown, so a request can be finalized within this run.
     "0", "604800000", String(TIMELOCK_DELAY_MS), "fees",
@@ -109,7 +108,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const vaultId = vaults[0].objectId;
   assert("Shared" in vaults[0].owner);
   assert.deepEqual(emitted(creation, core, "VaultCreated"), [
-    { vault_id: vaultId, owner: sender, is_pas: false, share_offset: String(SHARE_OFFSET) },
+    { vault_id: vaultId, owner: sender, is_pas: false },
   ]);
   const operatorGrants = emitted(creation, core, "RoleGranted");
   assert.equal(operatorGrants.length, 1, JSON.stringify(operatorGrants));
@@ -280,7 +279,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
     "OperatorRole", "operator_update_aum", "authorization", String(value), CLOCK,
   );
   const returnOf = (payment) => withAuth(
-    "OperatorRole", "operator_deposit", `@${payment}`, "authorization", `@${subaccount}`,
+    "OperatorRole", "operator_deposit", `@${payment}`, "authorization",
   );
   await reject("vault::ESubaccountNotRegistered", ...deployOf(500_000n));
   assert.deepEqual(
@@ -290,7 +289,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   // Idle is 605,000: the unredeemed 600,000 and the 5,000 fee. Deploying leaves the price alone.
   const deployed = await client(...deployOf(500_000n));
   assert.deepEqual(emitted(deployed, core, "OperatorWithdrew"), [{
-    vault_id: vaultId, subaccount, assets: "500000", principal: "500000",
+    vault_id: vaultId, operator: sender, subaccount, assets: "500000",
     deployed_aum: "500000", total_assets: "600000", total_supply: "600000",
   }]);
   // The capital arrives in the subaccount's address balance; no Coin object is created.
@@ -316,21 +315,20 @@ async function verifyCoinVault({ client, reject, temporary }) {
   }]);
   console.log("PASS AUM report: a gain within the bound raises total assets");
 
-  await reject("vault::ESubaccountHasPrincipal", ...ownerCall("deregister_subaccount", `@${subaccount}`));
-  assert.deepEqual(emitted(await client(...returnOf(proceeds)), core, "OperatorDeposited"), [{
-    vault_id: vaultId, subaccount, assets: "550000", principal: "0",
-    deployed_aum: "0", total_assets: "650000", total_supply: "600000",
-  }]);
-  const recalled = await vault();
-  assert.equal(BigInt(recalled.idle), 655_000n);
-  assert.equal(BigInt(recalled.deployed_aum), 0n);
-  assert.equal(BigInt(recalled.deployed_principal), 0n);
+  // The Owner deregisters the subaccount while its capital is still out. A return names none.
   assert.deepEqual(
     emitted(await asOwner("deregister_subaccount", `@${subaccount}`), core, "SubaccountDeregistered"),
     [{ vault_id: vaultId, subaccount }],
   );
   assert.equal(BigInt((await vault()).subaccount_count), 0n);
-  console.log("PASS Capital return: principal repaid, then the Owner deregisters the subaccount");
+  assert.deepEqual(emitted(await client(...returnOf(proceeds)), core, "OperatorDeposited"), [{
+    vault_id: vaultId, operator: sender, assets: "550000",
+    deployed_aum: "0", total_assets: "650000", total_supply: "600000",
+  }]);
+  const recalled = await vault();
+  assert.equal(BigInt(recalled.idle), 655_000n);
+  assert.equal(BigInt(recalled.deployed_aum), 0n);
+  console.log("PASS Capital return: the Owner deregisters the subaccount, then the Operator returns the capital");
 
   // Fee recipients are addresses that hold no role. Fees arrive in their address balances.
   const [collector, otherCollector, smallCollector, performanceRecipient] =
@@ -409,8 +407,8 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const performance = emitted(charged, core, "PerformanceFeeCharged");
   assert.equal(performance.length, 1, JSON.stringify(performance));
   assert.equal(performance[0].fee, "12500");
-  // The watermark becomes the price before the fee: 651,000 / 601,000 with the offset.
-  assert.equal(performance[0].high_watermark, "1083194675");
+  // The watermark becomes the price before the fee: 650,000 / 600,000.
+  assert.equal(performance[0].high_watermark, "1083333333");
   assert.equal(performance[0].total_assets, "637500");
   assert.deepEqual(assetReceipts(charged), [[performanceRecipient, "12500"]]);
   assert.equal(await addressBalance(performanceRecipient), "12500");

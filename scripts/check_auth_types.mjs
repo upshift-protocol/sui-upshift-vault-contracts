@@ -62,7 +62,7 @@ public fun use_owner(proof: &Auth<ScopeA, OwnerRole>) { use_operator(proof) }
 `, "EC05001"],
   ["params_can_be_built_and_returned", `public fun build(): VaultParams {
     let fee_params = fees::new_params(0, 0, 0, 0, vector[], vector[]);
-    vault_params::new(@0xA, vector[], 1_000, 0, 0, 0, 0, 0, 0, false, vector[], 0, 0, 0, fee_params)
+    vault_params::new(@0xA, vector[], 0, 0, 0, 0, 0, 0, false, vector[], 0, 0, 0, fee_params)
 }
 `, null],
   ["vault_params_cannot_be_stored", `#[allow(unused_field)]
