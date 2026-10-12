@@ -3690,8 +3690,8 @@ fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding
     abort
 }
 
-#[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
-fun reopened_vault_keeps_its_watermark_until_the_price_passes_it() {
+#[test]
+fun reopened_vault_starts_again_from_a_par_watermark() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
     let (mut env, mut vault) = setup_vault(config);
@@ -3701,18 +3701,70 @@ fun reopened_vault_keeps_its_watermark_until_the_price_passes_it() {
     env.advance_to(30 * MS_PER_DAY);
     env.operator_reports(&mut vault, 660_000);
     vault.charge_performance_fees(&env.registry, &env.clock);
+    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     env.operator_returns(&mut vault, 660_000);
     destroy(env.redeem(&mut vault, shares));
     assert_eq!(vault.total_supply(), 0);
     assert_eq!(vault.total_assets(), 0);
 
-    // A new holder enters at par; the watermark of the earlier gain is still in force.
+    // A new holder enters at par, so gains are measured from par again.
     destroy(env.deposit(&mut vault, 1_000_000));
     assert_eq!(vault.share_price(), PAR);
-    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
+    assert_eq!(vault.fee_state().high_watermark(), PAR);
+    // The time of the last crystallization is kept.
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
+
+    // A gain of 3%, below the earlier watermark of 1.06, is charged: 20% of 30,000 is 6,000,
+    // paid as 1,999 and 4,000.
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
     env.advance_to(60 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 630_000);
     vault.charge_performance_fees(&env.registry, &env.clock);
-    abort
+    assert_eq!(vault.idle_assets(), 394_001);
+    assert_eq!(vault.fee_state().high_watermark(), 1_030_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun sole_holder_cannot_carry_an_inflated_watermark_into_a_reopened_vault() {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    let (mut env, mut vault) = setup_vault(config);
+    let mut shares = env.deposit(&mut vault, 1_000_000);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.advance_to(30 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 660_000);
+    env.operator_returns(&mut vault, 660_000);
+
+    // The holder keeps one share. Rounding leaves 2 units behind it, so the price reads
+    // twice par, and crystallizing there lifts the watermark for a fee of zero.
+    let last = shares.split(1, env.scenario.ctx());
+    destroy(env.redeem(&mut vault, shares));
+    assert_eq!(vault.total_supply(), 1);
+    assert_eq!(vault.total_assets(), 2);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    assert_eq!(vault.fee_state().high_watermark(), 2 * PAR);
+
+    // Leaving and entering again at par does not keep that watermark.
+    destroy(env.redeem(&mut vault, last));
+    assert_eq!(vault.total_supply(), 0);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    assert_eq!(vault.fee_state().high_watermark(), PAR);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_into_a_vault_with_holders_keeps_the_watermark() {
+    let (mut env, mut vault) = setup_gain(two_collectors());
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    env.scenario.next_tx(BOB);
+    destroy(env.deposit(&mut vault, 500_000));
+    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
+    destroy(vault);
+    env.teardown();
 }
 
 #[test, expected_failure(abort_code = fees::EFeeShareTooLow, location = fees)]

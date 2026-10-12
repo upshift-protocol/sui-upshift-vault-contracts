@@ -261,6 +261,12 @@ public(package) fun crystallize_performance_fee(
     fee
 }
 
+/// Start the watermark again from `par` for a vault that has no shares outstanding.
+/// The time of the last crystallization is left as it is.
+public(package) fun reset_high_watermark(state: &mut FeeState, par: u128) {
+    state.high_watermark = par;
+}
+
 public(package) fun set_management_fee_bps(state: &mut FeeState, value: u64) {
     assert_management_fee_bps(value);
     state.management_fee_bps = value;

@@ -68,7 +68,7 @@ The Owner registers capital destinations with `vault::register_subaccount`. Oper
 Charging and collecting fees need no authorization, and stay available while the vault is paused.
 
 - `vault::charge_management_fee` charges the annual rate on current total assets for the whole time since the last charge, up to those total assets. The fee joins the collectable fees, which are deducted from total assets. Deposits, redemptions and AUM reports charge nothing, so call it after a report and before a deposit.
-- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. A fee that rounds to zero still moves the watermark. It does not charge the management fee first.
+- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. A fee that rounds to zero still moves the watermark. It does not charge the management fee first. A deposit into a vault with no shares outstanding puts the watermark back at par.
 - `vault::collect_fees` pays the collectable fees to the fee collectors. Idle capital is not reserved for it: it aborts while too little is idle.
 - The Owner changes the performance and instant-redemption rates and both recipient lists directly. A management-fee change is scheduled with `vault::schedule_management_fee_change` and applied with `vault::execute_management_fee_change` once the vault's timelock delay has passed; the time up to then is charged at the old rate.
 

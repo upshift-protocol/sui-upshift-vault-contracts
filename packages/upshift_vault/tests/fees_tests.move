@@ -388,6 +388,18 @@ fun crystallization_at_the_watermark_aborts() {
 }
 
 #[test]
+fun watermark_reset_returns_to_the_given_price_and_keeps_the_crystallization_time() {
+    let mut state = new_state();
+    let at = 1_000 + 30 * MS_PER_DAY;
+    state.crystallize_performance_fee(1_200_000, 1_000_000, 6, at);
+    assert_eq!(state.high_watermark(), 1_200_000);
+    state.reset_high_watermark(PAR);
+    assert_eq!(state.high_watermark(), PAR);
+    assert_eq!(state.watermark_updated_ms(), at);
+    destroy(state);
+}
+
+#[test]
 fun setters_replace_rates_and_recipient_lists() {
     let mut state = new_state();
     state.set_management_fee_bps(10_000);

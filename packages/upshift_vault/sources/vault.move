@@ -906,6 +906,10 @@ public(package) fun deposit<Asset, Share>(
         // The first shares are priced at par, as if every unpaid fee were covered. Fees the
         // assets do not cover would be paid out of this deposit.
         assert!(vault.covers_collectable_fees(), EFeePoolExceedsAssets);
+        // New holders enter at par, so their gains are measured from par. A watermark left by
+        // earlier holders would keep performance fees off until the price passed it.
+        let par = share_math::share_price(0, 0, vault.decimals);
+        vault.fee_state.reset_high_watermark(par);
     };
     // A caller who set a minimum sees the slippage error, including for a zero mint.
     assert!(shares >= min_shares_out, ESlippageExceeded);
