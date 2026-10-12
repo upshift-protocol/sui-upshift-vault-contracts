@@ -919,6 +919,30 @@ public fun update_performance_fee_collectors<Asset, Share>(
 
 // === User flows ===
 
+/// Bring a pending request's eligibility forward to now, so that it can be finalized at once.
+/// Expiry, payout and finalizer stay as they are, and so does who may finalize.
+/// A request that is already eligible changes nothing and emits nothing. Available while paused.
+public fun expedite_withdrawal<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+    request: &mut WithdrawalRequest<Share>,
+    clock: &Clock,
+) {
+    vault.expedite(registry, request, clock);
+}
+
+/// Operator counterpart of expedite_withdrawal; the behavior is the same.
+public fun operator_expedite_withdrawal<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OperatorRole>,
+    request: &mut WithdrawalRequest<Share>,
+    clock: &Clock,
+) {
+    vault.expedite(registry, request, clock);
+}
+
 /// Burn escrow, consume the request and send the current gross payout without a fee.
 /// Aborts if paused, outside the request window, unauthorized or underfunded.
 /// Recheck owner/payout permissioning and the current gross withdrawal cap.
@@ -1406,6 +1430,26 @@ fun close_request<Asset, Share>(vault: &mut Vault<Asset, Share>, shares: u64) {
     let (requests, escrowed) = (vault.pending_requests - 1, vault.pending_shares - shares);
     vault.pending_requests = requests;
     vault.pending_shares = escrowed;
+}
+
+/// Shared body of the Owner and Operator expedition entry points.
+fun expedite<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    request: &mut WithdrawalRequest<Share>,
+    clock: &Clock,
+) {
+    registry.assert_valid_version();
+    let now_ms = clock.timestamp_ms();
+    request.expedite(now_ms).do!(|previous_eligible_at_ms| {
+        events::emit_withdrawal_expedited<Asset, Share>(
+            vault.id.to_inner(),
+            object::id(request),
+            request.owner(),
+            previous_eligible_at_ms,
+            now_ms,
+        );
+    });
 }
 
 /// Charge the management fee accrued on current NAV since the last charge and credit

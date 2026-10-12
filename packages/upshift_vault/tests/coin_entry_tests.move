@@ -42,6 +42,7 @@ use upshift_vault::{
         Unpaused,
         VaultCreated,
         WithdrawalCancelled,
+        WithdrawalExpedited,
         WithdrawalFinalized,
         WithdrawalRequested,
     },
@@ -80,6 +81,7 @@ const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
 const PAR: u128 = 1_000_000;
 const MS_PER_DAY: u64 = 86_400_000;
+const MS_PER_HOUR: u64 = 3_600_000;
 /// Half of the 365-day year that management fees are annualized over.
 const HALF_YEAR_MS: u64 = 15_768_000_000;
 const START_MS: u64 = 1_000;
@@ -2793,6 +2795,221 @@ fun queue_counters_follow_each_request_as_it_leaves() {
     destroy(shares);
     destroy(vault);
     env.teardown();
+}
+
+// === Expedition ===
+
+/// The Operator brings `request` forward at the current test time; ALICE is the next sender.
+fun operator_expedites(
+    env: &mut Env,
+    vault: &Vault<TEST_ASSET, TEST_SHARE>,
+    request: &mut WithdrawalRequest<TEST_SHARE>,
+) {
+    let auth = env.operator_auth(vault);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, request, &env.clock);
+    env.scenario.next_tx(ALICE);
+}
+
+#[test]
+fun operator_expedites_a_request_in_its_cooldown_with_one_event() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    let request_id = object::id(&request);
+    env.advance_to(MS_PER_HOUR);
+    let auth = env.operator_auth(&vault);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_HOUR);
+    // The expiry stamped at creation does not move.
+    assert_eq!(request.expires_at_ms(), option::some(START_MS + 8 * MS_PER_DAY));
+    assert_eq!(
+        event::events_by_type<WithdrawalExpedited<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_expedited_for_testing(
+                object::id(&vault),
+                request_id,
+                ALICE,
+                START_MS + MS_PER_DAY,
+                START_MS + MS_PER_HOUR,
+            ),
+        ],
+    );
+
+    // Anyone may finalize it now, most of a day early.
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.total_supply(), 0);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_expedites_a_request() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_HOUR);
+    let auth = env.owner_auth(&vault);
+    vault.expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_HOUR);
+    assert_eq!(event::events_by_type<WithdrawalExpedited<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(request);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ERequestExpired, location = vault)]
+fun expedited_request_still_expires_at_its_original_deadline() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    env.advance_to(8 * MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun expediting_an_eligible_request_changes_nothing_and_emits_nothing() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    // Exactly at eligibility, then well after it: the time never moves later.
+    env.advance_to(MS_PER_DAY);
+    let auth = env.operator_auth(&vault);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    env.advance_to(2 * MS_PER_DAY);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_DAY);
+    assert_eq!(event::events_by_type<WithdrawalExpedited<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(request);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun expediting_an_expired_request_changes_nothing() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.advance_to(9 * MS_PER_DAY);
+    let auth = env.operator_auth(&vault);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_DAY);
+    assert_eq!(request.expires_at_ms(), option::some(START_MS + 8 * MS_PER_DAY));
+    assert_eq!(event::events_by_type<WithdrawalExpedited<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(request);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun request_in_a_vault_without_a_cooldown_has_nothing_to_expedite() {
+    let mut config = config();
+    config.cooldown_ms = 0;
+    let (mut env, mut vault, shares) = setup_queue(config);
+    let mut request = env.request(&mut vault, shares, 1);
+    let auth = env.operator_auth(&vault);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    assert_eq!(request.eligible_at_ms(), START_MS);
+    assert_eq!(event::events_by_type<WithdrawalExpedited<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(request);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotFinalizer, location = vault)]
+fun expedition_does_not_let_a_stranger_finalize_for_a_named_finalizer() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotFinalizer, location = vault)]
+fun operator_who_expedited_cannot_finalize_for_a_named_finalizer() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    env.scenario.next_tx(OPERATOR);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun named_finalizer_finalizes_an_expedited_request() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    env.scenario.next_tx(CAROL);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EPaused, location = vault)]
+fun request_can_be_expedited_while_paused_but_finalization_stays_blocked() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.owner_pauses(&mut vault);
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_HOUR);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun request_can_be_expedited_and_finalized_after_the_queue_is_detached() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.owner_detaches_queue(&mut vault);
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_HOUR);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun expedited_request_can_still_be_cancelled_by_its_owner() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun operator_expedition_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    let auth = env.operator_auth(&vault);
+    env.retire_current_version();
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun owner_expedition_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    abort
 }
 
 // === Limit settings ===

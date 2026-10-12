@@ -191,3 +191,40 @@ fun timing_at_the_u64_limit_is_accepted() {
     destroy_request(request);
     teardown(vault_uid, clock);
 }
+
+#[test]
+fun expedition_moves_eligibility_to_now_and_returns_the_previous_time() {
+    let (mut vault_uid, clock) = setup(1_000);
+    let mut request = new_request(&mut vault_uid, OWNER, 1, 300, 2_000, &clock);
+    assert_eq!(request.expedite(1_100), option::some(1_300));
+    assert_eq!(request.eligible_at_ms(), 1_100);
+    // Expiry and the request time are as stamped at creation.
+    assert_eq!(request.expires_at_ms(), option::some(3_300));
+    assert_eq!(request.requested_at_ms(), 1_000);
+    destroy_request(request);
+    teardown(vault_uid, clock);
+}
+
+#[test]
+fun expedition_at_or_after_eligibility_changes_nothing() {
+    let (mut vault_uid, clock) = setup(1_000);
+    let mut request = new_request(&mut vault_uid, OWNER, 1, 300, 2_000, &clock);
+    assert_eq!(request.expedite(1_300), option::none());
+    assert_eq!(request.expedite(5_000), option::none());
+    assert_eq!(request.eligible_at_ms(), 1_300);
+    destroy_request(request);
+    teardown(vault_uid, clock);
+}
+
+#[test]
+fun repeated_expedition_only_moves_eligibility_earlier() {
+    let (mut vault_uid, clock) = setup(1_000);
+    let mut request = new_request(&mut vault_uid, OWNER, 1, 300, 2_000, &clock);
+    assert_eq!(request.expedite(1_200), option::some(1_300));
+    assert_eq!(request.expedite(1_250), option::none());
+    assert_eq!(request.eligible_at_ms(), 1_200);
+    assert_eq!(request.expedite(1_100), option::some(1_200));
+    assert_eq!(request.eligible_at_ms(), 1_100);
+    destroy_request(request);
+    teardown(vault_uid, clock);
+}

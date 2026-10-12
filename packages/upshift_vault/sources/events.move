@@ -55,6 +55,15 @@ public struct WithdrawalFinalized<phantom Asset, phantom Share> has copy, drop {
     total_supply: u64,
 }
 
+public struct WithdrawalExpedited<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    /// Eligibility time the request had before it was brought forward.
+    previous_eligible_at_ms: u64,
+    eligible_at_ms: u64,
+}
+
 public struct WithdrawalCancelled<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     request_id: ID,
@@ -326,6 +335,22 @@ public(package) fun emit_withdrawal_cancelled<Asset, Share>(
     });
 }
 
+public(package) fun emit_withdrawal_expedited<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    previous_eligible_at_ms: u64,
+    eligible_at_ms: u64,
+) {
+    event::emit(WithdrawalExpedited<Asset, Share> {
+        vault_id,
+        request_id,
+        owner,
+        previous_eligible_at_ms,
+        eligible_at_ms,
+    });
+}
+
 public(package) fun emit_operator_withdrew<Asset, Share>(
     vault_id: ID,
     subaccount: address,
@@ -558,6 +583,17 @@ public fun owner_accepted_for_testing<Asset, Share>(
     new_owner: address,
 ): OwnerAccepted<Asset, Share> {
     OwnerAccepted { vault_id, previous_owner, new_owner }
+}
+
+#[test_only]
+public fun withdrawal_expedited_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    previous_eligible_at_ms: u64,
+    eligible_at_ms: u64,
+): WithdrawalExpedited<Asset, Share> {
+    WithdrawalExpedited { vault_id, request_id, owner, previous_eligible_at_ms, eligible_at_ms }
 }
 
 #[test_only]

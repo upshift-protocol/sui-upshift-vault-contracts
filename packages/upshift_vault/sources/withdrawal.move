@@ -1,5 +1,6 @@
 /// Defines derived withdrawal requests with escrowed share balances.
-/// Records immutable payout, finalizer and timing for each request.
+/// Records payout, finalizer and timing for each request. Payout, finalizer and expiry
+/// never change; eligibility can only be brought forward.
 ///
 /// A request's object ID is derived from the Vault ID and (owner, request_id).
 /// The key is claimed once and stays claimed after the request is destroyed,
@@ -21,7 +22,7 @@ const ETimingOverflow: vector<u8> = b"Request eligibility or expiry time overflo
 public struct RequestKey(address, u64) has copy, drop, store;
 
 /// Independently shared escrow; only finalization or owner cancellation consumes it.
-/// Payout, finalizer and timing are immutable after creation.
+/// Payout, finalizer and expiry are immutable after creation; eligibility can only move earlier.
 public struct WithdrawalRequest<phantom Share> has key {
     id: UID,
     vault_id: ID,
@@ -34,14 +35,14 @@ public struct WithdrawalRequest<phantom Share> has key {
     /// None allows anyone; otherwise only the owner or named finalizer may finalize.
     finalizer: Option<address>,
     requested_at_ms: u64,
-    /// Unix time after the stamped cooldown, in milliseconds.
+    /// Unix time after the stamped cooldown, in milliseconds; an expedition moves it earlier.
     eligible_at_ms: u64,
     /// None represents no expiry; otherwise the deadline is stamped at creation.
     expires_at_ms: Option<u64>,
 }
 
 /// Derive a unique request ID and escrow shares without changing supply.
-/// Stamp immutable eligibility and expiry using the settings at creation;
+/// Stamp eligibility and expiry using the settings at creation;
 /// a zero fulfillment window means the request never expires.
 /// Aborts if the owner/request-ID key has ever been claimed, even by a completed request.
 public(package) fun new<Share>(
@@ -84,6 +85,18 @@ public(package) fun new<Share>(
 /// Share a newly created request in the same PTB as escrow creation.
 public fun share<Share>(request: WithdrawalRequest<Share>) {
     transfer::share_object(request);
+}
+
+/// Bring eligibility forward to `now_ms` when it still lies in the future; expiry is unchanged.
+/// Returns the previous eligibility time, or none when the request was already eligible.
+public(package) fun expedite<Share>(
+    request: &mut WithdrawalRequest<Share>,
+    now_ms: u64,
+): Option<u64> {
+    if (now_ms >= request.eligible_at_ms) return option::none();
+    let previous_eligible_at_ms = request.eligible_at_ms;
+    request.eligible_at_ms = now_ms;
+    option::some(previous_eligible_at_ms)
 }
 
 /// Derive the request address from Vault ID, owner and numeric request ID.
