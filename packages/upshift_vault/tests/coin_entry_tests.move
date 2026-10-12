@@ -2952,14 +2952,29 @@ fun named_finalizer_finalizes_an_expedited_request() {
     env.teardown();
 }
 
+#[test]
+fun request_can_be_expedited_while_paused() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request(&mut vault, shares, 1);
+    env.owner_pauses(&mut vault);
+    env.advance_to(MS_PER_HOUR);
+    let auth = env.operator_auth(&vault);
+    vault.operator_expedite_withdrawal(&env.registry, &auth, &mut request, &env.clock);
+    assert!(vault.paused());
+    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_HOUR);
+    assert_eq!(event::events_by_type<WithdrawalExpedited<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(request);
+    destroy(vault);
+    env.teardown();
+}
+
 #[test, expected_failure(abort_code = vault::EPaused, location = vault)]
-fun request_can_be_expedited_while_paused_but_finalization_stays_blocked() {
+fun expedited_request_cannot_be_finalized_while_paused() {
     let (mut env, mut vault, shares) = setup_queue(config());
     let mut request = env.request(&mut vault, shares, 1);
     env.owner_pauses(&mut vault);
     env.advance_to(MS_PER_HOUR);
     env.operator_expedites(&vault, &mut request);
-    assert_eq!(request.eligible_at_ms(), START_MS + MS_PER_HOUR);
     env.finalize(&mut vault, request);
     abort
 }
