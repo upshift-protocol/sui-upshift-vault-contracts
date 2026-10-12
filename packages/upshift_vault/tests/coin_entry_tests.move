@@ -1,7 +1,7 @@
 #[test_only]
 module upshift_vault::coin_entry_tests;
 
-use std::{u64, unit_test::{assert_eq, destroy}};
+use std::{type_name, u64, unit_test::{assert_eq, destroy}};
 use sui::{
     balance,
     clock::{Self, Clock},
@@ -33,6 +33,7 @@ use upshift_vault::{
         QueueDetached,
         Redeemed,
         RoleGranted,
+        RoleRevoked,
         SubaccountDeregistered,
         SubaccountRegistered,
         Unpaused,
@@ -1526,6 +1527,176 @@ fun authorization_through_a_retired_version_is_rejected() {
     let (mut env, vault) = setup_vault(config());
     env.retire_current_version();
     let _auth = env.owner_auth(&vault);
+    abort
+}
+
+// === Operator management ===
+
+#[test]
+fun owner_grants_the_operator_role_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.grant_operator(&env.registry, &auth, BOB);
+    assert!(vault.roles().has_role<OperatorRole>(BOB));
+    assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
+    assert_eq!(
+        event::events_by_type<RoleGranted>(),
+        vector[
+            events::role_granted_for_testing(
+                object::id(&vault),
+                type_name::with_original_ids<OperatorRole>(),
+                BOB,
+            ),
+        ],
+    );
+
+    env.scenario.next_tx(BOB);
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    assert_eq!(operator.addr(), BOB);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun granting_the_operator_role_again_changes_nothing_and_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.grant_operator(&env.registry, &auth, OPERATOR);
+    assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
+    assert_eq!(event::events_by_type<RoleGranted>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = roles::EZeroAddress, location = roles)]
+fun zero_address_cannot_be_granted_the_operator_role() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.grant_operator(&env.registry, &auth, @0x0);
+    abort
+}
+
+#[test]
+fun owner_revokes_the_operator_role_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.revoke_operator(&env.registry, &auth, OPERATOR);
+    assert!(!vault.roles().has_role<OperatorRole>(OPERATOR));
+    assert_eq!(
+        event::events_by_type<RoleRevoked>(),
+        vector[
+            events::role_revoked_for_testing(
+                object::id(&vault),
+                type_name::with_original_ids<OperatorRole>(),
+                OPERATOR,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun revoked_operator_cannot_get_authorization() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.revoke_operator(&env.registry, &auth, OPERATOR);
+    env.scenario.next_tx(OPERATOR);
+    let _auth: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test]
+fun revoking_an_address_without_the_role_changes_nothing_and_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.revoke_operator(&env.registry, &auth, BOB);
+    assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
+    assert_eq!(event::events_by_type<RoleRevoked>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun last_operator_can_be_revoked_and_the_role_granted_again() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.revoke_operator(&env.registry, &auth, OPERATOR);
+    assert!(!vault.roles().has_role<OperatorRole>(OPERATOR));
+
+    vault.grant_operator(&env.registry, &auth, OPERATOR);
+    env.scenario.next_tx(OPERATOR);
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    assert_eq!(operator.addr(), OPERATOR);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun second_operator_moves_capital() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    let auth = env.owner_auth(&vault);
+    vault.register_subaccount(&env.registry, &auth, SUBACCOUNT);
+    vault.grant_operator(&env.registry, &auth, BOB);
+
+    env.scenario.next_tx(BOB);
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    vault.operator_withdraw(&env.registry, &operator, SUBACCOUNT, 600_000);
+    let payment = coin::mint_for_testing<TEST_ASSET>(250_000, env.scenario.ctx());
+    vault.operator_deposit(&env.registry, payment, &operator);
+    assert_eq!(vault.idle_assets(), 650_000);
+    assert_eq!(vault.deployed_aum(), 350_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun authorization_issued_before_a_revocation_stays_usable_in_the_same_transaction() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    let owner = env.owner_auth(&vault);
+    vault.grant_operator(&env.registry, &owner, OWNER);
+
+    // One transaction of the Owner, who is also an Operator.
+    env.scenario.next_tx(OWNER);
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    let owner: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    vault.revoke_operator(&env.registry, &owner, OWNER);
+    assert!(!vault.roles().has_role<OperatorRole>(OWNER));
+    vault.operator_update_aum(&env.registry, &operator, 630_000, &env.clock);
+    assert_eq!(vault.deployed_aum(), 630_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun operators_can_be_granted_and_revoked_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.grant_operator(&env.registry, &auth, BOB);
+    vault.revoke_operator(&env.registry, &auth, OPERATOR);
+    assert!(vault.roles().has_role<OperatorRole>(BOB));
+    assert!(!vault.roles().has_role<OperatorRole>(OPERATOR));
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun granting_the_operator_role_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.grant_operator(&env.registry, &auth, BOB);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun revoking_the_operator_role_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.revoke_operator(&env.registry, &auth, OPERATOR);
     abort
 }
 

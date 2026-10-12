@@ -528,6 +528,16 @@ public(package) fun emit_min_version_raised(
 }
 
 #[test_only]
+public fun role_granted_for_testing(scope_id: ID, role: TypeName, addr: address): RoleGranted {
+    RoleGranted { scope_id, role, addr }
+}
+
+#[test_only]
+public fun role_revoked_for_testing(scope_id: ID, role: TypeName, addr: address): RoleRevoked {
+    RoleRevoked { scope_id, role, addr }
+}
+
+#[test_only]
 public fun vault_created_for_testing<Asset, Share>(
     vault_id: ID,
     owner: address,

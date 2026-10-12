@@ -298,22 +298,41 @@ public fun auth<Asset, Share, Role: drop>(
 
 // === Governance and configuration ===
 
+/// Give an address the Operator role; an address that already holds it changes nothing.
+/// Aborts for the zero address. Available while paused.
 public fun grant_operator<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _operator: address,
+    operator: address,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.roles.grant<OperatorRole>(operator)) {
+        events::emit_role_granted(
+            vault.id.to_inner(),
+            type_name::with_original_ids<OperatorRole>(),
+            operator,
+        );
+    };
 }
 
+/// Take the Operator role from an address; an address without it changes nothing.
+/// The last Operator can be removed, because the Owner can grant the role again.
+/// Authorization issued earlier in the same transaction stays usable. Available while paused.
 public fun revoke_operator<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _operator: address,
+    operator: address,
 ) {
-    abort
+    registry.assert_valid_version();
+    if (vault.roles.revoke<OperatorRole>(operator)) {
+        events::emit_role_revoked(
+            vault.id.to_inner(),
+            type_name::with_original_ids<OperatorRole>(),
+            operator,
+        );
+    };
 }
 
 /// Nominate a successor; the current Owner remains until acceptance within 24 hours.
