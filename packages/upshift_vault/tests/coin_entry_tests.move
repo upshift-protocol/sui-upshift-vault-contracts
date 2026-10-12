@@ -754,6 +754,19 @@ fun first_deposit_mints_one_share_per_asset_unit() {
 }
 
 #[test]
+fun first_deposit_of_one_unit_mints_one_share() {
+    let (mut env, mut vault) = setup_vault(config());
+    // With no minimum deposit set, nothing else puts a floor under the first deposit.
+    let shares = env.deposit(&mut vault, 1);
+    assert_eq!(shares.value(), 1);
+    assert_eq!(vault.total_supply(), 1);
+    assert_eq!(vault.total_assets(), 1);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
 fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
     let (mut env, mut vault) = setup_vault(config());
     let alice_shares = env.deposit(&mut vault, 1_000_000);
