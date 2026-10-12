@@ -75,8 +75,6 @@ const OTHER_COLLECTOR: address = @0x14;
 const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
 const PAR: u128 = 1_000_000;
-/// Smallest share offset a vault may choose.
-const OFFSET: u64 = 1_000;
 const MS_PER_DAY: u64 = 86_400_000;
 /// Half of the 365-day year that management fees are annualized over.
 const HALF_YEAR_MS: u64 = 15_768_000_000;
@@ -89,7 +87,6 @@ public struct TEST_SHARE has key { id: UID }
 public struct Config has copy, drop {
     owner: address,
     operators: vector<address>,
-    share_offset: u64,
     min_deposit: u64,
     deposit_cap: u64,
     max_deposit_amount: u64,
@@ -124,7 +121,6 @@ fun config(): Config {
     Config {
         owner: OWNER,
         operators: vector[OPERATOR],
-        share_offset: OFFSET,
         min_deposit: 0,
         deposit_cap: u64::max_value!(),
         max_deposit_amount: u64::max_value!(),
@@ -154,7 +150,6 @@ fun build(config: Config): VaultParams {
     vault_params::new(
         config.owner,
         config.operators,
-        config.share_offset,
         config.min_deposit,
         config.deposit_cap,
         config.max_deposit_amount,
@@ -527,7 +522,7 @@ fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
     assert_eq!(vault_id.to_address(), env.registry.derive_vault_address<TEST_SHARE>());
     assert_eq!(
         event::events_by_type<VaultCreated<TEST_ASSET, TEST_SHARE>>(),
-        vector[events::vault_created_for_testing(vault_id, OWNER, false, OFFSET)],
+        vector[events::vault_created_for_testing(vault_id, OWNER, false)],
     );
     assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
 
@@ -557,7 +552,6 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
     assert_eq!(vault.roles().owner(), option::some(OWNER));
     assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
     assert!(!vault.is_pas());
-    assert_eq!(vault.share_offset(), OFFSET);
     assert_eq!(vault.decimals(), DECIMALS);
 
     assert_eq!(vault.idle_assets(), 0);
@@ -613,48 +607,6 @@ fun creation_grants_each_listed_operator_once() {
     assert!(!vault.roles().has_role<OperatorRole>(OWNER));
     destroy(vault);
     env.teardown();
-}
-
-#[test]
-fun creation_accepts_an_offset_of_ten_thousand() {
-    let mut config = config();
-    config.share_offset = 10_000;
-    create_with(config);
-}
-
-#[test]
-fun creation_accepts_an_offset_of_one_hundred_thousand() {
-    let mut config = config();
-    config.share_offset = 100_000;
-    create_with(config);
-}
-
-#[test]
-fun creation_accepts_an_offset_of_one_million() {
-    let mut config = config();
-    config.share_offset = 1_000_000;
-    create_with(config);
-}
-
-#[test, expected_failure(abort_code = vault::EInvalidShareOffset, location = vault)]
-fun creation_rejects_an_offset_below_one_thousand() {
-    let mut config = config();
-    config.share_offset = 999;
-    create_with(config);
-}
-
-#[test, expected_failure(abort_code = vault::EInvalidShareOffset, location = vault)]
-fun creation_rejects_an_offset_that_is_not_a_power_of_ten() {
-    let mut config = config();
-    config.share_offset = 2_000;
-    create_with(config);
-}
-
-#[test, expected_failure(abort_code = vault::EInvalidShareOffset, location = vault)]
-fun creation_rejects_an_offset_above_one_million() {
-    let mut config = config();
-    config.share_offset = 10_000_000;
-    create_with(config);
 }
 
 #[test, expected_failure(abort_code = vault::EDecimalsMismatch, location = vault)]

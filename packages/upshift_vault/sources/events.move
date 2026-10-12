@@ -176,7 +176,6 @@ public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     owner: address,
     is_pas: bool,
-    share_offset: u64,
 }
 
 public struct ChangeScheduled<phantom Asset, phantom Share> has copy, drop {
@@ -494,13 +493,8 @@ public(package) fun emit_queue_detached<Asset, Share>(vault_id: ID) {
     event::emit(QueueDetached<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_vault_created<Asset, Share>(
-    vault_id: ID,
-    owner: address,
-    is_pas: bool,
-    share_offset: u64,
-) {
-    event::emit(VaultCreated<Asset, Share> { vault_id, owner, is_pas, share_offset });
+public(package) fun emit_vault_created<Asset, Share>(vault_id: ID, owner: address, is_pas: bool) {
+    event::emit(VaultCreated<Asset, Share> { vault_id, owner, is_pas });
 }
 
 public(package) fun emit_change_scheduled<Asset, Share>(
@@ -546,9 +540,8 @@ public fun vault_created_for_testing<Asset, Share>(
     vault_id: ID,
     owner: address,
     is_pas: bool,
-    share_offset: u64,
 ): VaultCreated<Asset, Share> {
-    VaultCreated { vault_id, owner, is_pas, share_offset }
+    VaultCreated { vault_id, owner, is_pas }
 }
 
 #[test_only]

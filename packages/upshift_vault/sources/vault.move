@@ -53,70 +53,67 @@ const EDecimalsMismatch: vector<u8> = b"Asset and share currencies must have the
 #[error(code = 1)]
 const ENonzeroShareSupply: vector<u8> = b"Share supply must be zero at vault creation";
 #[error(code = 2)]
-const EInvalidShareOffset: vector<u8> =
-    b"Share offset must be a power of ten from 1,000 through 1,000,000";
-#[error(code = 3)]
 const ECooldownTooLong: vector<u8> = b"Cooldown must not exceed 30 days";
-#[error(code = 4)]
+#[error(code = 3)]
 const EFulfillmentWindowTooLong: vector<u8> = b"Fulfillment window must be zero or at most 90 days";
-#[error(code = 5)]
+#[error(code = 4)]
 const EAllowListNotSupported: vector<u8> = b"Coin shares do not support an allow-list";
-#[error(code = 6)]
+#[error(code = 5)]
 const EPaused: vector<u8> = b"Vault is paused";
-#[error(code = 7)]
+#[error(code = 6)]
 const ENotAllowed: vector<u8> = b"Address is not on the allow-list";
-#[error(code = 8)]
+#[error(code = 7)]
 const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
-#[error(code = 9)]
+#[error(code = 8)]
 const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-transaction maximum";
-#[error(code = 10)]
+#[error(code = 9)]
 const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
-#[error(code = 12)]
+#[error(code = 10)]
 const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
-#[error(code = 13)]
+#[error(code = 11)]
 const EZeroShares: vector<u8> = b"Deposit mints no shares";
-#[error(code = 14)]
+#[error(code = 12)]
 const EZeroAssets: vector<u8> = b"Redemption pays no assets";
-#[error(code = 15)]
+#[error(code = 13)]
 const EQueueAttached: vector<u8> =
     b"Instant redemption is unavailable while a withdrawal queue is attached";
-#[error(code = 16)]
+#[error(code = 14)]
 const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-transaction maximum";
-#[error(code = 17)]
+#[error(code = 15)]
 const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient";
-#[error(code = 18)]
+#[error(code = 16)]
 const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached queue";
-#[error(code = 19)]
+#[error(code = 17)]
 const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
-#[error(code = 20)]
+#[error(code = 18)]
 const EInvalidPayout: vector<u8> =
     b"Payout must not be the zero, vault, Registry or request address";
-#[error(code = 21)]
+#[error(code = 19)]
 const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
-#[error(code = 22)]
+#[error(code = 20)]
 const ENotFinalizer: vector<u8> = b"Only the request owner or its finalizer may finalize";
-#[error(code = 23)]
+#[error(code = 21)]
 const ENotEligibleYet: vector<u8> = b"Cooldown has not elapsed";
-#[error(code = 24)]
+#[error(code = 22)]
 const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
-#[error(code = 25)]
+#[error(code = 23)]
 const EInvalidSubaccount: vector<u8> =
     b"Subaccount must not be the zero, vault or Registry address";
-#[error(code = 27)]
+#[error(code = 24)]
 const ESubaccountNotRegistered: vector<u8> = b"Subaccount is not registered";
-#[error(code = 28)]
+#[error(code = 25)]
 const EZeroAmount: vector<u8> = b"Amount must not be zero";
-#[error(code = 29)]
+#[error(code = 26)]
 const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; report the gain first";
-#[error(code = 30)]
+#[error(code = 27)]
 const EAumIncreaseWhilePaused: vector<u8> = b"Deployed AUM cannot be increased while paused";
-#[error(code = 31)]
+#[error(code = 28)]
 const ENoFeeCollectors: vector<u8> = b"No fee collectors are set";
-#[error(code = 32)]
+#[error(code = 29)]
 const EInvalidFeeRecipient: vector<u8> = b"Fee recipient must not be the vault or Registry address";
-#[error(code = 33)]
+#[error(code = 30)]
 const ETimelockDelayTooLong: vector<u8> = b"Timelock delay must not exceed 30 days";
-#[error(code = 34)]
+#[error(code = 31)]
 const EFeePoolExceedsAssets: vector<u8> =
     b"Collectable fees exceed the vault's assets; a deposit now would pay for them";
 
@@ -143,8 +140,6 @@ public struct Vault<phantom Asset, phantom Share> has key {
     id: UID,
     roles: Roles,
     mode: ShareMode<Share>,
-    /// Immutable virtual offset; a power of ten from 1,000 through 1,000,000.
-    share_offset: u64,
     decimals: u8,
     /// Tracked idle capital; direct transfers to the vault address are outside this ledger.
     idle: Balance<Asset>,
@@ -177,7 +172,7 @@ public struct Vault<phantom Asset, phantom Share> has key {
 // === Creation and authorization ===
 
 /// Create a derived Coin vault and attach both share capabilities as dynamic object fields.
-/// Aborts for nonzero supply, mismatched decimals or an invalid immutable offset.
+/// Aborts for nonzero supply or mismatched decimals.
 /// Pending: creation authority and activation prerequisites.
 public(package) fun new_coin<Asset, Share>(
     registry: &mut Registry,
@@ -195,8 +190,6 @@ public(package) fun new_coin<Asset, Share>(
     let decimals = share_currency.decimals();
     assert!(asset_currency.decimals() == decimals, EDecimalsMismatch);
     assert!(treasury_cap.total_supply() == 0, ENonzeroShareSupply);
-    let share_offset = params.share_offset();
-    assert!(is_valid_share_offset(share_offset), EInvalidShareOffset);
     let aum_limits = aum_limits::new(
         params.aum_increase_limit_bps(),
         params.aum_decrease_limit_bps(),
@@ -219,7 +212,7 @@ public(package) fun new_coin<Asset, Share>(
     // emit vault created event and grant operators
     let owner = params.owner();
     let mut roles = roles::new(option::some(owner), ctx);
-    events::emit_vault_created<Asset, Share>(vault_id, owner, false, share_offset);
+    events::emit_vault_created<Asset, Share>(vault_id, owner, false);
     params.operators().do_ref!(|operator| {
         if (roles.grant<OperatorRole>(*operator)) {
             events::emit_role_granted(
@@ -236,7 +229,6 @@ public(package) fun new_coin<Asset, Share>(
         id,
         roles,
         mode: ShareMode::Coin,
-        share_offset,
         decimals,
         idle: balance::zero(),
         deployed_aum: 0,
@@ -266,7 +258,7 @@ public(package) fun new_coin<Asset, Share>(
 
 /// Create a derived PAS vault with share capabilities attached as dynamic object fields.
 /// Wrap the PAS PolicyCap in ShareMode.
-/// Aborts for nonzero supply, mismatched decimals or an invalid immutable offset.
+/// Aborts for nonzero supply or mismatched decimals.
 /// Pending: creation authority, activation and PAS policy/recovery settings.
 public(package) fun new_pas<Asset, Share>(
     _registry: &mut Registry,
@@ -1119,10 +1111,6 @@ public fun total_collectable_fees<Asset, Share>(vault: &Vault<Asset, Share>): u6
     vault.total_collectable_fees
 }
 
-public fun share_offset<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
-    vault.share_offset
-}
-
 public fun decimals<Asset, Share>(vault: &Vault<Asset, Share>): u8 {
     vault.decimals
 }
@@ -1255,11 +1243,6 @@ fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap
 }
 
 // === Private helpers ===
-
-fun is_valid_share_offset(share_offset: u64): bool {
-    share_offset == 1_000 || share_offset == 10_000 || share_offset == 100_000 ||
-    share_offset == 1_000_000
-}
 
 fun assert_cooldown(cooldown_ms: u64) {
     assert!(cooldown_ms <= MAX_COOLDOWN_MS, ECooldownTooLong);

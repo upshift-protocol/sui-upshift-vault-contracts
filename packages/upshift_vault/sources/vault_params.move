@@ -11,8 +11,6 @@ use upshift_vault::fees::FeeParams;
 public struct VaultParams has copy, drop {
     owner: address,
     operators: vector<address>,
-    /// Immutable virtual offset; a power of ten from 1,000 through 1,000,000.
-    share_offset: u64,
     min_deposit: u64,
     deposit_cap: u64,
     max_deposit_amount: u64,
@@ -31,7 +29,6 @@ public struct VaultParams has copy, drop {
 public fun new(
     owner: address,
     operators: vector<address>,
-    share_offset: u64,
     min_deposit: u64,
     deposit_cap: u64,
     max_deposit_amount: u64,
@@ -48,7 +45,6 @@ public fun new(
     VaultParams {
         owner,
         operators,
-        share_offset,
         min_deposit,
         deposit_cap,
         max_deposit_amount,
@@ -72,10 +68,6 @@ public(package) fun owner(params: &VaultParams): address {
 
 public(package) fun operators(params: &VaultParams): &vector<address> {
     &params.operators
-}
-
-public(package) fun share_offset(params: &VaultParams): u64 {
-    params.share_offset
 }
 
 public(package) fun min_deposit(params: &VaultParams): u64 {

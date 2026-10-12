@@ -18,7 +18,6 @@ fun params_return_each_creation_input() {
     let params = vault_params::new(
         @0xA,
         vector[@0xB, @0xC],
-        1_000,
         11,
         12,
         13,
@@ -34,7 +33,6 @@ fun params_return_each_creation_input() {
     );
     assert_eq!(params.owner(), @0xA);
     assert_eq!(*params.operators(), vector[@0xB, @0xC]);
-    assert_eq!(params.share_offset(), 1_000);
     assert_eq!(params.min_deposit(), 11);
     assert_eq!(params.deposit_cap(), 12);
     assert_eq!(params.max_deposit_amount(), 13);
@@ -61,7 +59,6 @@ fun params_are_not_validated_at_construction() {
         0,
         0,
         0,
-        0,
         false,
         vector[],
         0,
@@ -70,7 +67,6 @@ fun params_are_not_validated_at_construction() {
         fees::new_params(0, 0, 0, 0, vector[], vector[]),
     );
     assert_eq!(params.owner(), @0x0);
-    assert_eq!(params.share_offset(), 0);
     assert!(!params.allow_list_enabled());
     assert!(params.operators().is_empty());
 }
