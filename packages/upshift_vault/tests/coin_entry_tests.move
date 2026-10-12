@@ -27,6 +27,9 @@ use upshift_vault::{
         ManagementFeeCharged,
         OperatorDeposited,
         OperatorWithdrew,
+        OwnerAccepted,
+        OwnerNominated,
+        OwnerNominationCancelled,
         Paused,
         PerformanceFeeCharged,
         QueueAttached,
@@ -1697,6 +1700,273 @@ fun revoking_the_operator_role_through_a_retired_version_is_rejected() {
     let auth = env.owner_auth(&vault);
     env.retire_current_version();
     vault.revoke_operator(&env.registry, &auth, OPERATOR);
+    abort
+}
+
+// === Owner handover ===
+
+/// The Owner nominates `nominee` at the current test time; ALICE is the next sender.
+fun owner_nominates(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, nominee: address) {
+    let auth = env.owner_auth(vault);
+    vault.nominate_owner(&env.registry, &auth, nominee, &env.clock);
+    env.scenario.next_tx(ALICE);
+}
+
+/// `nominee` accepts ownership at the current test time and stays the sender.
+fun accepts_ownership(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, nominee: address) {
+    env.scenario.next_tx(nominee);
+    vault.accept_owner(&env.registry, &env.clock, env.scenario.ctx());
+}
+
+#[test]
+fun nomination_records_the_nominee_and_a_24_hour_deadline_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.nominate_owner(&env.registry, &auth, BOB, &env.clock);
+
+    let nomination = vault.roles().pending_owner().destroy_some();
+    assert_eq!(nomination.nominee(), BOB);
+    assert_eq!(nomination.expires_at_ms(), START_MS + MS_PER_DAY);
+    // The Owner does not change until the nominee accepts.
+    assert_eq!(vault.roles().owner(), option::some(OWNER));
+    assert_eq!(
+        event::events_by_type<OwnerNominated<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::owner_nominated_for_testing(object::id(&vault), BOB, START_MS + MS_PER_DAY)],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun nominee_accepts_at_the_deadline_and_becomes_the_owner() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.advance_to(MS_PER_DAY);
+    env.accepts_ownership(&mut vault, BOB);
+
+    assert_eq!(vault.roles().owner(), option::some(BOB));
+    assert!(vault.roles().pending_owner().is_none());
+    assert_eq!(
+        event::events_by_type<OwnerAccepted<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::owner_accepted_for_testing(object::id(&vault), OWNER, BOB)],
+    );
+    let owner: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    assert_eq!(owner.addr(), BOB);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = roles::ENominationExpired, location = roles)]
+fun acceptance_one_millisecond_after_the_deadline_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.advance_to(MS_PER_DAY + 1);
+    env.accepts_ownership(&mut vault, BOB);
+    abort
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun previous_owner_cannot_get_authorization_after_the_handover() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.accepts_ownership(&mut vault, BOB);
+    env.scenario.next_tx(OWNER);
+    let _auth: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test, expected_failure(abort_code = roles::ENotNominee, location = roles)]
+fun acceptance_by_another_address_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.accepts_ownership(&mut vault, CAROL);
+    abort
+}
+
+#[test, expected_failure(abort_code = roles::ENoNomination, location = roles)]
+fun acceptance_without_a_nomination_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.accepts_ownership(&mut vault, BOB);
+    abort
+}
+
+#[test]
+fun new_nomination_replaces_the_pending_one_and_restarts_the_deadline() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.advance_to(MS_PER_DAY / 2);
+    let auth = env.owner_auth(&vault);
+    vault.nominate_owner(&env.registry, &auth, CAROL, &env.clock);
+
+    let nomination = vault.roles().pending_owner().destroy_some();
+    assert_eq!(nomination.nominee(), CAROL);
+    assert_eq!(nomination.expires_at_ms(), START_MS + MS_PER_DAY / 2 + MS_PER_DAY);
+    // Only the new nomination is announced; the replaced one gets no cancellation event.
+    assert_eq!(event::events_by_type<OwnerNominated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    assert_eq!(
+        event::events_by_type<OwnerNominationCancelled<TEST_ASSET, TEST_SHARE>>().length(),
+        0,
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = roles::ENotNominee, location = roles)]
+fun replaced_nominee_cannot_accept() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.owner_nominates(&mut vault, CAROL);
+    env.accepts_ownership(&mut vault, BOB);
+    abort
+}
+
+#[test]
+fun owner_cancels_a_nomination_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    let auth = env.owner_auth(&vault);
+    vault.cancel_owner_nomination(&env.registry, &auth);
+
+    assert!(vault.roles().pending_owner().is_none());
+    assert_eq!(vault.roles().owner(), option::some(OWNER));
+    assert_eq!(
+        event::events_by_type<OwnerNominationCancelled<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::owner_nomination_cancelled_for_testing(object::id(&vault), BOB)],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = roles::ENoNomination, location = roles)]
+fun cancelled_nominee_cannot_accept() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    let auth = env.owner_auth(&vault);
+    vault.cancel_owner_nomination(&env.registry, &auth);
+    env.accepts_ownership(&mut vault, BOB);
+    abort
+}
+
+#[test]
+fun expired_nomination_can_be_cancelled() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.advance_to(2 * MS_PER_DAY);
+    // The expired nomination stays in place until it is cancelled or replaced.
+    assert!(vault.roles().pending_owner().is_some());
+    let auth = env.owner_auth(&vault);
+    vault.cancel_owner_nomination(&env.registry, &auth);
+    assert!(vault.roles().pending_owner().is_none());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = roles::ENoNomination, location = roles)]
+fun cancellation_without_a_nomination_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.cancel_owner_nomination(&env.registry, &auth);
+    abort
+}
+
+#[test, expected_failure(abort_code = roles::EAlreadyOwner, location = roles)]
+fun owner_cannot_nominate_itself() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, OWNER);
+    abort
+}
+
+#[test, expected_failure(abort_code = roles::EZeroAddress, location = roles)]
+fun zero_address_cannot_be_nominated() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, @0x0);
+    abort
+}
+
+#[test]
+fun handover_leaves_the_operator_role_of_both_addresses_alone() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.grant_operator(&env.registry, &auth, OWNER);
+    env.owner_nominates(&mut vault, BOB);
+    env.accepts_ownership(&mut vault, BOB);
+
+    // The previous Owner is still an Operator; the new Owner did not become one.
+    assert!(vault.roles().has_role<OperatorRole>(OWNER));
+    assert!(!vault.roles().has_role<OperatorRole>(BOB));
+    assert!(!vault.roles().has_role<OwnerRole>(OWNER));
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun operator_can_be_nominated_and_holds_both_roles_after_accepting() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, OPERATOR);
+    env.accepts_ownership(&mut vault, OPERATOR);
+    assert_eq!(vault.roles().owner(), option::some(OPERATOR));
+    assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
+    let owner: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    assert_eq!(owner.addr(), operator.addr());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun new_owner_executes_a_fee_change_the_previous_owner_scheduled() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, 300, &env.clock);
+    env.owner_nominates(&mut vault, BOB);
+    env.accepts_ownership(&mut vault, BOB);
+
+    // The pending change belongs to the vault, not to the address that scheduled it.
+    env.advance_to(2 * MS_PER_DAY);
+    let auth: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    assert_eq!(vault.fee_state().management_fee_bps(), 300);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun handover_works_while_paused() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    env.owner_nominates(&mut vault, BOB);
+    env.accepts_ownership(&mut vault, BOB);
+    assert_eq!(vault.roles().owner(), option::some(BOB));
+    assert!(vault.paused());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun nomination_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.nominate_owner(&env.registry, &auth, BOB, &env.clock);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun cancelling_a_nomination_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.cancel_owner_nomination(&env.registry, &auth);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun acceptance_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_nominates(&mut vault, BOB);
+    env.retire_current_version();
+    env.accepts_ownership(&mut vault, BOB);
     abort
 }
 

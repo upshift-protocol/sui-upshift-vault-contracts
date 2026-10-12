@@ -455,26 +455,23 @@ public(package) fun emit_subaccount_deregistered<Asset, Share>(vault_id: ID, sub
 }
 
 public(package) fun emit_owner_nominated<Asset, Share>(
-    _vault_id: ID,
-    _nominee: address,
-    _expires_at_ms: u64,
+    vault_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
 ) {
-    abort
+    event::emit(OwnerNominated<Asset, Share> { vault_id, nominee, expires_at_ms });
 }
 
-public(package) fun emit_owner_nomination_cancelled<Asset, Share>(
-    _vault_id: ID,
-    _nominee: address,
-) {
-    abort
+public(package) fun emit_owner_nomination_cancelled<Asset, Share>(vault_id: ID, nominee: address) {
+    event::emit(OwnerNominationCancelled<Asset, Share> { vault_id, nominee });
 }
 
 public(package) fun emit_owner_accepted<Asset, Share>(
-    _vault_id: ID,
-    _previous_owner: address,
-    _new_owner: address,
+    vault_id: ID,
+    previous_owner: address,
+    new_owner: address,
 ) {
-    abort
+    event::emit(OwnerAccepted<Asset, Share> { vault_id, previous_owner, new_owner });
 }
 
 public(package) fun emit_queue_attached<Asset, Share>(vault_id: ID) {
@@ -535,6 +532,32 @@ public fun role_granted_for_testing(scope_id: ID, role: TypeName, addr: address)
 #[test_only]
 public fun role_revoked_for_testing(scope_id: ID, role: TypeName, addr: address): RoleRevoked {
     RoleRevoked { scope_id, role, addr }
+}
+
+#[test_only]
+public fun owner_nominated_for_testing<Asset, Share>(
+    vault_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+): OwnerNominated<Asset, Share> {
+    OwnerNominated { vault_id, nominee, expires_at_ms }
+}
+
+#[test_only]
+public fun owner_nomination_cancelled_for_testing<Asset, Share>(
+    vault_id: ID,
+    nominee: address,
+): OwnerNominationCancelled<Asset, Share> {
+    OwnerNominationCancelled { vault_id, nominee }
+}
+
+#[test_only]
+public fun owner_accepted_for_testing<Asset, Share>(
+    vault_id: ID,
+    previous_owner: address,
+    new_owner: address,
+): OwnerAccepted<Asset, Share> {
+    OwnerAccepted { vault_id, previous_owner, new_owner }
 }
 
 #[test_only]

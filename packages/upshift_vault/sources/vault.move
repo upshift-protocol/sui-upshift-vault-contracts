@@ -336,33 +336,48 @@ public fun revoke_operator<Asset, Share>(
 }
 
 /// Nominate a successor; the current Owner remains until acceptance within 24 hours.
+/// A new nomination replaces a pending one and restarts the deadline.
+/// Aborts for the zero address or the current Owner. Available while paused.
 public fun nominate_owner<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _nominee: address,
-    _clock: &Clock,
+    nominee: address,
+    clock: &Clock,
 ) {
-    abort
+    registry.assert_valid_version();
+    vault.roles.nominate_owner(nominee, clock.timestamp_ms());
+    let expires_at_ms = vault.roles.pending_owner().destroy_some().expires_at_ms();
+    events::emit_owner_nominated<Asset, Share>(vault.id.to_inner(), nominee, expires_at_ms);
 }
 
 /// Cancel the pending nomination, expired or not; the current Owner is unchanged.
+/// Aborts when no nomination is pending. Available while paused.
 public fun cancel_owner_nomination<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
 ) {
-    abort
+    registry.assert_valid_version();
+    let nomination = vault.roles.cancel_owner_nomination();
+    events::emit_owner_nomination_cancelled<Asset, Share>(
+        vault.id.to_inner(),
+        nomination.nominee(),
+    );
 }
 
 /// Accept ownership atomically; aborts for a non-nominee sender or expired nomination.
+/// Neither address gains or loses the Operator role. Available while paused.
 public fun accept_owner<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _clock: &Clock,
-    _ctx: &TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    clock: &Clock,
+    ctx: &TxContext,
 ) {
-    abort
+    registry.assert_valid_version();
+    let (previous_owner, new_owner) = (vault.roles.owner().destroy_some(), ctx.sender());
+    vault.roles.accept_owner(new_owner, clock.timestamp_ms());
+    events::emit_owner_accepted<Asset, Share>(vault.id.to_inner(), previous_owner, new_owner);
 }
 
 /// Block deposits, instant redemptions, new requests and finalization.
