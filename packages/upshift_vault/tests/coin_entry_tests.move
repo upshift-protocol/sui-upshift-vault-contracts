@@ -3021,6 +3021,187 @@ fun setting_the_minimum_deposit_through_a_retired_version_is_rejected() {
     abort
 }
 
+// === Queue timing settings ===
+
+#[test]
+fun owner_sets_the_cooldown_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, 3 * MS_PER_DAY);
+    assert_eq!(vault.cooldown_ms(), 3 * MS_PER_DAY);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::config_updated_for_testing(object::id(&vault), b"set_cooldown".to_string())],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_cooldown_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, MS_PER_DAY);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun cooldown_of_thirty_days_and_of_zero_are_accepted() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, 30 * MS_PER_DAY);
+    assert_eq!(vault.cooldown_ms(), 30 * MS_PER_DAY);
+    vault.set_cooldown(&env.registry, &auth, 0);
+    assert_eq!(vault.cooldown_ms(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ECooldownTooLong, location = vault)]
+fun cooldown_above_thirty_days_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, 30 * MS_PER_DAY + 1);
+    abort
+}
+
+#[test]
+fun new_cooldown_applies_only_to_requests_made_after_it() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let first = env.request(&mut vault, part, 1);
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, 3 * MS_PER_DAY);
+    env.scenario.next_tx(ALICE);
+    let second = env.request(&mut vault, shares, 2);
+
+    assert_eq!(first.eligible_at_ms(), START_MS + MS_PER_DAY);
+    assert_eq!(first.expires_at_ms(), option::some(START_MS + 8 * MS_PER_DAY));
+    assert_eq!(second.eligible_at_ms(), START_MS + 3 * MS_PER_DAY);
+    assert_eq!(second.expires_at_ms(), option::some(START_MS + 10 * MS_PER_DAY));
+    destroy(first);
+    destroy(second);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun owner_sets_the_fulfillment_window_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_fulfillment_window(&env.registry, &auth, 14 * MS_PER_DAY);
+    assert_eq!(vault.fulfillment_window_ms(), 14 * MS_PER_DAY);
+    assert_eq!(
+        event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::config_updated_for_testing(
+                object::id(&vault),
+                b"set_fulfillment_window".to_string(),
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun setting_the_same_fulfillment_window_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_fulfillment_window(&env.registry, &auth, 7 * MS_PER_DAY);
+    assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun fulfillment_window_of_ninety_days_and_of_zero_are_accepted() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_fulfillment_window(&env.registry, &auth, 90 * MS_PER_DAY);
+    assert_eq!(vault.fulfillment_window_ms(), 90 * MS_PER_DAY);
+    vault.set_fulfillment_window(&env.registry, &auth, 0);
+    assert_eq!(vault.fulfillment_window_ms(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EFulfillmentWindowTooLong, location = vault)]
+fun fulfillment_window_above_ninety_days_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_fulfillment_window(&env.registry, &auth, 90 * MS_PER_DAY + 1);
+    abort
+}
+
+#[test]
+fun new_fulfillment_window_applies_only_to_requests_made_after_it() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(400_000, env.scenario.ctx());
+    let first = env.request(&mut vault, part, 1);
+    let auth = env.owner_auth(&vault);
+    vault.set_fulfillment_window(&env.registry, &auth, 0);
+    env.scenario.next_tx(ALICE);
+    let second = env.request(&mut vault, shares, 2);
+
+    assert_eq!(first.expires_at_ms(), option::some(START_MS + 8 * MS_PER_DAY));
+    // A window of zero means the new request never expires.
+    assert_eq!(second.eligible_at_ms(), START_MS + MS_PER_DAY);
+    assert_eq!(second.expires_at_ms(), option::none());
+    destroy(first);
+    destroy(second);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun request_made_after_the_cooldown_is_set_to_zero_finalizes_at_once() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, 0);
+    env.scenario.next_tx(ALICE);
+    let request = env.request(&mut vault, shares, 1);
+    assert_eq!(request.eligible_at_ms(), START_MS);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.total_supply(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun queue_timing_can_be_set_while_paused_and_with_no_queue_attached() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_pauses(&mut vault);
+    assert!(!vault.queue_attached());
+    let auth = env.owner_auth(&vault);
+    vault.set_cooldown(&env.registry, &auth, 3 * MS_PER_DAY);
+    vault.set_fulfillment_window(&env.registry, &auth, 14 * MS_PER_DAY);
+    assert_eq!(vault.cooldown_ms(), 3 * MS_PER_DAY);
+    assert_eq!(vault.fulfillment_window_ms(), 14 * MS_PER_DAY);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun setting_the_cooldown_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.set_cooldown(&env.registry, &auth, 3 * MS_PER_DAY);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun setting_the_fulfillment_window_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.set_fulfillment_window(&env.registry, &auth, 14 * MS_PER_DAY);
+    abort
+}
+
 // === Subaccounts ===
 
 #[test]

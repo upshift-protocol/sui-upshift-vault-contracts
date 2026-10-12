@@ -513,23 +513,39 @@ public fun set_aum_cumulative_limits<Asset, Share>(
 }
 
 /// Set the cooldown in milliseconds for new requests; existing timing stays fixed.
+/// Aborts above 30 days; zero is allowed. An unchanged value emits no event.
 public fun set_cooldown<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _cooldown_ms: u64,
+    cooldown_ms: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    assert_cooldown(cooldown_ms);
+    if (vault.cooldown_ms != cooldown_ms) {
+        vault.cooldown_ms = cooldown_ms;
+        events::emit_config_updated<Asset, Share>(vault.id.to_inner(), b"set_cooldown".to_string());
+    };
 }
 
 /// Set the fulfillment window in milliseconds for new requests; existing timing stays fixed.
+/// Zero means a request never expires; otherwise aborts above 90 days.
+/// An unchanged value emits no event.
 public fun set_fulfillment_window<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
-    _window_ms: u64,
+    window_ms: u64,
 ) {
-    abort
+    registry.assert_valid_version();
+    assert_fulfillment_window(window_ms);
+    if (vault.fulfillment_window_ms != window_ms) {
+        vault.fulfillment_window_ms = window_ms;
+        events::emit_config_updated<Asset, Share>(
+            vault.id.to_inner(),
+            b"set_fulfillment_window".to_string(),
+        );
+    };
 }
 
 /// Enable queued withdrawal requests in place of instant redemption.
