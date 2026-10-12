@@ -52,6 +52,8 @@ The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. Whi
 2. After the cooldown and before the request expires, `vault::finalize_withdrawal` burns the shares and sends assets at the current price, without a fee, to the payout's address balance. The request owner or its named finalizer may call it; anyone may when no finalizer is named. It aborts when the amount exceeds `max_withdrawal_amount` or idle capital at that moment, so a request sized at the cap can be refused after any price rise. The request stays pending.
 3. The request owner can take the shares back at any time with `coin_entry::cancel_withdrawal`.
 
+The Owner or an Operator can bring a request's eligibility forward to now with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`. The request's expiry, payout and finalizer do not change, and neither does who may finalize it.
+
 `vault::pause` blocks deposits, instant redemption, new requests and finalization. Cancellation stays available. Owner calls take an `Auth<Share, OwnerRole>` from `vault::auth`.
 
 ### Capital movement and AUM reports
@@ -73,6 +75,15 @@ Charging and collecting fees need no authorization, and stay available while the
 - The Owner changes the performance and instant-redemption rates and both recipient lists directly. A management-fee change is scheduled with `vault::schedule_management_fee_change` and applied with `vault::execute_management_fee_change` once the vault's timelock delay has passed; the time up to then is charged at the old rate.
 
 Fees are sent to the recipients' address balances.
+
+### Vault settings
+
+The Owner changes these with an `Auth<Share, OwnerRole>`. They stay available while the vault is paused, and a call that changes nothing emits no event.
+
+- `vault::update_limits` sets `deposit_cap`, `max_deposit_amount` and `max_withdrawal_amount`. The two per-transaction caps must be at least 1, at creation too. A pending request is checked against the cap in force when it is finalized.
+- `vault::set_min_deposit` sets the minimum deposit.
+- `vault::set_cooldown` (up to 30 days, or 0) and `vault::set_fulfillment_window` (up to 90 days, or 0 for no expiry) apply to requests made afterwards.
+- `vault::update_metadata` changes the share's name, description and icon URL through the MetadataCap the vault holds. The symbol and the decimals are fixed.
 
 ## Roles and authorization
 
@@ -112,6 +123,12 @@ flowchart TB
 ### Registry administration
 
 Publishing creates one shared Registry and grants `ProtocolAdminRole` to the publisher only. Vault creation needs a separate `VaultCreatorRole` grant. Administrators grant and revoke both protocol roles; the last administrator cannot be revoked.
+
+### Operators and Owner handover
+
+The Owner grants and revokes the Operator role with `vault::grant_operator` and `vault::revoke_operator`. The last Operator can be revoked, and the role granted again later.
+
+The Owner hands the vault over in two steps. `vault::nominate_owner` names a successor, who calls `vault::accept_owner` within 24 hours. A new nomination replaces a pending one, and `vault::cancel_owner_nomination` removes it. The Operator role of either address does not change.
 
 ### Authorization flow
 

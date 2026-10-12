@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Create a Coin vault on an isolated local Sui network, then deposit, redeem, queue withdrawals,
-// move capital to a subaccount and back, and charge and collect fees.
+// move capital to a subaccount and back, charge and collect fees, change the vault's settings,
+// bring a withdrawal request forward and hand the vault over to a new Owner.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -480,6 +481,100 @@ async function verifyCoinVault({ client, reject, temporary }) {
     BigInt(changed.total_collectable_fees) + BigInt(later.fee),
   );
   console.log("PASS Management fee: a rate change waits for its delay and charges the old rate first");
+
+  // The Owner manages the Operators: a second address gets the role and loses it again.
+  const operatorAuthOf = (address) => [
+    "call", "--package", core, "--module", "vault", "--function", "auth",
+    "--type-args", asset.type, share.type, `${core}::roles::OperatorRole`,
+    "--args", vaultId, registryId, "--sender", address, "--gas-budget", GAS_BUDGET,
+  ];
+  await reject("auth::ENotAuthorized", ...operatorAuthOf(outsider));
+  const granted = emitted(await asOwner("grant_operator", `@${outsider}`), core, "RoleGranted");
+  assert.equal(granted.length, 1, JSON.stringify(granted));
+  assert.equal(granted[0].scope_id, vaultId);
+  assert.equal(granted[0].addr, outsider);
+  await client(...operatorAuthOf(outsider));
+  // Granting the role again changes nothing.
+  assert.equal(
+    emitted(await asOwner("grant_operator", `@${outsider}`), core, "RoleGranted").length, 0,
+  );
+  const revoked = emitted(await asOwner("revoke_operator", `@${outsider}`), core, "RoleRevoked");
+  assert.equal(revoked.length, 1, JSON.stringify(revoked));
+  assert.equal(revoked[0].addr, outsider);
+  await reject("auth::ENotAuthorized", ...operatorAuthOf(outsider));
+  console.log("PASS Operator management: the Owner grants the role to an address and revokes it");
+
+  // A per-transaction cap of zero is refused. A lowered cap and a raised minimum apply at once.
+  const updated = (action) => [{ vault_id: vaultId, action }];
+  await reject(
+    "vault::EZeroTransactionLimit", ...ownerCall("update_limits", U64_MAX, "0", U64_MAX),
+  );
+  assert.deepEqual(
+    configUpdated(await asOwner("update_limits", U64_MAX, "500000", U64_MAX)),
+    updated("update_limits"),
+  );
+  await reject("vault::EAboveMaxDeposit", ...depositOf(await mint(asset, 500_001n)));
+  assert.deepEqual(
+    configUpdated(await asOwner("set_min_deposit", "1000")), updated("set_min_deposit"),
+  );
+  await reject("vault::EBelowMinDeposit", ...depositOf(await mint(asset, 999n)));
+  const limited = await vault();
+  assert.equal(limited.max_deposit_amount, "500000");
+  assert.equal(limited.min_deposit, "1000");
+  await asOwner("update_limits", U64_MAX, U64_MAX, U64_MAX);
+  await asOwner("set_min_deposit", "0");
+  console.log("PASS Limits: the Owner changes the caps and the minimum deposit");
+
+  // A cooldown set now applies to the next request. The Operator brings that request forward,
+  // and anyone can then finalize it.
+  assert.deepEqual(
+    configUpdated(await asOwner("set_cooldown", "3600000")), updated("set_cooldown"),
+  );
+  assert.deepEqual(
+    configUpdated(await asOwner("set_fulfillment_window", "86400000")),
+    updated("set_fulfillment_window"),
+  );
+  const third = await request(3, 100_000n);
+  await reject("vault::ENotEligibleYet", ...finalizeOf(third));
+  const expedited = emitted(await client(...withAuth(
+    "OperatorRole", "operator_expedite_withdrawal", "authorization", `@${third}`, CLOCK,
+  )), core, "WithdrawalExpedited");
+  assert.equal(expedited.length, 1, JSON.stringify(expedited));
+  assert.equal(expedited[0].vault_id, vaultId);
+  assert.equal(expedited[0].request_id, third);
+  assert.equal(expedited[0].owner, sender);
+  assert(BigInt(expedited[0].eligible_at_ms) < BigInt(expedited[0].previous_eligible_at_ms));
+  const early = emitted(await client(...finalizeOf(third)), core, "WithdrawalFinalized");
+  assert.equal(early.length, 1, JSON.stringify(early));
+  assert.equal(early[0].request_id, third);
+  console.log("PASS Expedition: the Operator brings a request forward and it is finalized early");
+
+  // The Owner renames the share. The vault holds the MetadataCap, so nobody else can.
+  assert.deepEqual(configUpdated(await client(...withAuth(
+    "OwnerRole", "update_metadata", `@${share.currency}`, "authorization",
+    '"Vault Share"', '"Receipt for deposits"', '"https://example.com/share.png"',
+  ))), updated("update_metadata"));
+  const renamed = (await client("object", share.currency)).content;
+  assert.equal(renamed.name, "Vault Share");
+  assert.equal(renamed.description, "Receipt for deposits");
+  assert.equal(renamed.icon_url, "https://example.com/share.png");
+  assert.equal(renamed.decimals, 9);
+  console.log("PASS Metadata: the Owner updates the share's name, description and icon");
+
+  // The handover comes last, because the steps above need the first Owner.
+  const nominated = emitted(
+    await asOwner("nominate_owner", `@${outsider}`, CLOCK), core, "OwnerNominated",
+  );
+  assert.equal(nominated.length, 1, JSON.stringify(nominated));
+  assert.equal(nominated[0].nominee, outsider);
+  assert.equal((await vault()).roles.owner, sender);
+  const accepted = await client(...outsiderCall("accept_owner", "0x6"));
+  assert.deepEqual(emitted(accepted, core, "OwnerAccepted"), [
+    { vault_id: vaultId, previous_owner: sender, new_owner: outsider },
+  ]);
+  assert.equal((await vault()).roles.owner, outsider);
+  await reject("auth::ENotAuthorized", ...ownerCall("pause"));
+  console.log("PASS Owner handover: the nominee accepts and the previous Owner is locked out");
 
   // Capabilities sit with their holder between create_share and vault creation.
   // Shares minted in that gap make creation abort.

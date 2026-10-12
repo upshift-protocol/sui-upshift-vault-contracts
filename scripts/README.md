@@ -73,6 +73,10 @@ Publishes the core package and three share templates on a disposable local netwo
 - The Operator deploys idle capital to a registered subaccount's address balance and reports a gain within the bound. The Owner deregisters the subaccount while the capital is out, and the Operator then returns it. A deployment to an unregistered address, a return above deployed AUM and a report above the bound all abort.
 - The Owner sets the fee recipients and the performance rate. An address with no role then collects the fee pool and charges the performance fee, and each recipient's address balance grows by its share. A recipient list naming the vault and a second charge on the same gain abort.
 - A scheduled management-fee change aborts before its delay has passed. Executing it charges the time so far at the old rate, and later charges use the new rate.
+- The Owner grants the Operator role to a second address and revokes it. That address gets Operator authorization only in between.
+- The Owner changes the limits and the minimum deposit. A per-transaction cap of zero aborts, and so do deposits outside the new values.
+- With a cooldown set, a new request cannot be finalized until the Operator brings it forward. The Owner also updates the share's name, description and icon.
+- The Owner nominates a second address, which accepts. The previous Owner then gets no authorization.
 
 ## Shared local-network helpers
 
