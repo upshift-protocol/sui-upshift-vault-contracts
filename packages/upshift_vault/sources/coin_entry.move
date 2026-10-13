@@ -25,7 +25,7 @@ const EPasVault: vector<u8> = b"Vault uses PAS shares";
 
 /// Create a Coin vault; share the returned object in the same PTB.
 /// Pending: creation authority and activation prerequisites.
-public fun create_vault<Asset, Share>(
+public fun create_vault<Asset, Share: key>(
     registry: &mut Registry,
     treasury_cap: TreasuryCap<Share>,
     metadata_cap: MetadataCap<Share>,
@@ -57,7 +57,7 @@ public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>) {
 
 /// Create and share a Coin vault atomically; return its object ID.
 /// Pending: creation authority and activation prerequisites.
-public fun create_vault_and_share<Asset, Share>(
+public fun create_vault_and_share<Asset, Share: key>(
     registry: &mut Registry,
     treasury_cap: TreasuryCap<Share>,
     metadata_cap: MetadataCap<Share>,

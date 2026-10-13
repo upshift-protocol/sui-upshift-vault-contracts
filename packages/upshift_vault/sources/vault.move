@@ -190,8 +190,11 @@ public struct Vault<phantom Asset, phantom Share> has key {
 /// Create a derived Coin vault and attach both share capabilities as dynamic object fields.
 /// Aborts for nonzero supply, mismatched decimals or decimals above 18, a regulated share
 /// currency, and an Owner that is the vault's or the Registry's own address.
+/// The share type must have `key`, as a type registered through the CoinRegistry has. A
+/// currency migrated from the legacy coin API has a one-time-witness type and an unknown
+/// regulated state, so the check below could not see its deny capability.
 /// Pending: creation authority and activation prerequisites.
-public(package) fun new_coin<Asset, Share>(
+public(package) fun new_coin<Asset, Share: key>(
     registry: &mut Registry,
     treasury_cap: TreasuryCap<Share>,
     metadata_cap: MetadataCap<Share>,

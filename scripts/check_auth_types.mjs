@@ -9,6 +9,7 @@ import { ROOT, runCommand } from "./lib/sui_localnet.mjs";
 const imports = `module auth_type_checks::checks;
 use upshift_vault::{
     auth::{Self, Auth},
+    coin_entry,
     fees::{Self, FeeParams},
     registry::{Self, Registry},
     roles::{Roles, OwnerRole, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
@@ -19,6 +20,21 @@ use upshift_vault::{
 };
 public struct ScopeA has drop {}
 public struct ScopeB has drop {}
+`;
+const createVault = (declaration, share) => `${declaration}
+public fun create<A>(
+    registry: &mut Registry,
+    treasury: sui::coin::TreasuryCap<${share}>,
+    metadata: sui::coin_registry::MetadataCap<${share}>,
+    asset: &sui::coin_registry::Currency<A>,
+    currency: &sui::coin_registry::Currency<${share}>,
+    proof: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &sui::clock::Clock,
+    ctx: &mut TxContext,
+): Vault<A, ${share}> {
+    coin_entry::create_vault(registry, treasury, metadata, asset, currency, proof, params, clock, ctx)
+}
 `;
 const cases = [
   ["registry_public_issuer", `public fun issue(registry: &Registry, ctx: &TxContext): Auth<Registry, ProtocolAdminRole> {
@@ -95,6 +111,10 @@ public struct StoredParams has store { params: FeeParams }
   ["request_cannot_be_stored", `#[allow(unused_field)]
 public struct Holder<phantom S> has key { id: UID, request: WithdrawalRequest<S> }
 `, "EC05001"],
+  ["registry_share_type_can_back_a_vault", createVault("public struct Fresh has key { id: UID }", "Fresh"), null],
+  // A one-time-witness type comes from the legacy coin API, whose regulated state the
+  // CoinRegistry cannot tell after migration.
+  ["legacy_share_type_cannot_back_a_vault", createVault("public struct Legacy has drop {}", "Legacy"), "EC05001"],
 ];
 
 const temporary = await mkdtemp(join(tmpdir(), "upshift-auth-types-"));
