@@ -737,9 +737,9 @@ public fun operator_update_aum<Asset, Share>(
 // === Fees and timelocks ===
 
 /// Accrue management fees into the collectable pool; anyone may call.
-/// Charges current NAV for the time since the last charge. Time whose fee is still below
-/// one unit is carried to the next charge, and a call that charges nothing emits nothing.
-/// Available while paused.
+/// Charges current NAV for the time since the last charge. What that leaves below one unit
+/// is carried to the next charge as an amount, and a call that charges nothing emits
+/// nothing. Available while paused.
 public fun charge_management_fee<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -838,10 +838,8 @@ public fun execute_management_fee_change<Asset, Share>(
 ) {
     registry.assert_valid_version();
     let new_rate_bps = vault.id.execute_change(MgmtFeeKey(), clock);
-    // Fees up to now are charged at the old rate before it is replaced. Time too short to
-    // charge is written off, so that the new rate does not reach back to it.
+    // Fees up to now are charged at the old rate before it is replaced.
     vault.accrue_management_fee(clock);
-    vault.fee_state.close_management_fee_period(clock.timestamp_ms());
     let previous = vault.fee_state.management_fee_bps();
     vault.fee_state.set_management_fee_bps(new_rate_bps);
     events::emit_change_executed<Asset, Share>(
@@ -1567,10 +1565,9 @@ fun expedite<Asset, Share>(
 /// it to the collectable pool.
 fun accrue_management_fee<Asset, Share>(vault: &mut Vault<Asset, Share>, clock: &Clock) {
     let (nav, now_ms) = (vault.net_assets(), clock.timestamp_ms());
-    let accrued_to_ms = vault.fee_state.fees_timestamp_ms();
     let fee = vault.fee_state.accrue_management_fee(nav, now_ms);
-    // A fee of one unit or more always moves the timestamp, so nothing was charged either.
-    if (vault.fee_state.fees_timestamp_ms() == accrued_to_ms) return;
+    // Below one unit the charge only adds to the carried remainder: no holder sees a change.
+    if (fee == 0) return;
     vault.total_collectable_fees = vault.total_collectable_fees + fee;
     events::emit_management_fee_charged<Asset, Share>(
         vault.id.to_inner(),

@@ -4885,18 +4885,8 @@ fun zero_management_rate_charges_nothing_and_still_advances_the_timestamp() {
 
     assert_eq!(vault.total_collectable_fees(), 0);
     assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + HALF_YEAR_MS);
-    assert_eq!(
-        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
-        vector[
-            events::management_fee_charged_for_testing(
-                object::id(&vault),
-                0,
-                START_MS + HALF_YEAR_MS,
-                1_000_000,
-                1_000_000,
-            ),
-        ],
-    );
+    // Nothing was charged, so nothing is emitted.
+    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
     destroy(vault);
     env.teardown();
 }
@@ -4931,7 +4921,7 @@ fun management_fee_with_no_time_elapsed_is_zero_and_emits_nothing() {
 }
 
 #[test]
-fun management_fee_too_small_to_charge_keeps_its_time_and_emits_nothing() {
+fun management_fee_below_one_unit_is_carried_and_emits_nothing() {
     let (mut env, mut vault) = setup_vault(config());
     destroy(env.deposit(&mut vault, 1_000_000_000));
     // 2% a year on 1,000,000,000 is 0.63 of a unit per second.
@@ -4939,14 +4929,14 @@ fun management_fee_too_small_to_charge_keeps_its_time_and_emits_nothing() {
     env.scenario.next_tx(BOB);
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 0);
-    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + 1_000);
     assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
 
-    // A second later the two seconds owe 1.27 units: one is charged, and 423 ms stay unpaid.
+    // A second later the two seconds owe 1.27 units: one is charged, and 0.27 stays carried.
     env.advance_to(2_000);
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 1);
-    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + 1_577);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + 2_000);
     assert_eq!(
         event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -4975,6 +4965,27 @@ fun charging_every_second_collects_what_one_charge_would() {
     // One charge after the same 1,000 seconds would take 634.
     assert_eq!(fees::management_fee(1_000_000_000, 200, 1_000_000), 634);
     assert_eq!(vault.total_collectable_fees(), 634);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun charge_before_a_deposit_keeps_earlier_time_off_the_depositor() {
+    let (mut env, mut vault) = setup_vault(config());
+    let alice = env.deposit(&mut vault, 1_000);
+    env.advance_to(18 * MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    // 18 days at 2% on 1,000 units owe 0.99 of a unit, so this charge takes nothing.
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    let bob = env.deposit(&mut vault, 1_000_000_000_000);
+    // No time has passed since BOB's charge: the 18 days must not be charged on his deposit.
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    let (bob_value, _) = vault.preview_redemption(&env.registry, bob.value(), false);
+    assert_eq!(bob_value, 1_000_000_000_000);
+    destroy(alice);
+    destroy(bob);
     destroy(vault);
     env.teardown();
 }

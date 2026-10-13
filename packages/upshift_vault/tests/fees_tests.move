@@ -415,20 +415,52 @@ fun accrual_equal_to_the_assets_is_charged_in_full() {
 }
 
 #[test]
-fun accrual_that_rounds_to_zero_keeps_the_timestamp() {
+fun accrual_below_one_unit_is_carried_as_an_amount() {
     let mut state = new_state();
     // 2% a year on 1,000,000,000 is 0.63 of a unit per second.
     assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
-    assert_eq!(state.fees_timestamp_ms(), 1_000);
+    // The time is spent; what it accrued waits in the remainder.
+    assert_eq!(state.fees_timestamp_ms(), 2_000);
+    assert!(state.management_fee_remainder() > 0);
+    // The next second brings the total to 1.27: one unit is charged and 0.27 stays.
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 1);
+    assert_eq!(state.fees_timestamp_ms(), 3_000);
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 4_000), 0);
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 5_000), 1);
     destroy(state);
 }
 
 #[test]
-fun accrual_advances_by_the_time_the_charged_units_pay_for() {
+fun carried_fraction_is_not_charged_again_on_larger_assets() {
     let mut state = new_state();
-    // Two seconds owe 1.27 units. One is charged; it pays for 1,576.8 ms, rounded up.
-    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 1);
-    assert_eq!(state.fees_timestamp_ms(), 2_577);
+    // 18 days at 2% on 1,000 units accrue 0.99 of a unit: nothing is charged.
+    assert_eq!(state.accrue_management_fee(1_000, 1_000 + 18 * MS_PER_DAY), 0);
+    // The assets are now a billion times larger. No time has passed, so nothing is owed;
+    // the 18 days are not charged again at the new size.
+    assert_eq!(state.accrue_management_fee(1_000_000_000_000, 1_000 + 18 * MS_PER_DAY), 0);
+    // One more millisecond on the larger assets accrues 0.63 of a unit, 1.62 with the rest.
+    assert_eq!(state.accrue_management_fee(1_000_000_000_000, 1_001 + 18 * MS_PER_DAY), 1);
+    destroy(state);
+}
+
+#[test]
+fun carried_fraction_keeps_its_amount_through_a_rate_change() {
+    let mut state = new_state();
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
+    // The second already accrued 0.63 at 2%. At 100% the next second accrues 31.71.
+    state.set_management_fee_bps(10_000);
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 32);
+    destroy(state);
+}
+
+#[test]
+fun capped_accrual_clears_the_remainder() {
+    let mut state = new_state();
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
+    state.set_management_fee_bps(10_000);
+    // Two years at 100% would be twice the assets: the charge stops at the assets.
+    assert_eq!(state.accrue_management_fee(1_000, 2_000 + 2 * MS_PER_YEAR), 1_000);
+    assert_eq!(state.management_fee_remainder(), 0);
     destroy(state);
 }
 
@@ -452,18 +484,6 @@ fun accrual_on_no_assets_or_at_a_zero_rate_moves_the_timestamp() {
     state.set_management_fee_bps(0);
     assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 0);
     assert_eq!(state.fees_timestamp_ms(), 3_000);
-    destroy(state);
-}
-
-#[test]
-fun closing_the_period_writes_off_time_too_short_to_charge() {
-    let mut state = new_state();
-    assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
-    state.close_management_fee_period(2_000);
-    assert_eq!(state.fees_timestamp_ms(), 2_000);
-    // The second that was written off is not charged with the next one.
-    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 0);
-    assert_eq!(state.fees_timestamp_ms(), 2_000);
     destroy(state);
 }
 

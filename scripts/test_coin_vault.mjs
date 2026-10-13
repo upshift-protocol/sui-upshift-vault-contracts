@@ -457,8 +457,10 @@ async function verifyCoinVault({ client, reject, temporary }) {
 
   const netAssets = (state) =>
     BigInt(state.idle) + BigInt(state.deployed_aum) - BigInt(state.total_collectable_fees);
-  const managementFee = (assets, rate, from, to) =>
-    assets * rate * (BigInt(to) - BigInt(from)) / (MS_PER_YEAR * 10_000n);
+  // A charge adds what the last one left below one unit, then rounds down again.
+  const managementFee = (state, rate, to) =>
+    (netAssets(state) * rate * (BigInt(to) - BigInt(state.fee_state.fees_timestamp_ms))
+      + BigInt(state.fee_state.management_fee_remainder)) / (MS_PER_YEAR * 10_000n);
   const charge = (transaction) => {
     const events = emitted(transaction, core, "ManagementFeeCharged");
     assert.equal(events.length, 1, JSON.stringify(events));
@@ -469,10 +471,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const executed = await client(...executeCall);
   const accrued = charge(executed);
   assert(BigInt(accrued.fee) > 0n);
-  assert.equal(BigInt(accrued.fee), managementFee(
-    netAssets(before), MANAGEMENT_FEE_BPS,
-    before.fee_state.fees_timestamp_ms, accrued.charged_at_ms,
-  ));
+  assert.equal(BigInt(accrued.fee), managementFee(before, MANAGEMENT_FEE_BPS, accrued.charged_at_ms));
   const change = changeOf(executed, "ChangeExecuted");
   assert.equal(change.previous, String(MANAGEMENT_FEE_BPS));
   assert.equal(change.value, String(NEW_MANAGEMENT_FEE_BPS));
@@ -487,9 +486,9 @@ async function verifyCoinVault({ client, reject, temporary }) {
   await delay(2_000);
   const later = charge(await client(...outsiderCall("charge_management_fee", "0x6")));
   assert(BigInt(later.fee) > 0n);
-  assert.equal(BigInt(later.fee), managementFee(
-    netAssets(changed), NEW_MANAGEMENT_FEE_BPS, accrued.charged_at_ms, later.charged_at_ms,
-  ));
+  // The charge at execution moved the accrual time to that moment.
+  assert.equal(changed.fee_state.fees_timestamp_ms, accrued.charged_at_ms);
+  assert.equal(BigInt(later.fee), managementFee(changed, NEW_MANAGEMENT_FEE_BPS, later.charged_at_ms));
   assert.equal(
     BigInt((await vault()).total_collectable_fees),
     BigInt(changed.total_collectable_fees) + BigInt(later.fee),
