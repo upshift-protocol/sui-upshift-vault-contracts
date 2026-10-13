@@ -24,6 +24,7 @@ fun shares_for_deposit_spec(assets: u64, total_supply: u64, total_assets: u128):
     let shares = share_math::shares_for_deposit(assets, total_supply, total_assets);
     let (paid, minted) = (assets.to_int().mul(total_supply.to_int()), shares.to_int());
     ensures(total_supply != 0 || shares == assets);
+    ensures(total_supply == 0 || minted == paid.div(total_assets.to_int()));
     ensures(total_supply == 0 || minted.mul(total_assets.to_int()).lte(paid));
     ensures(
         total_supply == 0 ||

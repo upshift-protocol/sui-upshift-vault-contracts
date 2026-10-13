@@ -5,7 +5,7 @@ module upshift_vault_specs::aum_limits_specs;
 use upshift_vault::aum_limits::{Self, AumLimits};
 
 #[mode(spec), ext(spec_only)]
-use prover::prover::{asserts, clone, ensures, requires};
+use prover::prover::{asserts, clone, ensures};
 
 #[mode(spec), ext(spec_only)]
 const BPS_DENOMINATOR: u64 = 10_000;
@@ -30,13 +30,17 @@ fun new_spec(increase_bps: u64, decrease_bps: u64): AumLimits {
     aum_limits::new(increase_bps, decrease_bps)
 }
 
-/// `set_report_limits` aborts only when a bound exceeds 10,000, and leaves the window as it
-/// was.
+/// `set_report_limits` aborts only when a bound exceeds 10,000. It stores the two bounds, says
+/// whether either changed, and leaves the cumulative bounds and the window as they were.
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::set_report_limits))]
 fun set_report_limits_spec(limits: &mut AumLimits, increase_bps: u64, decrease_bps: u64): bool {
     asserts(increase_bps <= MAX_BPS && decrease_bps <= MAX_BPS);
     let old = clone!(limits);
     let changed = limits.set_report_limits(increase_bps, decrease_bps);
+    ensures(limits.increase_bps() == increase_bps && limits.decrease_bps() == decrease_bps);
+    ensures(changed == (old.increase_bps() != increase_bps || old.decrease_bps() != decrease_bps));
+    ensures(limits.cumulative_increase_bps() == old.cumulative_increase_bps());
+    ensures(limits.cumulative_decrease_bps() == old.cumulative_decrease_bps());
     ensures(limits.window_open() == old.window_open());
     ensures(limits.window_start_ms() == old.window_start_ms());
     ensures(limits.window_base() == old.window_base());
@@ -45,25 +49,30 @@ fun set_report_limits_spec(limits: &mut AumLimits, increase_bps: u64, decrease_b
     changed
 }
 
-/// `set_cumulative_limits` aborts only when a bound exceeds 10,000, closes the window and
-/// clears both sums.
+/// `set_cumulative_limits` aborts only when a bound exceeds 10,000. It stores the two
+/// cumulative bounds, leaves the per-report bounds as they were, closes the window and clears
+/// its base and both sums.
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::set_cumulative_limits))]
 fun set_cumulative_limits_spec(limits: &mut AumLimits, increase_bps: u64, decrease_bps: u64) {
     asserts(increase_bps <= MAX_BPS && decrease_bps <= MAX_BPS);
+    let old = clone!(limits);
     limits.set_cumulative_limits(increase_bps, decrease_bps);
-    ensures(!limits.window_open());
+    ensures(limits.cumulative_increase_bps() == increase_bps);
+    ensures(limits.cumulative_decrease_bps() == decrease_bps);
+    ensures(limits.increase_bps() == old.increase_bps());
+    ensures(limits.decrease_bps() == old.decrease_bps());
+    ensures(!limits.window_open() && limits.window_base() == 0);
     ensures(limits.window_increase() == 0 && limits.window_decrease() == 0);
 }
 
 /// A report that repeats the value never aborts and changes nothing. Any other report aborts
-/// exactly when it starts from zero, exceeds the per-report bound, or takes the sum of its
-/// direction past the cumulative bound of the window. When it succeeds, that sum grows by the
-/// change, the other sum is zero in a new window and untouched otherwise, and the bounds stay
-/// as they were.
+/// exactly when it starts from zero, exceeds the per-report bound, carries a time before the
+/// open window started, or takes the sum of its direction past the cumulative bound of the
+/// window. When it succeeds, the window is open from the time it was opened at, that sum
+/// grows by the change, the other sum is zero in a new window and untouched otherwise, and
+/// the bounds stay as they were.
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::record_report))]
 fun record_report_spec(limits: &mut AumLimits, previous: u64, reported: u64, now_ms: u64) {
-    // The clock never goes backwards.
-    requires(!limits.window_open() || now_ms >= limits.window_start_ms());
     let old = clone!(limits);
     let (changed, is_increase) = (reported != previous, reported > previous);
     let (bps, delta) = (BPS_DENOMINATOR.to_int(), reported.to_int().sub(previous.to_int()).abs());
@@ -87,6 +96,8 @@ fun record_report_spec(limits: &mut AumLimits, previous: u64, reported: u64, now
     if (changed) {
         asserts(previous != 0);
         asserts(delta.mul(bps).lte(limit_bps.to_int().mul(previous.to_int())));
+        // The age of an open window cannot be taken at a time before it started.
+        asserts(!old.window_open() || now_ms >= old.window_start_ms());
         asserts(total.mul(bps).lte(budget));
     };
 
@@ -99,6 +110,7 @@ fun record_report_spec(limits: &mut AumLimits, previous: u64, reported: u64, now
             (limits.window_decrease(), limits.window_increase())
         };
         ensures(limits.window_open() && limits.window_base() == base);
+        ensures(limits.window_start_ms() == if (opens_window) now_ms else old.window_start_ms());
         ensures(new_sum.to_int() == total);
         ensures(new_sum.to_int().mul(bps).lte(budget));
         ensures(new_other == other);
@@ -112,7 +124,7 @@ fun record_report_spec(limits: &mut AumLimits, previous: u64, reported: u64, now
 }
 
 /// `record_deployment` never aborts. With no window open it changes nothing. With a window
-/// open the base grows by the amount, saturating at the u64 maximum, and both sums stay.
+/// open the base grows by the amount, saturating at the u64 maximum, and nothing else changes.
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::record_deployment))]
 fun record_deployment_spec(limits: &mut AumLimits, amount: u64) {
     let old = clone!(limits);
@@ -121,6 +133,11 @@ fun record_deployment_spec(limits: &mut AumLimits, amount: u64) {
         let grown = old.window_base().to_int().add(amount.to_int());
         let max = std::u64::max_value!().to_int();
         ensures(limits.window_base().to_int() == if (grown.lte(max)) grown else max);
+        ensures(limits.window_open() && limits.window_start_ms() == old.window_start_ms());
+        ensures(limits.increase_bps() == old.increase_bps());
+        ensures(limits.decrease_bps() == old.decrease_bps());
+        ensures(limits.cumulative_increase_bps() == old.cumulative_increase_bps());
+        ensures(limits.cumulative_decrease_bps() == old.cumulative_decrease_bps());
         ensures(limits.window_increase() == old.window_increase());
         ensures(limits.window_decrease() == old.window_decrease());
     } else {
@@ -129,7 +146,7 @@ fun record_deployment_spec(limits: &mut AumLimits, amount: u64) {
 }
 
 /// `record_return` never aborts. With no window open it changes nothing. With a window open
-/// the base shrinks by the amount, down to zero, and both sums stay.
+/// the base shrinks by the amount, down to zero, and nothing else changes.
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::record_return))]
 fun record_return_spec(limits: &mut AumLimits, amount: u64) {
     let old = clone!(limits);
@@ -137,6 +154,11 @@ fun record_return_spec(limits: &mut AumLimits, amount: u64) {
     if (old.window_open()) {
         let (shrunk, zero) = (old.window_base().to_int().sub(amount.to_int()), 0u64.to_int());
         ensures(limits.window_base().to_int() == if (shrunk.gte(zero)) shrunk else zero);
+        ensures(limits.window_open() && limits.window_start_ms() == old.window_start_ms());
+        ensures(limits.increase_bps() == old.increase_bps());
+        ensures(limits.decrease_bps() == old.decrease_bps());
+        ensures(limits.cumulative_increase_bps() == old.cumulative_increase_bps());
+        ensures(limits.cumulative_decrease_bps() == old.cumulative_decrease_bps());
         ensures(limits.window_increase() == old.window_increase());
         ensures(limits.window_decrease() == old.window_decrease());
     } else {

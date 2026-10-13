@@ -12,7 +12,8 @@ use prover::prover::{ensures, requires};
 #[mode(spec), ext(spec_only)]
 const EXECUTION_WINDOW_MS: u64 = 1_209_600_000;
 
-/// A scheduled change becomes ready after the delay and expires 14 days later.
+/// A scheduled change is stored as ready after the delay and as expiring 14 days later, and
+/// the ready time is what the call returns.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::timelock::schedule))]
 fun schedule_spec<Key: copy + drop + store, Value: store + drop>(
     parent: &mut UID,
@@ -23,10 +24,18 @@ fun schedule_spec<Key: copy + drop + store, Value: store + drop>(
 ): (u64, Option<Value>) {
     let now_ms = clock.timestamp_ms();
     let (ready_at_ms, replaced) = timelock::schedule(parent, key, value, delay_ms, clock);
-    // Stated first: reading the expiry below aborts unless the change is stored under the key.
+    // Stated first: the reads below abort unless the change is stored under the key.
     ensures(df::exists_with_type<Key, PendingChange<Value>>(parent, key));
-    let expires = timelock::expires_at_ms<Key, Value>(parent, key);
+    let (ready, expires) = (
+        timelock::ready_at_ms<Key, Value>(parent, key),
+        timelock::expires_at_ms<Key, Value>(parent, key),
+    );
     ensures(ready_at_ms.to_int() == now_ms.to_int().add(delay_ms.to_int()));
+    // What is stored, and what execute will check, is that same time.
+    ensures(ready.is_some());
+    if (ready.is_some()) {
+        ensures(*ready.borrow() == ready_at_ms);
+    };
     ensures(expires.is_some());
     if (expires.is_some()) {
         ensures(
