@@ -1092,6 +1092,16 @@ fun unlisted_receiver_is_rejected_even_when_the_payer_is_listed() {
     abort
 }
 
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_payer_is_rejected_even_when_the_receiver_is_listed() {
+    let (env, mut vault) = setup_vault(config());
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(BOB, true);
+    let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
+    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0);
+    abort
+}
+
 #[test]
 fun deposit_for_another_listed_receiver_reports_payer_and_receiver() {
     let (env, mut vault) = setup_vault(config());
@@ -1249,6 +1259,31 @@ fun checked_redemption_below_its_minimum_output_is_rejected() {
 }
 
 #[test]
+fun checked_redemption_at_its_minimum_after_the_fee_succeeds() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    // Gross 1,000,000 less a fee of 5,000.
+    let assets = env.redeem_checked(&mut vault, shares, 995_000);
+    assert_eq!(assets.value(), 995_000);
+    destroy(assets);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_redemption_compares_its_minimum_with_the_amount_after_the_fee() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 50;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000);
+    // The gross amount of 1,000,000 meets the minimum; the 995,000 paid does not.
+    let _assets = env.redeem_checked(&mut vault, shares, 995_001);
+    abort
+}
+
+#[test]
 fun redemption_that_takes_all_idle_capital_succeeds() {
     let (mut env, mut vault) = setup_vault(config());
     let mut shares = env.deposit(&mut vault, 1_000_000);
@@ -1336,6 +1371,16 @@ fun unlisted_recipient_is_rejected_even_when_the_holder_is_listed() {
     let shares = env.deposit(&mut vault, 1_000_000);
     vault.set_allow_list_enabled_for_testing(true);
     vault.set_allowed_for_testing(ALICE, true);
+    let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
+fun unlisted_holder_is_rejected_even_when_the_recipient_is_listed() {
+    let (mut env, mut vault) = setup_vault(config());
+    let shares = env.deposit(&mut vault, 1_000_000);
+    vault.set_allow_list_enabled_for_testing(true);
+    vault.set_allowed_for_testing(BOB, true);
     let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
     abort
 }
@@ -2420,6 +2465,21 @@ fun cancellation_works_while_paused() {
 }
 
 #[test]
+fun cancellation_works_in_a_vault_that_lost_everything() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.set_ledger(&mut vault, 0, 0);
+    // Finalization has no price to pay at; the shares can still be taken back.
+    let returned = env.cancel(&mut vault, request);
+    assert_eq!(returned.value(), 1_000_000);
+    assert_eq!(vault.pending_requests(), 0);
+    assert_eq!(vault.pending_shares(), 0);
+    destroy(returned);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
 fun cancellation_works_after_expiry() {
     let (mut env, mut vault, shares) = setup_queue(config());
     let request = env.request(&mut vault, shares, 1);
@@ -2614,6 +2674,37 @@ fun anyone_finalizes_when_no_finalizer_is_named_and_the_payout_address_is_paid()
     assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
     destroy(vault);
     env.teardown();
+}
+
+#[test]
+fun shared_request_is_taken_back_and_finalized() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    let request_id = object::id(&request);
+    request.share();
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    let request = env.scenario.take_shared_by_id<WithdrawalRequest<TEST_SHARE>>(request_id);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    assert_eq!(vault.total_supply(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ERequestExpired, location = vault)]
+fun request_eligible_before_a_pause_expires_during_it() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    env.owner_pauses(&mut vault);
+    // The pause outlasts the 7-day window; the time is not given back.
+    env.advance_to(8 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.unpause(&env.registry, &auth);
+    env.scenario.next_tx(ALICE);
+    env.finalize(&mut vault, request);
+    abort
 }
 
 #[test, expected_failure(abort_code = vault::EPaused, location = vault)]
@@ -5830,6 +5921,23 @@ fun deposit_reopens_an_empty_vault_whose_assets_cover_its_fees() {
     assert_eq!(vault.idle_assets(), 10_000);
     let shares = env.deposit(&mut vault, 1_000_000);
     // The fees stay covered by what the earlier holder left, so the deposit keeps its value.
+    assert_eq!(shares.value(), 1_000_000);
+    assert_eq!(vault.total_assets(), 1_000_000);
+    destroy(shares);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_reopens_an_empty_vault_whose_deployed_capital_covers_its_fees() {
+    let (mut env, mut vault) = setup_unpaid_fees(0);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 10_000);
+    // Nothing is idle: the 10,000 of fees are covered by deployed capital alone.
+    assert_eq!(vault.idle_assets(), 0);
+    assert_eq!(vault.deployed_aum(), 10_000);
+    env.scenario.next_tx(BOB);
+    let shares = env.deposit(&mut vault, 1_000_000);
     assert_eq!(shares.value(), 1_000_000);
     assert_eq!(vault.total_assets(), 1_000_000);
     destroy(shares);

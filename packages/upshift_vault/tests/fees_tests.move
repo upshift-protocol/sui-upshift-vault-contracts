@@ -211,6 +211,14 @@ fun performance_fee_is_zero_without_a_gain() {
     assert_eq!(fees::performance_fee(0, 0, PAR, 6, 200_000), 0);
 }
 
+#[test]
+fun performance_fee_rounds_the_watermark_value_of_the_supply_down() {
+    // 1.000001 * 1,500,000 shares = 1,500,001.5 assets, counted as 1,500,001.
+    // At a rate of 100% the fee is the gain itself: 1, not 0.
+    assert_eq!(fees::performance_fee(1_500_002, 1_500_000, 1_000_001, 6, 1_000_000), 1);
+    assert_eq!(fees::performance_fee(1_500_001, 1_500_000, 1_000_001, 6, 1_000_000), 0);
+}
+
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun performance_fee_watermark_value_above_u128_aborts() {
     fees::performance_fee(1, u64::max_value!(), u128::max_value!(), 6, 1);

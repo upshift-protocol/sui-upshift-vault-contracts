@@ -210,6 +210,22 @@ fun accepting_after_deadline_aborts() {
     abort
 }
 
+#[test]
+fun nomination_at_the_last_time_whose_deadline_fits_is_accepted() {
+    let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
+    let last = std::u64::max_value!() - 86_400_000;
+    state.nominate_owner(@0xB, last);
+    assert_eq!(state.pending_owner().destroy_some().expires_at_ms(), std::u64::max_value!());
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = roles::EDeadlineOverflow, location = roles)]
+fun nomination_one_millisecond_later_overflows() {
+    let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());
+    state.nominate_owner(@0xB, std::u64::max_value!() - 86_400_000 + 1);
+    abort
+}
+
 #[test, expected_failure(abort_code = roles::EDeadlineOverflow, location = roles)]
 fun overflowing_deadline_aborts() {
     let mut state = roles::new(option::some(@0xA), &mut tx_context::dummy());

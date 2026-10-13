@@ -48,8 +48,12 @@ fun typed_roles_and_admin_count_change_only_on_membership_changes() {
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
     registry.grant_protocol_admin(&authorization, @0xB);
+    // The grant that changes membership is the one that emits.
+    assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
     registry.grant_protocol_admin(&authorization, @0xB);
+    assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
     registry.grant_vault_creator(&authorization, @0xB);
+    assert_eq!(event::events_by_type<RoleGranted>().length(), 2);
     registry.grant_vault_creator(&authorization, @0xB);
     assert_eq!(registry.protocol_admin_count(), 2);
     assert!(registry.roles().has_role<ProtocolAdminRole>(@0xB));
