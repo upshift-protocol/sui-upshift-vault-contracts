@@ -2,66 +2,80 @@
 
 Core Sui Move package for Upshift single-asset vaults. Each vault's share currency comes from its own copy of the [share template](../upshift_share_template/README.md).
 
-## Overview
+## Architecture: where assets and shares are held
 
-### Where assets and shares sit
+Rounded shapes are balances held by an address; the others are shared objects. Each arrow is a call that moves assets or shares. Dashed boxes and dotted arrows exist only in a PAS vault.
 
 ```mermaid
-%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 400}}}%%
 flowchart TB
-    registry["Registry (shared object)<br/>protocol roles,<br/>minimum version"]
-    wallet(["Holder's wallet<br/>asset Coin"])
+    registry["Registry"]
+    wallet(["Holder's wallet<br/>(asset Coin)"])
 
     subgraph shares["Shares"]
-        coin(["Coin vault<br/>share Coin in a wallet"])
-        account(["PAS vault<br/>share balance in the<br/>holder's PAS Account"])
+        coin(["share Coin<br/>(Coin vault)"])
+        account(["PAS Account<br/>(PAS vault)"]):::pas
     end
 
-    subgraph vault["Vault (shared object)"]
+    subgraph vault["Vault"]
         idle["idle assets"]
-        caps["TreasuryCap, MetadataCap<br/>PAS vault: PolicyCap, allow-list"]
+        caps["TreasuryCap<br/>MetadataCap"]
+        policy["PolicyCap<br/>allow-list"]:::pas
     end
 
-    request["WithdrawalRequest<br/>(shared object)<br/>escrowed shares"]
-    seized(["Owner's PAS Account"])
-    subaccount(["Subaccount<br/>address balance,<br/>counted as deployed AUM"])
-    payout(["Payout address balance"])
-    recipients(["Fee recipients'<br/>address balances"])
+    request["Withdrawal<br/>request"]
+    seized(["Owner's<br/>PAS Account"]):::pas
+    subaccount(["Subaccount<br/>(deployed AUM)"])
+    payout(["Payout address"])
+    recipients(["Fee recipients"])
 
-    registry -. "one vault per share type" .-> vault
+    registry -- "one vault per share type" --- vault
     wallet <-- "deposit, redeem" --> idle
     caps -- "mint, burn" --> shares
     shares <-- "request, cancel" --> request
     account -. "seizure by the Owner" .-> seized
-    request -. "seizure (PAS vault)" .-> seized
+    request -. "seizure by the Owner" .-> seized
     idle <-- "operator_withdraw,<br/>operator_deposit" --> subaccount
     idle -- "finalize" --> payout
     idle -- "fees" --> recipients
+
+    classDef pas stroke-dasharray: 5 5
 ```
 
-### From deposit to withdrawal
+## User flow: from deposit to withdrawal
+
+The Owner decides whether a withdrawal queue is attached. In a PAS vault every address involved must be on the vault's allow-list.
 
 ```mermaid
-%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 400}}}%%
 flowchart TD
-    start(["Holder with the asset"]) --> deposit["Deposit<br/>deposit in coin_entry<br/>or pas_entry"]
-    deposit --> hold(["Holds shares<br/>Coin vault: in the wallet<br/>PAS vault: in a PAS Account"])
-    hold -- "PAS vault" --> transfer["Transfer to another holder<br/>pas_entry::<br/>approve_transfer"]
+    start(["Holds the asset"]) --> deposit["Deposit"]
+    deposit --> hold(["Holds shares"])
+    hold -- "PAS vault" --> transfer["Transfer"]
     transfer --> hold
     hold --> queue{"Queue<br/>attached?"}
-    queue -- no --> redeem["Instant redemption<br/>redeem in coin_entry<br/>or pas_entry"]
-    redeem --> paid(["Asset Coin,<br/>net of the instant fee"])
-    queue -- yes --> request["Withdrawal request<br/>request_withdrawal in<br/>coin_entry or pas_entry"]
-    request --> escrow(["Shares escrowed<br/>in the request"])
-    escrow -- "after the cooldown,<br/>before expiry" --> finalize["Finalize<br/>vault::finalize_withdrawal"]
-    finalize --> payout(["Assets sent to the<br/>payout address, no fee"])
-    escrow -- "any time" --> cancel["Cancel<br/>cancel_withdrawal in<br/>coin_entry or pas_entry"]
+    queue -- no --> redeem["Instant<br/>redemption"]
+    redeem --> paid(["Asset Coin,<br/>net of the fee"])
+    queue -- yes --> request["Withdrawal<br/>request"]
+    request --> escrow(["Shares<br/>escrowed"])
+    escrow -- "after the cooldown,<br/>before expiry" --> finalize["Finalize"]
+    finalize --> payout(["Assets at the<br/>payout address,<br/>no fee"])
+    escrow -- "any time" --> cancel["Cancel"]
     cancel --> hold
 ```
 
-In a PAS vault every address involved must be on the vault's allow-list.
+| Step | Coin vault | PAS vault |
+|---|---|---|
+| Deposit | `coin_entry::deposit` | `pas_entry::deposit` |
+| Transfer | any Coin transfer | `pas_entry::approve_transfer` |
+| Instant redemption | `coin_entry::redeem` | `pas_entry::redeem` |
+| Withdrawal request | `coin_entry::request_withdrawal` | `pas_entry::request_withdrawal` |
+| Finalize | `vault::finalize_withdrawal` | `vault::finalize_withdrawal` |
+| Cancel | `coin_entry::cancel_withdrawal` | `pas_entry::cancel_withdrawal` |
 
-### Life of a withdrawal request
+## Withdrawal request lifecycle
+
+A request can be finalized after its cooldown and until its window ends. It can be cancelled at any time.
 
 ```mermaid
 %%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
