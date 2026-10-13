@@ -1,0 +1,6 @@
+[package]
+name = "upshift_vault_specs"
+edition = "2024"
+
+[dependencies]
+upshift_vault = { local = "../upshift_vault" }

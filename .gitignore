@@ -4,3 +4,7 @@
 .coverage*
 Pub.*.toml
 .DS_Store
+packages/upshift_vault_specs/Move.lock
+packages/upshift_vault_ledger_specs/Move.lock
+packages/upshift_vault*_specs/output/
+sui-prover.log.*
