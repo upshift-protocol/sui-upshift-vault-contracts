@@ -100,8 +100,6 @@ public struct Config has copy, drop {
     max_withdrawal_amount: u64,
     aum_increase_limit_bps: u64,
     aum_decrease_limit_bps: u64,
-    allow_list_enabled: bool,
-    allowed_addresses: vector<address>,
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
     timelock_delay_ms: u64,
@@ -135,8 +133,6 @@ fun config(): Config {
         max_withdrawal_amount: u64::max_value!(),
         aum_increase_limit_bps: 1_000,
         aum_decrease_limit_bps: 500,
-        allow_list_enabled: false,
-        allowed_addresses: vector[],
         cooldown_ms: MS_PER_DAY,
         fulfillment_window_ms: 7 * MS_PER_DAY,
         timelock_delay_ms: 2 * MS_PER_DAY,
@@ -172,8 +168,6 @@ fun build(config: Config): VaultParams {
         config.max_withdrawal_amount,
         config.aum_increase_limit_bps,
         config.aum_decrease_limit_bps,
-        config.allow_list_enabled,
-        config.allowed_addresses,
         config.cooldown_ms,
         config.fulfillment_window_ms,
         config.timelock_delay_ms,
@@ -768,20 +762,6 @@ fun creation_rejects_a_zero_deposit_maximum() {
 fun creation_rejects_a_zero_withdrawal_maximum() {
     let mut config = config();
     config.max_withdrawal_amount = 0;
-    create_with(config);
-}
-
-#[test, expected_failure(abort_code = vault::EAllowListNotSupported, location = vault)]
-fun coin_vault_rejects_an_enabled_allow_list() {
-    let mut config = config();
-    config.allow_list_enabled = true;
-    create_with(config);
-}
-
-#[test, expected_failure(abort_code = vault::EAllowListNotSupported, location = vault)]
-fun coin_vault_rejects_initial_allow_list_members() {
-    let mut config = config();
-    config.allowed_addresses = vector[ALICE];
     create_with(config);
 }
 

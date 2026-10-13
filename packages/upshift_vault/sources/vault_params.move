@@ -1,4 +1,4 @@
-/// Defines the creation inputs shared by Coin and PAS vaults.
+/// Defines the creation inputs of a vault.
 /// Provides a public constructor and package-only reads for vault initialization.
 module upshift_vault::vault_params;
 
@@ -17,8 +17,6 @@ public struct VaultParams has copy, drop {
     max_withdrawal_amount: u64,
     aum_increase_limit_bps: u64,
     aum_decrease_limit_bps: u64,
-    allow_list_enabled: bool,
-    allowed_addresses: vector<address>,
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
     timelock_delay_ms: u64,
@@ -35,8 +33,6 @@ public fun new(
     max_withdrawal_amount: u64,
     aum_increase_limit_bps: u64,
     aum_decrease_limit_bps: u64,
-    allow_list_enabled: bool,
-    allowed_addresses: vector<address>,
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
     timelock_delay_ms: u64,
@@ -51,8 +47,6 @@ public fun new(
         max_withdrawal_amount,
         aum_increase_limit_bps,
         aum_decrease_limit_bps,
-        allow_list_enabled,
-        allowed_addresses,
         cooldown_ms,
         fulfillment_window_ms,
         timelock_delay_ms,
@@ -92,14 +86,6 @@ public(package) fun aum_increase_limit_bps(params: &VaultParams): u64 {
 
 public(package) fun aum_decrease_limit_bps(params: &VaultParams): u64 {
     params.aum_decrease_limit_bps
-}
-
-public(package) fun allow_list_enabled(params: &VaultParams): bool {
-    params.allow_list_enabled
-}
-
-public(package) fun allowed_addresses(params: &VaultParams): &vector<address> {
-    &params.allowed_addresses
 }
 
 public(package) fun cooldown_ms(params: &VaultParams): u64 {

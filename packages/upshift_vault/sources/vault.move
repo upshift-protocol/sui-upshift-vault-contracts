@@ -62,75 +62,73 @@ const ECooldownTooLong: vector<u8> = b"Cooldown must not exceed 30 days";
 #[error(code = 3)]
 const EFulfillmentWindowTooLong: vector<u8> = b"Fulfillment window must be zero or at most 90 days";
 #[error(code = 4)]
-const EAllowListNotSupported: vector<u8> = b"Coin shares do not support an allow-list";
-#[error(code = 5)]
 const EPaused: vector<u8> = b"Vault is paused";
-#[error(code = 6)]
+#[error(code = 5)]
 const ENotAllowed: vector<u8> = b"Address is not on the allow-list";
-#[error(code = 7)]
+#[error(code = 6)]
 const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
-#[error(code = 8)]
+#[error(code = 7)]
 const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-call maximum";
-#[error(code = 9)]
+#[error(code = 8)]
 const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
-#[error(code = 10)]
+#[error(code = 9)]
 const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
-#[error(code = 11)]
+#[error(code = 10)]
 const EZeroShares: vector<u8> = b"Deposit mints no shares";
-#[error(code = 12)]
+#[error(code = 11)]
 const EZeroAssets: vector<u8> = b"Redemption pays no assets";
-#[error(code = 13)]
+#[error(code = 12)]
 const EQueueAttached: vector<u8> =
     b"Instant redemption is unavailable while a withdrawal queue is attached";
-#[error(code = 14)]
+#[error(code = 13)]
 const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-call maximum";
-#[error(code = 15)]
+#[error(code = 14)]
 const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient";
-#[error(code = 16)]
+#[error(code = 15)]
 const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached queue";
-#[error(code = 17)]
+#[error(code = 16)]
 const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
-#[error(code = 18)]
+#[error(code = 17)]
 const EInvalidPayout: vector<u8> =
     b"Payout must not be the zero, vault, Registry or request address";
-#[error(code = 19)]
+#[error(code = 18)]
 const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
-#[error(code = 20)]
+#[error(code = 19)]
 const ENotFinalizer: vector<u8> = b"Only the request owner or its finalizer may finalize";
-#[error(code = 21)]
+#[error(code = 20)]
 const ENotEligibleYet: vector<u8> = b"Cooldown has not elapsed";
-#[error(code = 22)]
+#[error(code = 21)]
 const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
-#[error(code = 23)]
+#[error(code = 22)]
 const EInvalidSubaccount: vector<u8> =
     b"Subaccount must not be the zero, vault or Registry address";
-#[error(code = 24)]
+#[error(code = 23)]
 const ESubaccountNotRegistered: vector<u8> = b"Subaccount is not registered";
-#[error(code = 25)]
+#[error(code = 24)]
 const EZeroAmount: vector<u8> = b"Amount must not be zero";
-#[error(code = 26)]
+#[error(code = 25)]
 const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; report the gain first";
-#[error(code = 27)]
+#[error(code = 26)]
 const EAumIncreaseWhilePaused: vector<u8> = b"Deployed AUM cannot be increased while paused";
-#[error(code = 28)]
+#[error(code = 27)]
 const ENoFeeCollectors: vector<u8> = b"No fee collectors are set";
-#[error(code = 29)]
+#[error(code = 28)]
 const EInvalidFeeRecipient: vector<u8> = b"Fee recipient must not be the vault or Registry address";
-#[error(code = 30)]
+#[error(code = 29)]
 const ETimelockDelayTooLong: vector<u8> = b"Timelock delay must not exceed 30 days";
-#[error(code = 31)]
+#[error(code = 30)]
 const EFeePoolExceedsAssets: vector<u8> =
     b"Collectable fees exceed the vault's assets; a deposit now would pay for them";
-#[error(code = 32)]
+#[error(code = 31)]
 const EZeroTransactionLimit: vector<u8> =
     b"Per-call deposit and withdrawal limits must be at least 1";
-#[error(code = 33)]
+#[error(code = 32)]
 const EWrongVault: vector<u8> = b"Withdrawal request belongs to another vault";
-#[error(code = 34)]
+#[error(code = 33)]
 const ERegulatedShare: vector<u8> = b"Share currency must not be regulated";
-#[error(code = 35)]
+#[error(code = 34)]
 const EInvalidOwner: vector<u8> = b"Owner must not be the vault or Registry address";
-#[error(code = 36)]
+#[error(code = 35)]
 const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed 18";
 
 // === Types ===
@@ -227,11 +225,6 @@ public(package) fun new_coin<Asset, Share: key>(
     assert_fulfillment_window(params.fulfillment_window_ms());
     assert_timelock_delay(params.timelock_delay_ms());
     assert_transaction_limits(params.max_deposit_amount(), params.max_withdrawal_amount());
-    // Coin shares move freely, so a list checked only at the vault could not restrict them.
-    assert!(
-        !params.allow_list_enabled() && params.allowed_addresses().is_empty(),
-        EAllowListNotSupported,
-    );
 
     // claim vault id and attach capabilities
     let mut id = registry.uid_mut().claim(VaultKey<Share>());
