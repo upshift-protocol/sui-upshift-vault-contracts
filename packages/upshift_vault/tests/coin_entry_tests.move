@@ -4176,13 +4176,25 @@ fun report_24_hours_later_gets_a_new_cumulative_budget() {
         location = aum_limits,
     ),
 ]
-fun deployment_does_not_reopen_the_cumulative_window() {
+fun deployment_moves_the_base_of_the_window_without_reopening_it() {
     let (mut env, mut vault) = setup_deployed(500_000);
     env.operator_reports(&mut vault, 550_000);
-    // Deployed AUM is now 950,000, but the window still measures from 500,000.
+    // Deployed AUM is now 950,000. The window measures from 900,000 and has counted 50,000.
     env.operator_deploys(&mut vault, SUBACCOUNT, 400_000);
-    env.operator_reports(&mut vault, 950_001);
+    env.operator_reports(&mut vault, 990_001);
     abort
+}
+
+#[test]
+fun report_up_to_the_bound_of_the_moved_base_is_accepted() {
+    let (mut env, mut vault) = setup_deployed(500_000);
+    env.operator_reports(&mut vault, 550_000);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 400_000);
+    assert_eq!(vault.aum_limits().window_base(), 900_000);
+    env.operator_reports(&mut vault, 990_000);
+    assert_eq!(vault.aum_limits().window_increase(), 90_000);
+    destroy(vault);
+    env.teardown();
 }
 
 #[test, expected_failure(abort_code = aum_limits::EReportFromZero, location = aum_limits)]
@@ -4199,7 +4211,7 @@ fun report_of_zero_from_no_deployed_aum_changes_nothing() {
     let (mut env, mut vault) = setup_vault(config());
     env.operator_reports(&mut vault, 0);
     assert_eq!(vault.deployed_aum(), 0);
-    assert_eq!(vault.aum_limits().window_base(), 0);
+    assert!(!vault.aum_limits().window_open());
     destroy(vault);
     env.teardown();
 }
@@ -4221,6 +4233,61 @@ fun first_report_after_a_deployment_is_bounded_by_the_deployment() {
     assert_eq!(vault.deployed_aum(), 660_000);
     destroy(vault);
     env.teardown();
+}
+
+#[test]
+fun small_first_deployment_does_not_cap_reports_after_a_large_one() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    // A trial deployment of 100 and its first report open the window at 100.
+    env.operator_deploys(&mut vault, SUBACCOUNT, 100);
+    env.operator_reports(&mut vault, 105);
+    assert_eq!(vault.aum_limits().window_base(), 100);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 900_000_000);
+    // The base follows the capital, so an ordinary gain on it is within the window's bound.
+    assert_eq!(vault.aum_limits().window_base(), 900_000_100);
+    env.operator_reports(&mut vault, 900_090_105);
+    assert_eq!(vault.deployed_aum(), 900_090_105);
+    assert_eq!(vault.aum_limits().window_increase(), 90_005);
+    destroy(vault);
+    env.teardown();
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun returned_capital_lowers_what_the_window_still_allows() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    env.operator_reports(&mut vault, 630_000);
+    env.operator_returns(&mut vault, 500_000);
+    assert_eq!(vault.aum_limits().window_base(), 100_000);
+    // 30,000 is already counted against a base of 100,000, above its 10%.
+    env.operator_reports(&mut vault, 130_001);
+    abort
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun returning_and_deploying_again_does_not_reset_the_window() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    // The whole increase budget of the window is used.
+    env.operator_reports(&mut vault, 660_000);
+    env.operator_returns(&mut vault, 660_000);
+    assert_eq!(vault.deployed_aum(), 0);
+    assert!(vault.aum_limits().window_open());
+    env.operator_deploys(&mut vault, SUBACCOUNT, 600_000);
+    env.operator_reports(&mut vault, 600_001);
+    abort
 }
 
 #[test]

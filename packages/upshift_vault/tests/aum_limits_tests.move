@@ -37,6 +37,7 @@ fun new_limits_start_with_default_cumulative_bounds_and_no_window() {
     assert_eq!(limits.window_base(), 0);
     assert_eq!(limits.window_increase(), 0);
     assert_eq!(limits.window_decrease(), 0);
+    assert!(!limits.window_open());
     destroy(limits);
 }
 
@@ -103,6 +104,7 @@ fun report_from_zero_to_any_value_is_rejected() {
 fun report_of_zero_from_zero_is_accepted_and_opens_no_window() {
     let mut limits = narrow();
     limits.record_report(0, 0, START_MS);
+    assert!(!limits.window_open());
     assert_eq!(limits.window_base(), 0);
     assert_eq!(limits.window_start_ms(), 0);
     destroy(limits);
@@ -112,6 +114,7 @@ fun report_of_zero_from_zero_is_accepted_and_opens_no_window() {
 fun unchanged_report_is_accepted_and_opens_no_window() {
     let mut limits = narrow();
     limits.record_report(BASE, BASE, START_MS);
+    assert!(!limits.window_open());
     assert_eq!(limits.window_base(), 0);
     assert_eq!(limits.window_start_ms(), 0);
     destroy(limits);
@@ -123,6 +126,7 @@ fun unchanged_report_is_accepted_and_opens_no_window() {
 fun first_bounded_report_opens_a_window_at_the_value_it_starts_from() {
     let mut limits = wide();
     limits.record_report(BASE, 1_060_000, START_MS);
+    assert!(limits.window_open());
     assert_eq!(limits.window_start_ms(), START_MS);
     assert_eq!(limits.window_base(), BASE);
     assert_eq!(limits.window_increase(), 60_000);
@@ -229,6 +233,122 @@ fun report_24_hours_after_the_window_opened_starts_a_new_one() {
     destroy(limits);
 }
 
+/// Per-report bounds of 100% with a window opened at BASE and 50,000 of its 100,000
+/// increase budget counted.
+fun half_used(): AumLimits {
+    let mut limits = wide();
+    limits.record_report(BASE, BASE + 50_000, START_MS);
+    limits
+}
+
+#[test]
+fun deployment_raises_the_base_of_an_open_window() {
+    let mut limits = half_used();
+    limits.record_deployment(9_000_000);
+    assert_eq!(limits.window_base(), 10_000_000);
+    // What was counted stays counted: 950,000 more brings the total to 10% of the new base.
+    assert_eq!(limits.window_increase(), 50_000);
+    limits.record_report(10_050_000, 11_000_000, START_MS + 1);
+    assert_eq!(limits.window_increase(), 1_000_000);
+    destroy(limits);
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun increase_one_unit_over_the_bound_of_a_raised_base_is_rejected() {
+    let mut limits = half_used();
+    limits.record_deployment(9_000_000);
+    limits.record_report(10_050_000, 11_000_001, START_MS + 1);
+    abort
+}
+
+#[test]
+fun return_lowers_the_base_of_an_open_window() {
+    let mut limits = half_used();
+    limits.record_return(400_000);
+    assert_eq!(limits.window_base(), 600_000);
+    assert_eq!(limits.window_increase(), 50_000);
+    // 10,000 more brings the total to 10% of the lowered base.
+    limits.record_report(650_000, 660_000, START_MS + 1);
+    destroy(limits);
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun return_does_not_free_what_the_window_already_counted() {
+    let mut limits = half_used();
+    limits.record_return(600_000);
+    // The base is 400,000 and 50,000 is counted, above its 10% already.
+    limits.record_report(450_000, 450_001, START_MS + 1);
+    abort
+}
+
+#[test]
+fun return_of_more_than_the_base_leaves_the_window_open_at_zero() {
+    let mut limits = half_used();
+    limits.record_return(2_000_000);
+    assert_eq!(limits.window_base(), 0);
+    assert!(limits.window_open());
+    assert_eq!(limits.window_increase(), 50_000);
+    // Capital deployed again is counted from zero, in the same window.
+    limits.record_deployment(700_000);
+    assert_eq!(limits.window_base(), 700_000);
+    assert_eq!(limits.window_start_ms(), START_MS);
+    destroy(limits);
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = aum_limits::ECumulativeChangeAboveLimit,
+        location = aum_limits,
+    ),
+]
+fun window_with_a_base_of_zero_accepts_no_change() {
+    let mut limits = half_used();
+    limits.record_return(2_000_000);
+    limits.record_report(50_000, 49_999, START_MS + 1);
+    abort
+}
+
+#[test]
+fun window_with_a_base_of_zero_gives_way_to_a_new_one_after_24_hours() {
+    let mut limits = half_used();
+    limits.record_return(2_000_000);
+    limits.record_report(50_000, 55_000, START_MS + MS_PER_DAY);
+    assert_eq!(limits.window_base(), 50_000);
+    assert_eq!(limits.window_increase(), 5_000);
+    destroy(limits);
+}
+
+#[test]
+fun capital_movement_without_an_open_window_changes_nothing() {
+    let mut limits = wide();
+    limits.record_deployment(1_000_000);
+    limits.record_return(400_000);
+    assert!(!limits.window_open());
+    assert_eq!(limits.window_base(), 0);
+    destroy(limits);
+}
+
+#[test]
+fun base_stops_at_the_largest_value() {
+    let mut limits = half_used();
+    limits.record_deployment(u64::max_value!());
+    assert_eq!(limits.window_base(), u64::max_value!());
+    destroy(limits);
+}
+
 // === Settings ===
 
 #[test]
@@ -237,12 +357,14 @@ fun setting_cumulative_limits_replaces_them_and_closes_the_window() {
     limits.set_cumulative_limits(2_000, 1_500);
     assert_eq!(limits.cumulative_increase_bps(), 2_000);
     assert_eq!(limits.cumulative_decrease_bps(), 1_500);
+    assert!(!limits.window_open());
     assert_eq!(limits.window_base(), 0);
     assert_eq!(limits.window_increase(), 0);
     assert_eq!(limits.window_decrease(), 0);
 
     // The next bounded report opens a window at the value it starts from.
     limits.record_report(1_100_000, 1_320_000, START_MS + 1);
+    assert!(limits.window_open());
     assert_eq!(limits.window_start_ms(), START_MS + 1);
     assert_eq!(limits.window_base(), 1_100_000);
     assert_eq!(limits.window_increase(), 220_000);

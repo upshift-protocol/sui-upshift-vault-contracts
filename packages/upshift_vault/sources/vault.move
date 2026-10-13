@@ -655,6 +655,7 @@ public fun operator_withdraw<Asset, Share>(
     assert!(amount <= vault.idle.value(), EInsufficientLiquidity);
 
     vault.deployed_aum = vault.deployed_aum + amount;
+    vault.aum_limits.record_deployment(amount);
     // The Operator may not be the destination, so the capital goes to the address balance.
     vault.idle.split(amount).send_funds(subaccount);
     events::emit_operator_withdrew<Asset, Share>(
@@ -683,6 +684,7 @@ public fun operator_deposit<Asset, Share>(
     assert!(amount <= vault.deployed_aum, EReturnExceedsDeployedAum);
 
     vault.deployed_aum = vault.deployed_aum - amount;
+    vault.aum_limits.record_return(amount);
     vault.idle.join(payment.into_balance());
     events::emit_operator_deposited<Asset, Share>(
         vault.id.to_inner(),

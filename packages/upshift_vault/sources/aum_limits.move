@@ -4,7 +4,9 @@
 /// Each direction has its own bounds in basis points (10,000 = 100%):
 ///   per report:  |reported - previous| <= limit * previous
 ///   per window:  sum of the changes in that direction <= cumulative limit * base
-/// `base` is the deployed AUM the first bounded report of the window started from.
+/// `base` is the deployed AUM the first bounded report of the window started from, plus the
+/// capital deployed and minus the capital returned since. Capital movements are not reports:
+/// they move the base and leave the sums alone.
 /// Increases and decreases accumulate separately and never offset each other.
 /// A change exactly at a bound is accepted.
 ///
@@ -40,8 +42,11 @@ public struct AumLimits has store {
     decrease_bps: u64,
     cumulative_increase_bps: u64,
     cumulative_decrease_bps: u64,
+    /// A window stays open when returns bring its base to zero, so that returning capital and
+    /// deploying it again cannot clear what the window has counted.
+    window_open: bool,
     window_start_ms: u64,
-    /// Deployed AUM the window opened at; zero while no window is open.
+    /// Deployed AUM the window opened at, moved by the capital deployed and returned since.
     window_base: u64,
     /// Sum of the increases reported in the window.
     window_increase: u64,
@@ -57,6 +62,7 @@ public(package) fun new(increase_bps: u64, decrease_bps: u64): AumLimits {
         decrease_bps,
         cumulative_increase_bps: DEFAULT_CUMULATIVE_INCREASE_BPS,
         cumulative_decrease_bps: DEFAULT_CUMULATIVE_DECREASE_BPS,
+        window_open: false,
         window_start_ms: 0,
         window_base: 0,
         window_increase: 0,
@@ -88,6 +94,7 @@ public(package) fun set_cumulative_limits(
     assert_bps(increase_bps, decrease_bps);
     limits.cumulative_increase_bps = increase_bps;
     limits.cumulative_decrease_bps = decrease_bps;
+    limits.window_open = false;
     limits.window_base = 0;
     limits.window_increase = 0;
     limits.window_decrease = 0;
@@ -110,7 +117,8 @@ public(package) fun record_report(
     let limit_bps = if (is_increase) limits.increase_bps else limits.decrease_bps;
     assert!(is_within(delta as u128, limit_bps, previous), EChangeAboveLimit);
 
-    if (limits.window_base == 0 || now_ms - limits.window_start_ms >= WINDOW_MS) {
+    if (!limits.window_open || now_ms - limits.window_start_ms >= WINDOW_MS) {
+        limits.window_open = true;
         limits.window_start_ms = now_ms;
         limits.window_base = previous;
         limits.window_increase = 0;
@@ -131,6 +139,20 @@ public(package) fun record_report(
     };
 }
 
+/// Count capital the Operator deployed: the base of an open window grows by the same amount.
+public(package) fun record_deployment(limits: &mut AumLimits, amount: u64) {
+    if (!limits.window_open) return;
+    let room = std::u64::max_value!() - limits.window_base;
+    limits.window_base = limits.window_base + amount.min(room);
+}
+
+/// Count capital the Operator returned: the base of an open window shrinks by the same
+/// amount, down to zero.
+public(package) fun record_return(limits: &mut AumLimits, amount: u64) {
+    if (!limits.window_open) return;
+    limits.window_base = limits.window_base - amount.min(limits.window_base);
+}
+
 public fun increase_bps(limits: &AumLimits): u64 {
     limits.increase_bps
 }
@@ -147,12 +169,16 @@ public fun cumulative_decrease_bps(limits: &AumLimits): u64 {
     limits.cumulative_decrease_bps
 }
 
-/// Return when the current window opened; meaningful only while window_base is nonzero.
+public fun window_open(limits: &AumLimits): bool {
+    limits.window_open
+}
+
+/// Return when the current window opened; meaningful only while a window is open.
 public fun window_start_ms(limits: &AumLimits): u64 {
     limits.window_start_ms
 }
 
-/// Return the deployed AUM the window opened at, or zero while no window is open.
+/// Return the base of the current window, or zero while no window is open.
 public fun window_base(limits: &AumLimits): u64 {
     limits.window_base
 }
