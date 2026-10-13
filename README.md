@@ -1,6 +1,6 @@
 # sui-upshift-vault-contracts
 
-Sui Move contracts for Upshift single-asset vaults, with shared accounting for Coin and PAS shares and a separately published share currency for each vault.
+Sui Move contracts for Upshift single-asset vaults, with a separately published share currency for each vault.
 
 ## Repository guide
 

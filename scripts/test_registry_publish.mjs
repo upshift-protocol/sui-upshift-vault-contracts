@@ -11,20 +11,6 @@ const GAS_BUDGET = "500000000";
 
 const packageId = (transaction) => publishedPackage(transaction, "registry");
 
-async function upgradeCapId(client, transaction, packageAddress) {
-  const caps = transaction.objectChanges.filter(
-    (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
-  );
-  const matching = [];
-  for (const cap of caps) {
-    if ((await client("object", cap.objectId)).content.package === packageAddress) {
-      matching.push(cap.objectId);
-    }
-  }
-  assert.equal(matching.length, 1, JSON.stringify(matching));
-  return matching[0];
-}
-
 async function verifyRegistry({ client, reject, temporary }) {
   const packagePath = join(temporary, "core");
   await copyPackage(join(ROOT, "packages/upshift_vault"), packagePath);
@@ -33,13 +19,15 @@ async function verifyRegistry({ client, reject, temporary }) {
     "--build-env", "testnet", "--pubfile-path", join(temporary, "published.toml"),
     "--gas-budget", GAS_BUDGET, "--skip-dependency-verification",
   ];
-  const published = await client("test-publish", packagePath, "--publish-unpublished-deps", ...publishOptions);
+  const published = await client("test-publish", packagePath, ...publishOptions);
   const original = packageId(published);
   const sender = published.transaction.data.sender;
   const registry = created(published, `${original}::registry::Registry`);
   const registryId = registry.objectId;
   assert("Shared" in registry.owner);
-  const capId = await upgradeCapId(client, published, original);
+  // The core package depends on the framework alone, so the publish creates one UpgradeCap.
+  const capId = created(published, "0x2::package::UpgradeCap").objectId;
+  assert.equal((await client("object", capId)).content.package, original);
   const fields = (await client("object", registryId)).content;
   assert.equal(BigInt(fields.protocol_admin_count), 1n);
   assert.equal(fields.roles.owner, null);

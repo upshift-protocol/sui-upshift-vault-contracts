@@ -14,7 +14,7 @@ Per-vault share-currency template. The Move package name is `upshift_share`, as 
 
 Publishing creates ShareCreatorCap, rather than immediately creating the currency. Its holder can call `create_share` with the shared Sui CoinRegistry. The call consumes the creator capability, shares Currency and returns both capabilities with zero initial supply.
 
-TreasuryCap controls mint/burn; MetadataCap authorizes metadata operations. Currency exposes their object-ID references. The template itself implements currency creation, not Vault accounting or PAS policy setup.
+TreasuryCap controls mint/burn; MetadataCap authorizes metadata operations. Currency exposes their object-ID references. The template itself implements currency creation, not Vault accounting.
 
 ## Configure a template
 

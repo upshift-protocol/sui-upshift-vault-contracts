@@ -81,7 +81,7 @@ public fun use_owner(proof: &Auth<ScopeA, OwnerRole>) { use_operator(proof) }
 `, "EC05001"],
   ["params_can_be_built_and_returned", `public fun build(): VaultParams {
     let fee_params = fees::new_params(0, 0, 0, 0, vector[], vector[]);
-    vault_params::new(@0xA, vector[], 0, 0, 0, 0, 0, 0, false, vector[], 0, 0, 0, fee_params)
+    vault_params::new(@0xA, vector[], 0, 0, 0, 0, 0, 0, 0, 0, 0, fee_params)
 }
 `, null],
   ["vault_params_cannot_be_stored", `#[allow(unused_field)]
@@ -97,12 +97,6 @@ public struct StoredParams has store { params: FeeParams }
   ["price_math_is_package_only", `public fun price(): u128 { share_math::share_price(1, 1, 6) }
 `, "EC04001"],
   ["fee_math_is_package_only", `public fun fee(): u64 { fees::management_fee(1, 1, 1) }
-`, "EC04001"],
-  ["allow_list_setter_is_package_only", `public fun allow<A, S>(
-    vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, OwnerRole>,
-) {
-    vault::set_allowed(vault, registry, proof, @0xB, true)
-}
 `, "EC04001"],
   ["request_escrow_is_package_only", `public fun take<S>(request: WithdrawalRequest<S>): sui::balance::Balance<S> {
     withdrawal::destroy(request)

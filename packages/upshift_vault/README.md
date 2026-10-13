@@ -4,27 +4,21 @@ Core Sui Move package for Upshift single-asset vaults. Each vault's share curren
 
 ## Architecture: where assets and shares are held
 
-Rounded shapes are balances held by an address; the others are shared objects. Each arrow is a call that moves assets or shares. Dashed boxes and dotted arrows exist only in a PAS vault.
+Rounded shapes are balances held by an address; the others are shared objects. Each arrow is a call that moves assets or shares.
 
 ```mermaid
 %%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 400}}}%%
 flowchart TB
     registry["Registry"]
     wallet(["Holder's wallet<br/>(asset Coin)"])
-
-    subgraph shares["Shares"]
-        coin(["share Coin<br/>(Coin vault)"])
-        account(["PAS Account<br/>(PAS vault)"]):::pas
-    end
+    shares(["Holder's wallet<br/>(share Coin)"])
 
     subgraph vault["Vault"]
         idle["idle assets"]
         caps["TreasuryCap<br/>MetadataCap"]
-        policy["PolicyCap<br/>allow-list"]:::pas
     end
 
     request["Withdrawal<br/>request"]
-    seized(["Owner's<br/>PAS Account"]):::pas
     subaccount(["Subaccount<br/>(deployed AUM)"])
     payout(["Payout address"])
     recipients(["Fee recipients"])
@@ -33,26 +27,20 @@ flowchart TB
     wallet <-- "deposit, redeem" --> idle
     caps -- "mint, burn" --> shares
     shares <-- "request, cancel" --> request
-    account -. "seizure by the Owner" .-> seized
-    request -. "seizure by the Owner" .-> seized
     idle <-- "operator_withdraw,<br/>operator_deposit" --> subaccount
     idle -- "finalize" --> payout
     idle -- "fees" --> recipients
-
-    classDef pas stroke-dasharray: 5 5
 ```
 
 ## User flow: from deposit to withdrawal
 
-The Owner decides whether a withdrawal queue is attached. In a PAS vault every address involved must be on the vault's allow-list.
+The Owner decides whether a withdrawal queue is attached.
 
 ```mermaid
 %%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 400}}}%%
 flowchart TD
     start(["Holds the asset"]) --> deposit["Deposit"]
     deposit --> hold(["Holds shares"])
-    hold -- "PAS vault" --> transfer["Transfer"]
-    transfer --> hold
     hold --> queue{"Queue<br/>attached?"}
     queue -- no --> redeem["Instant<br/>redemption"]
     redeem --> paid(["Asset Coin,<br/>net of the fee"])
@@ -64,14 +52,13 @@ flowchart TD
     cancel --> hold
 ```
 
-| Step | Coin vault | PAS vault |
-|---|---|---|
-| Deposit | `coin_entry::deposit` | `pas_entry::deposit` |
-| Transfer | any Coin transfer | `pas_entry::approve_transfer` |
-| Instant redemption | `coin_entry::redeem` | `pas_entry::redeem` |
-| Withdrawal request | `coin_entry::request_withdrawal` | `pas_entry::request_withdrawal` |
-| Finalize | `vault::finalize_withdrawal` | `vault::finalize_withdrawal` |
-| Cancel | `coin_entry::cancel_withdrawal` | `pas_entry::cancel_withdrawal` |
+| Step | Call |
+|---|---|
+| Deposit | `coin_entry::deposit` |
+| Instant redemption | `coin_entry::redeem` |
+| Withdrawal request | `coin_entry::request_withdrawal` |
+| Finalize | `vault::finalize_withdrawal` |
+| Cancel | `coin_entry::cancel_withdrawal` |
 
 ## Withdrawal request lifecycle
 
@@ -97,13 +84,13 @@ stateDiagram-v2
 
 ## Rules
 
-### Creating a Coin vault
+### Creating a vault
 
 1. Publish a copy of the [share template](../upshift_share_template/README.md) whose decimals match the asset.
 2. Call `share::create_share`.
 3. In a later transaction, call `coin_entry::create_vault_and_share` with `Auth<Registry, VaultCreatorRole>` and `VaultParams`.
 
-Creation aborts for shares already minted, a regulated share currency, more than 18 decimals, and allow-list inputs. The share type must be registered through the CoinRegistry, as the template's is.
+Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is.
 
 ### Deposits and redemption
 
@@ -250,12 +237,11 @@ Each version carries a marker, `versioning::breaking_version!()`, and the Regist
 | [vault_params](sources/vault_params.move) | Vault creation inputs. |
 | [vault](sources/vault.move) | Vault state, accounting and administration. |
 | [coin_entry](sources/coin_entry.move) | Entry points for Coin shares. |
-| [pas_entry](sources/pas_entry.move) | Entry points for PAS shares. |
 | [events](sources/events.move) | Event types and emitters. |
 
 ## Build and test
 
-Run from the repository root. [Move.toml](Move.toml) pins PAS to commit `3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be`.
+Run from the repository root.
 
 ```sh
 sui move --warnings-are-errors build --path packages/upshift_vault --build-env testnet

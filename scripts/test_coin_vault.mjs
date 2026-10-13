@@ -27,15 +27,15 @@ const MS_PER_YEAR = 31_536_000_000n;
 const DEPOSIT = 1_000_000n;
 
 async function verifyCoinVault({ client, reject, temporary }) {
-  const publish = (path, label, ...options) => client(
-    "test-publish", path, ...options, "--build-env", "testnet",
+  const publish = (path, label) => client(
+    "test-publish", path, "--build-env", "testnet",
     "--pubfile-path", join(temporary, `published_${label}.toml`),
     "--gas-budget", GAS_BUDGET, "--skip-dependency-verification",
   );
 
   const corePath = join(temporary, "core");
   await copyPackage(join(ROOT, "packages/upshift_vault"), corePath);
-  const published = await publish(corePath, "core", "--publish-unpublished-deps");
+  const published = await publish(corePath, "core");
   const core = publishedPackage(published, "registry");
   const sender = published.transaction.data.sender;
   const registryId = created(published, `${core}::registry::Registry`).objectId;
@@ -92,7 +92,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
     "--assign", "fees",
     "--move-call", `${core}::vault_params::new`,
     `@${sender}`, `vector[@${sender}]`,
-    "0", U64_MAX, U64_MAX, U64_MAX, "1000", "500", "false", "vector[]",
+    "0", U64_MAX, U64_MAX, U64_MAX, "1000", "500",
     // No cooldown, so a request can be finalized within this run.
     "0", "604800000", String(TIMELOCK_DELAY_MS), "fees",
     "--assign", "params",
@@ -112,7 +112,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const vaultId = vaults[0].objectId;
   assert("Shared" in vaults[0].owner);
   assert.deepEqual(emitted(creation, core, "VaultCreated"), [
-    { vault_id: vaultId, owner: sender, is_pas: false },
+    { vault_id: vaultId, owner: sender },
   ]);
   const operatorGrants = emitted(creation, core, "RoleGranted");
   assert.equal(operatorGrants.length, 1, JSON.stringify(operatorGrants));
@@ -128,7 +128,6 @@ async function verifyCoinVault({ client, reject, temporary }) {
   );
   const vault = async () => (await client("object", vaultId)).content;
   const empty = await vault();
-  assert.deepEqual(empty.mode, { "@variant": "Coin" });
   assert.equal(empty.roles.owner, sender);
   assert.equal(empty.decimals, 9);
   assert.equal(BigInt(empty.idle), 0n);
