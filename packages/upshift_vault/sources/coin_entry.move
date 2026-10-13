@@ -1,6 +1,5 @@
 /// Defines vault creation and user operations for Coin shares.
 /// Returns Coin values and newly created objects for PTB composition.
-/// Sharing and every user operation abort for a PAS vault: its shares never leave as a Coin.
 module upshift_vault::coin_entry;
 
 use sui::{clock::Clock, coin::{Coin, TreasuryCap}, coin_registry::{Currency, MetadataCap}};
@@ -13,15 +12,11 @@ use upshift_vault::{
     withdrawal::WithdrawalRequest
 };
 
-use fun assert_coin_vault as Vault.assert_coin_vault;
 use fun create_vault as Registry.create_vault;
 use fun deposit_checked as Vault.deposit_checked;
 use fun redeem_checked as Vault.redeem_checked;
 use fun share_vault as Vault.share_vault;
 use fun vault::new_coin as Registry.new_coin_vault;
-
-#[error(code = 0)]
-const EPasVault: vector<u8> = b"Vault uses PAS shares";
 
 /// Create a Coin vault; share the returned object in the same PTB.
 /// Pending: creation authority and activation prerequisites.
@@ -49,9 +44,7 @@ public fun create_vault<Asset, Share: key>(
 }
 
 /// Share a newly created Coin vault in the creation PTB.
-/// Aborts for PAS mode; both capability fields must already be attached.
 public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>) {
-    vault.assert_coin_vault();
     vault.share();
 }
 
@@ -116,7 +109,6 @@ public fun deposit_checked<Asset, Share>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Share> {
-    vault.assert_coin_vault();
     // A Coin deposit is paid by the sender and returns its shares to the same PTB.
     vault
         .deposit(
@@ -138,7 +130,6 @@ public fun redeem_checked<Asset, Share>(
     min_assets_out: u64,
     ctx: &mut TxContext,
 ): Coin<Asset> {
-    vault.assert_coin_vault();
     vault
         .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
         .into_coin(ctx)
@@ -156,7 +147,6 @@ public fun request_withdrawal<Asset, Share>(
     clock: &Clock,
     ctx: &TxContext,
 ): WithdrawalRequest<Share> {
-    vault.assert_coin_vault();
     vault.request_withdrawal(
         registry,
         shares.into_balance(),
@@ -176,11 +166,5 @@ public fun cancel_withdrawal<Asset, Share>(
     request: WithdrawalRequest<Share>,
     ctx: &mut TxContext,
 ): Coin<Share> {
-    vault.assert_coin_vault();
     vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
-}
-
-/// A PAS vault's shares stay in PAS accounts and requests, so no Coin may enter or leave it here.
-fun assert_coin_vault<Asset, Share>(vault: &Vault<Asset, Share>) {
-    assert!(!vault.is_pas(), EPasVault);
 }

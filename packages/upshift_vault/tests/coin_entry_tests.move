@@ -577,7 +577,7 @@ fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
     assert_eq!(vault_id.to_address(), env.registry.derive_vault_address<TEST_SHARE>());
     assert_eq!(
         event::events_by_type<VaultCreated<TEST_ASSET, TEST_SHARE>>(),
-        vector[events::vault_created_for_testing(vault_id, OWNER, false)],
+        vector[events::vault_created_for_testing(vault_id, OWNER)],
     );
     assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
 
@@ -608,7 +608,6 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
 
     assert_eq!(vault.roles().owner(), option::some(OWNER));
     assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
-    assert!(!vault.is_pas());
     assert_eq!(vault.decimals(), DECIMALS);
 
     assert_eq!(vault.idle_assets(), 0);

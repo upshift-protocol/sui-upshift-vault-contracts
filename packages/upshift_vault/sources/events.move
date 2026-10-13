@@ -1,7 +1,6 @@
 /// Defines vault and protocol events for indexing and reconciliation.
 /// Money events carry post-operation NAV and minted supply, including queued shares.
 /// Amounts use asset/share base units; request_id is the request object ID.
-#[allow(unused_field, unused_type_parameter)]
 module upshift_vault::events;
 
 use std::{string::String, type_name::TypeName};
@@ -184,7 +183,6 @@ public struct QueueDetached<phantom Asset, phantom Share> has copy, drop {
 public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     owner: address,
-    is_pas: bool,
 }
 
 public struct ChangeScheduled<phantom Asset, phantom Share> has copy, drop {
@@ -517,8 +515,8 @@ public(package) fun emit_queue_detached<Asset, Share>(vault_id: ID) {
     event::emit(QueueDetached<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_vault_created<Asset, Share>(vault_id: ID, owner: address, is_pas: bool) {
-    event::emit(VaultCreated<Asset, Share> { vault_id, owner, is_pas });
+public(package) fun emit_vault_created<Asset, Share>(vault_id: ID, owner: address) {
+    event::emit(VaultCreated<Asset, Share> { vault_id, owner });
 }
 
 public(package) fun emit_change_scheduled<Asset, Share>(
@@ -617,9 +615,8 @@ public fun withdrawal_expedited_for_testing<Asset, Share>(
 public fun vault_created_for_testing<Asset, Share>(
     vault_id: ID,
     owner: address,
-    is_pas: bool,
 ): VaultCreated<Asset, Share> {
-    VaultCreated { vault_id, owner, is_pas }
+    VaultCreated { vault_id, owner }
 }
 
 #[test_only]

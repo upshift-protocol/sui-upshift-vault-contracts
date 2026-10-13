@@ -1,8 +1,7 @@
-/// Defines single-asset vault state shared by Coin and PAS shares.
+/// Defines the state of a single-asset vault.
 /// Provides accounting, governance, capital movement and queue interfaces.
 module upshift_vault::vault;
 
-use pas::policy::PolicyCap;
 use std::{string::String, type_name};
 use sui::{
     balance::{Self, Balance},
@@ -140,18 +139,11 @@ public struct MetadataCapKey() has copy, drop, store;
 /// Dynamic-field key for the pending management-fee rate in basis points.
 public struct MgmtFeeKey() has copy, drop, store;
 
-/// Share representation fixed at creation; PAS wraps the vault's PolicyCap.
-public enum ShareMode<phantom Share> has store {
-    Coin,
-    Pas { policy_cap: PolicyCap<Balance<Share>> },
-}
-
 /// Shared single-asset ledger owning share capabilities as dynamic object fields.
 /// Only the vault mints or burns shares; queued escrow remains in total supply.
 public struct Vault<phantom Asset, phantom Share> has key {
     id: UID,
     roles: Roles,
-    mode: ShareMode<Share>,
     decimals: u8,
     /// Tracked idle capital; direct transfers to the vault address are outside this ledger.
     idle: Balance<Asset>,
@@ -230,7 +222,7 @@ public(package) fun new_coin<Asset, Share: key>(
 
     // emit vault created event and grant operators
     let mut roles = roles::new(option::some(owner), ctx);
-    events::emit_vault_created<Asset, Share>(vault_id, owner, false);
+    events::emit_vault_created<Asset, Share>(vault_id, owner);
     params.operators().do_ref!(|operator| {
         if (roles.grant<OperatorRole>(*operator)) {
             events::emit_role_granted(
@@ -246,7 +238,6 @@ public(package) fun new_coin<Asset, Share: key>(
     let vault = Vault {
         id,
         roles,
-        mode: ShareMode::Coin,
         decimals,
         idle: balance::zero(),
         deployed_aum: 0,
@@ -272,27 +263,7 @@ public(package) fun new_coin<Asset, Share: key>(
     vault
 }
 
-/// Create a derived PAS vault with share capabilities attached as dynamic object fields.
-/// Wrap the PAS PolicyCap in ShareMode.
-/// Aborts for nonzero supply or mismatched decimals.
-/// Pending: creation authority, activation and PAS policy/recovery settings.
-public(package) fun new_pas<Asset, Share>(
-    _registry: &mut Registry,
-    _treasury_cap: TreasuryCap<Share>,
-    _metadata_cap: MetadataCap<Share>,
-    _asset_currency: &Currency<Asset>,
-    _share_currency: &Currency<Share>,
-    _policy_cap: PolicyCap<Balance<Share>>,
-    _auth: &Auth<Registry, VaultCreatorRole>,
-    _params: VaultParams,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
-): Vault<Asset, Share> {
-    abort
-}
-
-/// Share a new vault internally after entry-layer mode and Policy checks.
-/// Both required capability fields must already be attached.
+/// Share a new vault; both capability fields must already be attached.
 public(package) fun share<Asset, Share>(vault: Vault<Asset, Share>) {
     transfer::share_object(vault);
 }
@@ -1253,13 +1224,6 @@ public fun total_collectable_fees<Asset, Share>(vault: &Vault<Asset, Share>): u6
 
 public fun decimals<Asset, Share>(vault: &Vault<Asset, Share>): u8 {
     vault.decimals
-}
-
-public fun is_pas<Asset, Share>(vault: &Vault<Asset, Share>): bool {
-    match (&vault.mode) {
-        ShareMode::Coin => false,
-        ShareMode::Pas { .. } => true,
-    }
 }
 
 public fun paused<Asset, Share>(vault: &Vault<Asset, Share>): bool {
