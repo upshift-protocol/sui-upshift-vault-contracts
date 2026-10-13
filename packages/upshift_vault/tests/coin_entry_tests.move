@@ -819,9 +819,12 @@ fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
 
 #[test]
 fun deposit_into_assets_left_with_no_supply_mints_at_par() {
-    let (mut env, mut vault) = setup_vault(config());
-    // 500 was reported and returned to idle while no shares were outstanding.
-    env.set_ledger(&mut vault, 500, 0);
+    // No shares are outstanding, and the 10,000 left idle is owed as fees.
+    let (mut env, mut vault) = setup_unpaid_fees(0);
+    // The Operator deploys it and reports a gain of 500, which belongs to no holder.
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 10_000);
+    env.operator_reports(&mut vault, 10_500);
     assert_eq!(vault.total_supply(), 0);
     assert_eq!(vault.total_assets(), 500);
     assert_eq!(vault.share_price(), PAR);
@@ -4182,13 +4185,40 @@ fun deployment_does_not_reopen_the_cumulative_window() {
     abort
 }
 
-#[test]
-fun report_from_no_deployed_aum_is_unbounded() {
+#[test, expected_failure(abort_code = aum_limits::EReportFromZero, location = aum_limits)]
+fun report_from_no_deployed_aum_is_rejected() {
     let (mut env, mut vault) = setup_vault(config());
-    env.operator_reports(&mut vault, 5_000_000);
-    assert_eq!(vault.deployed_aum(), 5_000_000);
-    assert_eq!(vault.total_assets(), 5_000_000);
+    destroy(env.deposit(&mut vault, 1_000_000));
+    // Nothing is deployed, so there is no value for a report to move.
+    env.operator_reports(&mut vault, 1);
+    abort
+}
+
+#[test]
+fun report_of_zero_from_no_deployed_aum_changes_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.operator_reports(&mut vault, 0);
+    assert_eq!(vault.deployed_aum(), 0);
     assert_eq!(vault.aum_limits().window_base(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = aum_limits::EReportFromZero, location = aum_limits)]
+fun report_after_every_deployed_unit_was_returned_is_rejected() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    // Returning the whole deployment brings the baseline back to zero.
+    env.operator_returns(&mut vault, 600_000);
+    assert_eq!(vault.deployed_aum(), 0);
+    env.operator_reports(&mut vault, 1_000_000_000);
+    abort
+}
+
+#[test]
+fun first_report_after_a_deployment_is_bounded_by_the_deployment() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    env.operator_reports(&mut vault, 660_000);
+    assert_eq!(vault.deployed_aum(), 660_000);
     destroy(vault);
     env.teardown();
 }
@@ -4262,8 +4292,13 @@ fun subaccount_can_be_deregistered_after_a_reported_loss() {
 fun deployment_that_would_overflow_deployed_aum_aborts() {
     let (mut env, mut vault) = setup_vault(config());
     let _shares = env.deposit(&mut vault, 1_000_000);
-    env.owner_registers(&mut vault, SUBACCOUNT);
-    // A report from zero is unbounded, so deployed AUM can sit at the largest value.
+    // Reports bring deployed AUM to the largest value, with one unit left idle.
+    env.set_ledger(&mut vault, 1, (1 << 63) - 1);
+    let owner = env.owner_auth(&vault);
+    vault.set_aum_cumulative_limits(&env.registry, &owner, 10_000, 10_000);
+    env.operator_reports(&mut vault, u64::max_value!() - 1);
+    let owner = env.owner_auth(&vault);
+    vault.set_aum_cumulative_limits(&env.registry, &owner, 10_000, 10_000);
     env.operator_reports(&mut vault, u64::max_value!());
     env.operator_deploys(&mut vault, SUBACCOUNT, 1);
     abort
@@ -4974,12 +5009,15 @@ fun performance_fee_with_no_shares_outstanding_is_rejected() {
 fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.instant_redemption_fee_bps = 100;
     let (mut env, mut vault) = setup_vault(config);
     let shares = env.deposit(&mut vault, 1_000_000);
     destroy(env.redeem(&mut vault, shares));
+    // The 10,000 left idle is owed as fees. Deployed, it gains 60, which belongs to no holder.
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 10_000);
     env.advance_to(30 * MS_PER_DAY);
-    // A report from zero is unbounded: 60 of deployed AUM now belongs to no holder.
-    env.operator_reports(&mut vault, 60);
+    env.operator_reports(&mut vault, 10_060);
     assert_eq!(vault.total_supply(), 0);
     assert_eq!(vault.total_assets(), 60);
     vault.charge_performance_fees(&env.registry, &env.clock);

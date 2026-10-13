@@ -10,8 +10,8 @@
 ///
 /// A bounded report opens a new window when none is open or 24 hours have passed
 /// since the current one opened. Setting the cumulative limits closes the window.
-/// A report from zero, or one that repeats the current value, is not bounded and
-/// leaves the window untouched.
+/// A report that repeats the current value leaves the window untouched. No value can be
+/// reported from zero: a percentage of nothing is undefined, so capital is deployed first.
 ///
 /// Callers authorize every operation and apply the pause rule; this module only
 /// checks and records the amounts.
@@ -30,6 +30,9 @@ const EChangeAboveLimit: vector<u8> = b"AUM report exceeds the per-report bound"
 #[error(code = 2)]
 const ECumulativeChangeAboveLimit: vector<u8> =
     b"AUM reports exceed the cumulative bound of the current window";
+#[error(code = 3)]
+const EReportFromZero: vector<u8> =
+    b"Deployed AUM is zero; deploy capital before reporting a value";
 
 /// Vault-owned bounds and window state; all bounds use basis points.
 public struct AumLimits has store {
@@ -91,15 +94,17 @@ public(package) fun set_cumulative_limits(
 }
 
 /// Check a report that moves deployed AUM from `previous` to `reported`, and count it
-/// against the window. Aborts above the per-report or the cumulative bound.
+/// against the window. Aborts above the per-report or the cumulative bound, and for any
+/// value reported from zero.
 public(package) fun record_report(
     limits: &mut AumLimits,
     previous: u64,
     reported: u64,
     now_ms: u64,
 ) {
-    // A percentage of zero is undefined, and an unchanged value moves nothing.
-    if (previous == 0 || reported == previous) return;
+    // An unchanged value moves nothing.
+    if (reported == previous) return;
+    assert!(previous != 0, EReportFromZero);
     let is_increase = reported > previous;
     let delta = reported.diff(previous);
     let limit_bps = if (is_increase) limits.increase_bps else limits.decrease_bps;

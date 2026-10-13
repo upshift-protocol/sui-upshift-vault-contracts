@@ -92,12 +92,19 @@ fun bound_of_zero_rejects_the_smallest_change() {
     abort
 }
 
+#[test, expected_failure(abort_code = aum_limits::EReportFromZero, location = aum_limits)]
+fun report_from_zero_to_any_value_is_rejected() {
+    let mut limits = wide();
+    limits.record_report(0, 1, START_MS);
+    abort
+}
+
 #[test]
-fun report_from_zero_is_unbounded_and_opens_no_window() {
+fun report_of_zero_from_zero_is_accepted_and_opens_no_window() {
     let mut limits = narrow();
-    limits.record_report(0, u64::max_value!(), START_MS);
+    limits.record_report(0, 0, START_MS);
     assert_eq!(limits.window_base(), 0);
-    assert_eq!(limits.window_increase(), 0);
+    assert_eq!(limits.window_start_ms(), 0);
     destroy(limits);
 }
 
