@@ -620,9 +620,9 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
     assert_eq!(vault.idle_assets(), 0);
     assert_eq!(vault.deployed_aum(), 0);
     assert_eq!(vault.total_collectable_fees(), 0);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.share_price(&env.registry), PAR);
 
     assert_eq!(vault.min_deposit(), 11);
     assert_eq!(vault.deposit_cap(), 12);
@@ -684,7 +684,7 @@ fun creation_accepts_18_decimals() {
     let (mut env, treasury, metadata) = setup_currencies(18, 18, false);
     let vault = env.create(treasury, metadata, config());
     assert_eq!(vault.decimals(), 18);
-    assert_eq!(vault.share_price(), 1_000_000_000_000_000_000);
+    assert_eq!(vault.share_price(&env.registry), 1_000_000_000_000_000_000);
     destroy(vault);
     env.teardown();
 }
@@ -851,9 +851,9 @@ fun first_deposit_mints_one_share_per_asset_unit() {
     let shares = env.deposit(&mut vault, 1_000_000);
     assert_eq!(shares.value(), 1_000_000);
     assert_eq!(vault.idle_assets(), 1_000_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     assert_eq!(vault.total_supply(), 1_000_000);
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.share_price(&env.registry), PAR);
     assert_eq!(
         event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -882,7 +882,7 @@ fun first_deposit_of_one_unit_mints_one_share() {
     let shares = env.deposit(&mut vault, 1);
     assert_eq!(shares.value(), 1);
     assert_eq!(vault.total_supply(), 1);
-    assert_eq!(vault.total_assets(), 1);
+    assert_eq!(vault.total_assets(&env.registry), 1);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -896,7 +896,7 @@ fun deposit_above_par_matches_its_preview_and_reports_the_ledger_after_it() {
     env.set_ledger(&mut vault, 1_000_000, 500_000);
 
     env.scenario.next_tx(BOB);
-    assert_eq!(vault.preview_deposit(300_000), 200_000);
+    assert_eq!(vault.preview_deposit(&env.registry, 300_000), 200_000);
     let bob_shares = env.deposit(&mut vault, 300_000);
     assert_eq!(bob_shares.value(), 200_000);
     assert_eq!(
@@ -928,13 +928,13 @@ fun deposit_into_assets_left_with_no_supply_mints_at_par() {
     env.operator_deploys(&mut vault, SUBACCOUNT, 10_000);
     env.operator_reports(&mut vault, 10_500);
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 500);
-    assert_eq!(vault.share_price(), PAR);
-    assert_eq!(vault.preview_deposit(150_000), 150_000);
+    assert_eq!(vault.total_assets(&env.registry), 500);
+    assert_eq!(vault.share_price(&env.registry), PAR);
+    assert_eq!(vault.preview_deposit(&env.registry, 150_000), 150_000);
     let shares = env.deposit(&mut vault, 150_000);
     assert_eq!(shares.value(), 150_000);
     // The depositor holds every share, so what was there is now theirs.
-    assert_eq!(vault.total_assets(), 150_500);
+    assert_eq!(vault.total_assets(&env.registry), 150_500);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -955,7 +955,7 @@ fun deposit_and_redemption_round_down_at_an_uneven_price_above_par() {
     let bob_assets = env.redeem(&mut vault, bob_shares);
     assert_eq!(bob_assets.value(), 299_998);
     // Both roundings stay with the remaining holder.
-    assert_eq!(vault.total_assets(), 1_500_003);
+    assert_eq!(vault.total_assets(&env.registry), 1_500_003);
     assert_eq!(vault.total_supply(), 1_000_000);
     destroy(alice_shares);
     destroy(bob_assets);
@@ -1012,7 +1012,7 @@ fun deposit_that_fills_the_vault_cap_exactly_succeeds() {
     let (mut env, mut vault) = setup_vault(config);
     let first = env.deposit(&mut vault, 600_000);
     let second = env.deposit(&mut vault, 400_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     destroy(first);
     destroy(second);
     destroy(vault);
@@ -1050,7 +1050,7 @@ fun deposit_that_fills_the_vault_cap_after_reported_gains_succeeds() {
     // The reported gain is counted once: 900,000 of the 1,000,000 cap is used.
     env.set_ledger(&mut vault, 600_000, 300_000);
     let second = env.deposit(&mut vault, 100_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     destroy(first);
     destroy(second);
     destroy(vault);
@@ -1129,8 +1129,8 @@ fun assets_sent_to_the_vault_address_stay_outside_the_ledger() {
     transfer::public_transfer(donation, object::id_address(&vault));
     env.scenario.next_tx(ALICE);
     assert_eq!(vault.idle_assets(), 1_000_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
+    assert_eq!(vault.share_price(&env.registry), PAR);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -1150,6 +1150,53 @@ fun deposit_through_a_retired_version_is_rejected() {
     env.retire_current_version();
     let _shares = env.deposit(&mut vault, 1_000_000);
     abort
+}
+
+// Reads that apply the pricing rules stop with the version, so that code linked to a retired
+// package gets no value instead of one computed by old rules.
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun total_assets_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    env.retire_current_version();
+    vault.total_assets(&env.registry);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun share_price_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    env.retire_current_version();
+    vault.share_price(&env.registry);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun deposit_preview_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    env.retire_current_version();
+    vault.preview_deposit(&env.registry, 1_000_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun redemption_preview_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    env.retire_current_version();
+    vault.preview_redemption(&env.registry, 1_000_000, true);
+    abort
+}
+
+#[test]
+fun plain_reads_still_answer_through_a_retired_version() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.retire_current_version();
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    assert_eq!(vault.total_supply(), 1_000_000);
+    assert_eq!(vault.deployed_aum(), 0);
+    destroy(vault);
+    env.teardown();
 }
 
 #[test]
@@ -1244,7 +1291,7 @@ fun redeeming_right_after_depositing_returns_the_deposit_when_no_fee_is_set() {
     let assets = env.redeem(&mut vault, shares);
     assert_eq!(assets.value(), 1_000_000);
     assert_eq!(vault.idle_assets(), 0);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
     assert_eq!(vault.total_supply(), 0);
     assert_eq!(
         event::events_by_type<Redeemed<TEST_ASSET, TEST_SHARE>>(),
@@ -1274,10 +1321,10 @@ fun instant_fee_rounds_up_into_the_collectable_pool_and_matches_the_preview() {
     let (mut env, mut vault) = setup_vault(config);
     let mut shares = env.deposit(&mut vault, 1_000_000);
     // 0.5% of 333,333 is 1,666.665, which rounds up to 1,667.
-    let (gross, net) = vault.preview_redemption(333_333, true);
+    let (gross, net) = vault.preview_redemption(&env.registry, 333_333, true);
     assert_eq!(gross, 333_333);
     assert_eq!(net, 331_666);
-    let (queued_gross, queued_net) = vault.preview_redemption(333_333, false);
+    let (queued_gross, queued_net) = vault.preview_redemption(&env.registry, 333_333, false);
     assert_eq!(queued_gross, 333_333);
     assert_eq!(queued_net, 333_333);
 
@@ -1288,7 +1335,7 @@ fun instant_fee_rounds_up_into_the_collectable_pool_and_matches_the_preview() {
     assert_eq!(vault.total_collectable_fees(), 1_667);
     // The fee stays in idle; total assets fall by the gross amount.
     assert_eq!(vault.idle_assets(), 668_334);
-    assert_eq!(vault.total_assets(), 666_667);
+    assert_eq!(vault.total_assets(&env.registry), 666_667);
     assert_eq!(vault.total_supply(), 666_667);
     assert_eq!(
         event::events_by_type<Redeemed<TEST_ASSET, TEST_SHARE>>(),
@@ -1427,7 +1474,7 @@ fun idle_capital_needs_to_cover_the_net_payout_not_the_gross_amount() {
     assert_eq!(assets.value(), 398_000);
     assert_eq!(vault.idle_assets(), 0);
     assert_eq!(vault.total_collectable_fees(), 2_000);
-    assert_eq!(vault.total_assets(), 600_000);
+    assert_eq!(vault.total_assets(&env.registry), 600_000);
     destroy(shares);
     destroy(assets);
     destroy(vault);
@@ -1578,9 +1625,9 @@ fun last_holder_leaving_above_par_takes_every_asset() {
     let assets = env.redeem(&mut vault, shares);
     assert_eq!(assets.value(), 1_500_000);
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
     // The vault is empty again, so the next deposit is at par.
-    assert_eq!(vault.preview_deposit(150_000), 150_000);
+    assert_eq!(vault.preview_deposit(&env.registry, 150_000), 150_000);
     destroy(assets);
     destroy(vault);
     env.teardown();
@@ -1594,7 +1641,7 @@ fun redeeming_the_whole_supply_after_a_loss_pays_exactly_total_assets() {
     let assets = env.redeem(&mut vault, shares);
     assert_eq!(assets.value(), 500_000);
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
     destroy(assets);
     destroy(vault);
     env.teardown();
@@ -1608,7 +1655,7 @@ fun redeeming_the_whole_supply_never_pays_more_than_total_assets() {
     env.scenario.next_tx(BOB);
     let bob_shares = env.deposit(&mut vault, 600_000);
     assert_eq!(bob_shares.value(), 400_000);
-    let total_before = vault.total_assets();
+    let total_before = vault.total_assets(&env.registry);
     assert_eq!(total_before, 2_100_000);
 
     let bob_assets = env.redeem(&mut vault, bob_shares);
@@ -1617,7 +1664,7 @@ fun redeeming_the_whole_supply_never_pays_more_than_total_assets() {
     assert_eq!(vault.total_supply(), 0);
     let paid = (alice_assets.value() as u128) + (bob_assets.value() as u128);
     assert!(paid <= total_before);
-    assert_eq!(vault.total_assets(), total_before - paid);
+    assert_eq!(vault.total_assets(&env.registry), total_before - paid);
     destroy(alice_assets);
     destroy(bob_assets);
     destroy(vault);
@@ -1630,14 +1677,14 @@ fun deposit_after_a_loss_moves_no_value_between_holders() {
     let alice_shares = env.deposit(&mut vault, 1_000_000);
     // 800,000 was deployed and marked down to 300,000: one share is worth half a unit.
     env.set_ledger(&mut vault, 200_000, 300_000);
-    let (alice_before, _) = vault.preview_redemption(1_000_000, false);
+    let (alice_before, _) = vault.preview_redemption(&env.registry, 1_000_000, false);
     assert_eq!(alice_before, 500_000);
 
     env.scenario.next_tx(BOB);
     let bob_shares = env.deposit(&mut vault, 100_000);
     assert_eq!(bob_shares.value(), 200_000);
-    let (alice_after, _) = vault.preview_redemption(1_000_000, false);
-    let (bob_value, _) = vault.preview_redemption(200_000, false);
+    let (alice_after, _) = vault.preview_redemption(&env.registry, 1_000_000, false);
+    let (bob_value, _) = vault.preview_redemption(&env.registry, 200_000, false);
     assert_eq!(alice_after, alice_before);
     assert_eq!(bob_value, 100_000);
     destroy(alice_shares);
@@ -2269,7 +2316,7 @@ fun request_escrows_shares_and_counts_them_in_the_queue() {
     assert_eq!(vault.pending_shares(), 400_000);
     // Escrowed shares stay in supply, and the ledger does not move.
     assert_eq!(vault.total_supply(), 1_000_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     assert_eq!(
         event::events_by_type<WithdrawalRequested<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -2646,7 +2693,7 @@ fun finalization_pays_the_current_price_to_the_payout_without_a_fee() {
     env.scenario.next_tx(ALICE);
     env.finalize(&mut vault, request);
     assert_eq!(vault.idle_assets(), 600_000);
-    assert_eq!(vault.total_assets(), 900_000);
+    assert_eq!(vault.total_assets(&env.registry), 900_000);
     assert_eq!(vault.total_supply(), 600_000);
     assert_eq!(vault.total_collectable_fees(), 0);
     assert_eq!(vault.pending_requests(), 0);
@@ -4070,7 +4117,7 @@ fun subaccount_can_be_deregistered_while_capital_is_deployed() {
     assert_eq!(vault.subaccount_count(), 0);
     // The capital already sent stays in deployed AUM.
     assert_eq!(vault.deployed_aum(), 600_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     destroy(vault);
     env.teardown();
 }
@@ -4088,8 +4135,8 @@ fun deployment_moves_idle_capital_into_deployed_aum() {
     assert_eq!(vault.idle_assets(), 400_000);
     assert_eq!(vault.deployed_aum(), 600_000);
     // Moving capital leaves total assets and the price alone.
-    assert_eq!(vault.total_assets(), 1_000_000);
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
+    assert_eq!(vault.share_price(&env.registry), PAR);
     assert_eq!(
         event::events_by_type<OperatorWithdrew<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -4219,8 +4266,8 @@ fun return_moves_deployed_aum_back_to_idle() {
 
     assert_eq!(vault.idle_assets(), 650_000);
     assert_eq!(vault.deployed_aum(), 350_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
+    assert_eq!(vault.share_price(&env.registry), PAR);
     assert_eq!(
         event::events_by_type<OperatorDeposited<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -4331,8 +4378,8 @@ fun report_of_a_gain_raises_deployed_aum_and_the_price() {
 
     assert_eq!(vault.deployed_aum(), 550_000);
     assert_eq!(vault.idle_assets(), 500_000);
-    assert_eq!(vault.total_assets(), 1_050_000);
-    assert_eq!(vault.share_price(), 1_050_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_050_000);
+    assert_eq!(vault.share_price(&env.registry), 1_050_000);
     assert_eq!(
         event::events_by_type<AumUpdated<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -4355,8 +4402,8 @@ fun report_of_a_loss_lowers_deployed_aum_and_the_price() {
     // Exactly the -5% bound of the 500,000 deployed.
     env.operator_reports(&mut vault, 475_000);
     assert_eq!(vault.deployed_aum(), 475_000);
-    assert_eq!(vault.total_assets(), 975_000);
-    assert_eq!(vault.share_price(), 975_000);
+    assert_eq!(vault.total_assets(&env.registry), 975_000);
+    assert_eq!(vault.share_price(&env.registry), 975_000);
     destroy(vault);
     env.teardown();
 }
@@ -4733,8 +4780,8 @@ fun management_fee_accrues_on_idle_and_deployed_capital_into_the_pool() {
     assert_eq!(vault.total_collectable_fees(), 10_000);
     assert_eq!(vault.idle_assets(), 400_000);
     assert_eq!(vault.deployed_aum(), 600_000);
-    assert_eq!(vault.total_assets(), 990_000);
-    assert_eq!(vault.share_price(), 990_000);
+    assert_eq!(vault.total_assets(&env.registry), 990_000);
+    assert_eq!(vault.share_price(&env.registry), 990_000);
     assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + HALF_YEAR_MS);
     assert_eq!(
         event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
@@ -4776,7 +4823,7 @@ fun later_management_fee_covers_only_the_time_since_the_last_charge_on_net_asset
     env.advance_to(2 * HALF_YEAR_MS);
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 19_900);
-    assert_eq!(vault.total_assets(), 980_100);
+    assert_eq!(vault.total_assets(&env.registry), 980_100);
     destroy(vault);
     env.teardown();
 }
@@ -4821,7 +4868,7 @@ fun management_fee_adds_to_instant_fees_already_in_the_pool() {
     vault.charge_management_fee(&env.registry, &env.clock);
     // 2% a year on the 500,000 left for half a year, on top of the instant fee.
     assert_eq!(vault.total_collectable_fees(), 10_000);
-    assert_eq!(vault.total_assets(), 495_000);
+    assert_eq!(vault.total_assets(&env.registry), 495_000);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -4945,7 +4992,7 @@ fun management_fee_left_uncharged_takes_at_most_the_net_assets() {
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 1_000_000);
     assert_eq!(vault.idle_assets(), 1_000_000);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
     assert_eq!(
         event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -4979,7 +5026,7 @@ fun fee_charged_while_a_request_waits_stays_behind_when_it_is_finalized() {
     env.finalize(&mut vault, request);
     assert_eq!(vault.total_supply(), 0);
     assert_eq!(vault.idle_assets(), 54);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
     destroy(vault);
     env.teardown();
 }
@@ -5032,8 +5079,8 @@ fun collection_splits_the_pool_and_leaves_the_dust_without_moving_nav() {
     // 5,000 splits into 1,666 and 3,333; the last unit stays in the pool.
     assert_eq!(vault.total_collectable_fees(), 1);
     assert_eq!(vault.idle_assets(), 500_001);
-    assert_eq!(vault.total_assets(), 500_000);
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.total_assets(&env.registry), 500_000);
+    assert_eq!(vault.share_price(&env.registry), PAR);
     assert_eq!(
         event::events_by_type<FeesCollected<TEST_ASSET, TEST_SHARE>>(),
         vector[events::fees_collected_for_testing(object::id(&vault), 4_999, 1, 500_000, 500_000)],
@@ -5121,7 +5168,7 @@ fun collection_that_takes_all_idle_capital_succeeds() {
     vault.collect_fees(&env.registry);
     assert_eq!(vault.idle_assets(), 0);
     assert_eq!(vault.total_collectable_fees(), 1);
-    assert_eq!(vault.total_assets(), 500_000);
+    assert_eq!(vault.total_assets(&env.registry), 500_000);
     destroy(vault);
     env.teardown();
 }
@@ -5196,7 +5243,7 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
     // 12,000 splits into 3,999 and 8,000; the last unit stays with the holders.
     assert_eq!(vault.idle_assets(), 388_001);
     assert_eq!(vault.deployed_aum(), 660_000);
-    assert_eq!(vault.total_assets(), 1_048_001);
+    assert_eq!(vault.total_assets(&env.registry), 1_048_001);
     // The watermark is the price before the fee: 1,060,000 / 1,000,000.
     assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
@@ -5251,7 +5298,7 @@ fun setup_unsettled_gain(
 #[test]
 fun deposit_above_the_watermark_settles_the_fee_on_earlier_gains() {
     let (mut env, mut vault, alice) = setup_unsettled_gain(one_collector(COLLECTOR));
-    assert_eq!(vault.preview_deposit(1_100_000_000), 1_018_518_518);
+    assert_eq!(vault.preview_deposit(&env.registry, 1_100_000_000), 1_018_518_518);
     let bob = env.deposit(&mut vault, 1_100_000_000);
 
     // 20% of the gain of 100,000,000 is paid first, so BOB buys at 1.08, not 1.10.
@@ -5274,8 +5321,8 @@ fun deposit_above_the_watermark_settles_the_fee_on_earlier_gains() {
         ],
     );
     // The fee came out of ALICE's gain alone. BOB holds what he paid, less one unit of rounding.
-    let (alice_value, _) = vault.preview_redemption(alice.value(), false);
-    let (bob_value, _) = vault.preview_redemption(bob.value(), false);
+    let (alice_value, _) = vault.preview_redemption(&env.registry, alice.value(), false);
+    let (bob_value, _) = vault.preview_redemption(&env.registry, bob.value(), false);
     assert_eq!(alice_value, 1_080_000_000);
     assert_eq!(bob_value, 1_099_999_999);
     env.scenario.next_tx(BOB);
@@ -5414,7 +5461,7 @@ fun performance_fee_is_measured_after_the_management_fee_charged_before_it() {
 
     // The gain is 58,258 once the pool is netted out: a fee of 11,651, paid as 3,883 and 7,767.
     assert_eq!(vault.idle_assets(), 388_350);
-    assert_eq!(vault.total_assets(), 1_046_608);
+    assert_eq!(vault.total_assets(&env.registry), 1_046_608);
     destroy(vault);
     env.teardown();
 }
@@ -5423,7 +5470,7 @@ fun performance_fee_is_measured_after_the_management_fee_charged_before_it() {
 fun performance_fee_after_the_next_window_charges_only_gains_above_the_new_watermark() {
     let (mut env, mut vault) = setup_gain(two_collectors());
     vault.charge_performance_fees(&env.registry, &env.clock);
-    assert_eq!(vault.total_assets(), 1_048_001);
+    assert_eq!(vault.total_assets(&env.registry), 1_048_001);
 
     env.advance_to(60 * MS_PER_DAY);
     env.operator_reports(&mut vault, 726_000);
@@ -5431,7 +5478,7 @@ fun performance_fee_after_the_next_window_charges_only_gains_above_the_new_water
     // Total assets of 1,114,001 are 54,001 above the watermark value of 1,060,000.
     // 20% of that is 10,800, paid as 3,599 and 7,200.
     assert_eq!(vault.idle_assets(), 377_202);
-    assert_eq!(vault.total_assets(), 1_103_202);
+    assert_eq!(vault.total_assets(&env.registry), 1_103_202);
     assert_eq!(vault.fee_state().high_watermark(), 1_114_001);
     destroy(vault);
     env.teardown();
@@ -5526,7 +5573,7 @@ fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding
     env.advance_to(30 * MS_PER_DAY);
     env.operator_reports(&mut vault, 10_060);
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 60);
+    assert_eq!(vault.total_assets(&env.registry), 60);
     vault.charge_performance_fees(&env.registry, &env.clock);
     abort
 }
@@ -5547,11 +5594,11 @@ fun reopened_vault_starts_again_from_a_par_watermark() {
     env.operator_returns(&mut vault, 660_000);
     destroy(env.redeem(&mut vault, shares));
     assert_eq!(vault.total_supply(), 0);
-    assert_eq!(vault.total_assets(), 0);
+    assert_eq!(vault.total_assets(&env.registry), 0);
 
     // A new holder enters at par, so gains are measured from par again.
     destroy(env.deposit(&mut vault, 1_000_000));
-    assert_eq!(vault.share_price(), PAR);
+    assert_eq!(vault.share_price(&env.registry), PAR);
     assert_eq!(vault.fee_state().high_watermark(), PAR);
     assert_eq!(
         event::events_by_type<HighWatermarkReset<TEST_ASSET, TEST_SHARE>>(),
@@ -5590,7 +5637,7 @@ fun sole_holder_cannot_carry_an_inflated_watermark_into_a_reopened_vault() {
     let last = shares.split(1, env.scenario.ctx());
     destroy(env.redeem(&mut vault, shares));
     assert_eq!(vault.total_supply(), 1);
-    assert_eq!(vault.total_assets(), 2);
+    assert_eq!(vault.total_assets(&env.registry), 2);
     vault.charge_performance_fees(&env.registry, &env.clock);
     assert_eq!(vault.fee_state().high_watermark(), 2 * PAR);
 
@@ -5648,7 +5695,7 @@ fun zero_performance_fee_pays_no_one_and_still_moves_the_watermark() {
     vault.charge_performance_fees(&env.registry, &env.clock);
 
     assert_eq!(vault.idle_assets(), 400_000);
-    assert_eq!(vault.total_assets(), 1_060_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_060_000);
     assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
     assert_eq!(
@@ -6569,7 +6616,7 @@ fun deposit_reopens_an_empty_vault_whose_assets_cover_its_fees() {
     let shares = env.deposit(&mut vault, 1_000_000);
     // The fees stay covered by what the earlier holder left, so the deposit keeps its value.
     assert_eq!(shares.value(), 1_000_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -6586,7 +6633,7 @@ fun deposit_reopens_an_empty_vault_whose_deployed_capital_covers_its_fees() {
     env.scenario.next_tx(BOB);
     let shares = env.deposit(&mut vault, 1_000_000);
     assert_eq!(shares.value(), 1_000_000);
-    assert_eq!(vault.total_assets(), 1_000_000);
+    assert_eq!(vault.total_assets(&env.registry), 1_000_000);
     destroy(shares);
     destroy(vault);
     env.teardown();

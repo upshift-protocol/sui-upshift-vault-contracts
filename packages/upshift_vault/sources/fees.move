@@ -147,7 +147,7 @@ public(package) fun new_state(params: FeeParams, initial_price: u128, now_ms: u6
 
 /// Validate a replacement recipient list: nonempty, with percentages totalling 1,000,000.
 /// Addresses and individual percentages are checked when each Collector is constructed.
-public fun validate_collectors(collectors: &vector<Collector>) {
+public(package) fun validate_collectors(collectors: &vector<Collector>) {
     assert!(!collectors.is_empty(), ENoCollectors);
     let mut total = 0u64;
     collectors.do_ref!(|collector| total = total + collector.pct);
@@ -172,7 +172,7 @@ public fun pct(collector: &Collector): u64 {
 }
 
 /// Return whether any recipient in the list has this address.
-public fun contains_address(collectors: &vector<Collector>, addr: address): bool {
+public(package) fun contains_address(collectors: &vector<Collector>, addr: address): bool {
     collectors.any!(|collector| collector.addr == addr)
 }
 
@@ -180,7 +180,7 @@ public fun contains_address(collectors: &vector<Collector>, addr: address): bool
 
 /// Calculate annualized NAV * rate * elapsed / (10,000 * 365 days), rounded down.
 /// Aborts if the asset fee does not fit u64.
-public fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64 {
+public(package) fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64 {
     let annual = mul(total_assets, rate_bps as u128);
     narrow(mul(annual, elapsed_ms as u128) / (MS_PER_YEAR * (BPS_DENOMINATOR as u128)))
 }
@@ -188,7 +188,7 @@ public fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u
 /// Calculate a fee on gains above the gross watermark; the rate is in millionths.
 /// Returns zero when total assets do not exceed the watermark value of the supply.
 /// Aborts if the asset fee does not fit u64.
-public fun performance_fee(
+public(package) fun performance_fee(
     total_assets: u128,
     total_supply: u64,
     high_watermark: u128,
@@ -203,19 +203,22 @@ public fun performance_fee(
 
 /// Calculate gross assets * basis points / 10,000, rounded up.
 /// Aborts if the asset fee does not fit u64.
-public fun instant_redemption_fee(gross_assets: u64, rate_bps: u64): u64 {
+public(package) fun instant_redemption_fee(gross_assets: u64, rate_bps: u64): u64 {
     let product = (gross_assets as u128) * (rate_bps as u128);
     narrow(product.div_ceil(BPS_DENOMINATOR as u128))
 }
 
 /// Return rounded-down payouts in collector order; leave dust in the collectable pool.
-public fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
+public(package) fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
     collectors.map_ref!(|collector| amount.mul_div(collector.pct, RATE_DENOMINATOR))
 }
 
 /// Split a performance fee like split_fee; the remainder stays with the vault's holders.
 /// A fee of zero pays no one. Aborts if a fee leaves any recipient's payout at zero.
-public fun split_performance_fee(amount: u64, recipients: &vector<Collector>): vector<u64> {
+public(package) fun split_performance_fee(
+    amount: u64,
+    recipients: &vector<Collector>,
+): vector<u64> {
     let payouts = split_fee(amount, recipients);
     assert!(amount == 0 || payouts.all!(|payout| *payout > 0), EFeeShareTooLow);
     payouts

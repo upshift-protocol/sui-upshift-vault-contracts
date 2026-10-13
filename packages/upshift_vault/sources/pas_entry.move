@@ -1,5 +1,7 @@
 /// Defines vault creation, user flows and transfer approvals for PAS shares.
 /// Keeps unlock approval internal and uses explicit Account destinations.
+/// Every function is a package-only stub: a public signature could not change after the
+/// first publish, and the PAS inputs are not final.
 /// Pending: whether PAS is included in the Phase 1 release.
 module upshift_vault::pas_entry;
 
@@ -33,7 +35,7 @@ public struct ShareUnlockApproval<phantom Share> has drop {}
 
 /// Create a PAS vault and Policy; share both objects in the same PTB.
 /// Pending: creation authority, activation and PAS policy/recovery settings.
-public fun create_vault<Asset, Share>(
+public(package) fun create_vault<Asset, Share>(
     _registry: &mut Registry,
     _namespace: &mut Namespace,
     _treasury_cap: TreasuryCap<Share>,
@@ -50,13 +52,16 @@ public fun create_vault<Asset, Share>(
 
 /// Share a newly created PAS vault and its Policy in the creation PTB.
 /// Aborts for Coin mode or a mismatched Policy; both capability fields must be attached.
-public fun share_vault<Asset, Share>(_vault: Vault<Asset, Share>, _policy: Policy<Balance<Share>>) {
+public(package) fun share_vault<Asset, Share>(
+    _vault: Vault<Asset, Share>,
+    _policy: Policy<Balance<Share>>,
+) {
     abort
 }
 
 /// Create and share a PAS vault and Policy atomically; return (vault ID, policy ID).
 /// Pending: creation authority, activation and PAS policy/recovery settings.
-public fun create_vault_and_share<Asset, Share>(
+public(package) fun create_vault_and_share<Asset, Share>(
     _registry: &mut Registry,
     _namespace: &mut Namespace,
     _treasury_cap: TreasuryCap<Share>,
@@ -73,7 +78,7 @@ public fun create_vault_and_share<Asset, Share>(
 
 /// Deposit assets and deliver shares to the receiver Account.
 /// Aborts if paused, outside deposit limits or payer/receiver permissioning fails.
-public fun deposit<Asset, Share>(
+public(package) fun deposit<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _payment: Coin<Asset>,
@@ -85,7 +90,7 @@ public fun deposit<Asset, Share>(
 
 /// Redeem an unlock request into a net asset Coin using the matching Policy.
 /// Aborts unless its owner is the sender; instant-redemption limits and permissioning apply.
-public fun redeem<Asset, Share>(
+public(package) fun redeem<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _request: Request<UnlockFunds<Balance<Share>>>,
@@ -98,7 +103,7 @@ public fun redeem<Asset, Share>(
 /// Deposit assets and deliver shares to the receiver Account.
 /// Aborts if paused, outside deposit limits or payer/receiver permissioning fails.
 /// Also aborts if minted shares fall below min_shares_out.
-public fun deposit_checked<Asset, Share>(
+public(package) fun deposit_checked<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _payment: Coin<Asset>,
@@ -112,7 +117,7 @@ public fun deposit_checked<Asset, Share>(
 /// Redeem an unlock request into a net asset Coin using the matching Policy.
 /// Aborts unless its owner is the sender; instant-redemption limits and permissioning apply.
 /// Also aborts if the net payout falls below min_assets_out.
-public fun redeem_checked<Asset, Share>(
+public(package) fun redeem_checked<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _request: Request<UnlockFunds<Balance<Share>>>,
@@ -125,7 +130,7 @@ public fun redeem_checked<Asset, Share>(
 
 /// Escrow an unlock request without burning; share the returned request in the same PTB.
 /// Aborts for a non-owner sender, pause, missing queue, permissioning or gross-cap failure.
-public fun request_withdrawal<Asset, Share>(
+public(package) fun request_withdrawal<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _request: Request<UnlockFunds<Balance<Share>>>,
@@ -142,7 +147,7 @@ public fun request_withdrawal<Asset, Share>(
 /// Cancel a request and restore escrow only to its owner Account, even while paused.
 /// Aborts for a non-owner sender or mismatched Account.
 /// Pending: the PAS escrow-return approval path for a de-listed owner.
-public fun cancel_withdrawal<Asset, Share>(
+public(package) fun cancel_withdrawal<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _request: WithdrawalRequest<Share>,
@@ -155,7 +160,7 @@ public fun cancel_withdrawal<Asset, Share>(
 /// Approve a transfer under the vault permissioning rules, including while paused.
 /// Aborts if required sender/recipient membership checks fail.
 /// The approval witness never leaves this module.
-public fun approve_transfer<Asset, Share>(
+public(package) fun approve_transfer<Asset, Share>(
     _vault: &Vault<Asset, Share>,
     _registry: &Registry,
     _request: &mut Request<SendFunds<Balance<Share>>>,

@@ -70,7 +70,7 @@ const ENotAllowed: vector<u8> = b"Address is not on the allow-list";
 #[error(code = 7)]
 const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
 #[error(code = 8)]
-const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-transaction maximum";
+const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-call maximum";
 #[error(code = 9)]
 const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
 #[error(code = 10)]
@@ -83,7 +83,7 @@ const EZeroAssets: vector<u8> = b"Redemption pays no assets";
 const EQueueAttached: vector<u8> =
     b"Instant redemption is unavailable while a withdrawal queue is attached";
 #[error(code = 14)]
-const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-transaction maximum";
+const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-call maximum";
 #[error(code = 15)]
 const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient";
 #[error(code = 16)]
@@ -123,7 +123,7 @@ const EFeePoolExceedsAssets: vector<u8> =
     b"Collectable fees exceed the vault's assets; a deposit now would pay for them";
 #[error(code = 32)]
 const EZeroTransactionLimit: vector<u8> =
-    b"Per-transaction deposit and withdrawal limits must be at least 1";
+    b"Per-call deposit and withdrawal limits must be at least 1";
 #[error(code = 33)]
 const EWrongVault: vector<u8> = b"Withdrawal request belongs to another vault";
 #[error(code = 34)]
@@ -433,19 +433,9 @@ public fun unpause<Asset, Share>(
     };
 }
 
-/// Set user-operation permissioning; Coin mode rejects enabling the allow-list.
-/// Pending: whether PAS permits switching permissioning after creation.
-public fun set_allow_list_mode<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _auth: &Auth<Share, OwnerRole>,
-    _enabled: bool,
-) {
-    abort
-}
-
 /// Update per-vault user membership; existing requests recheck it at finalization.
-public fun set_allowed<Asset, Share>(
+/// Package-only until the PAS flows are implemented: its inputs are not final.
+public(package) fun set_allowed<Asset, Share>(
     _vault: &mut Vault<Asset, Share>,
     _registry: &Registry,
     _auth: &Auth<Share, OwnerRole>,
@@ -455,9 +445,10 @@ public fun set_allowed<Asset, Share>(
     abort
 }
 
-/// Set vault-wide deposit and per-transaction deposit/withdrawal caps in asset base units.
+/// Set the vault-wide deposit cap and the deposit/withdrawal caps of a single call, in asset
+/// base units. The caps bound each call, not the total of a transaction that calls twice.
 /// Existing requests use the current withdrawal cap at finalization.
-/// Aborts for a per-transaction cap of zero. Unchanged caps emit no event.
+/// Aborts for a per-call cap of zero. Unchanged caps emit no event.
 public fun update_limits<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -685,7 +676,7 @@ public fun operator_withdraw<Asset, Share>(
         subaccount,
         amount,
         vault.deployed_aum,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
@@ -712,7 +703,7 @@ public fun operator_deposit<Asset, Share>(
         vault.id.to_inner(),
         amount,
         vault.deployed_aum,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
@@ -737,7 +728,7 @@ public fun operator_update_aum<Asset, Share>(
         vault.id.to_inner(),
         previous,
         new_deployed_aum,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
@@ -769,7 +760,7 @@ public fun charge_performance_fees<Asset, Share>(
     clock: &Clock,
 ) {
     registry.assert_valid_version();
-    let (nav, supply, now_ms) = (vault.total_assets(), vault.total_supply(), clock.timestamp_ms());
+    let (nav, supply, now_ms) = (vault.net_assets(), vault.total_supply(), clock.timestamp_ms());
     let fee = vault.fee_state.crystallize_performance_fee(nav, supply, vault.decimals, now_ms);
     let recipients = *vault.fee_state.performance_fee_recipients();
     // The remainder of the split stays in idle, with the vault's holders.
@@ -783,7 +774,7 @@ public fun charge_performance_fees<Asset, Share>(
         paid,
         vault.fee_state.high_watermark(),
         now_ms,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
@@ -806,7 +797,7 @@ public fun collect_fees<Asset, Share>(vault: &mut Vault<Asset, Share>, registry:
         vault.id.to_inner(),
         paid,
         vault.total_collectable_fees,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
@@ -1036,7 +1027,7 @@ public fun finalize_withdrawal_checked<Asset, Share>(
         payout,
         burned,
         assets,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
@@ -1064,10 +1055,10 @@ public(package) fun deposit<Asset, Share>(
     assert!(assets >= vault.min_deposit, EBelowMinDeposit);
     assert!(assets <= vault.max_deposit_amount, EAboveMaxDeposit);
     assert!(
-        vault.total_assets() + (assets as u128) <= (vault.deposit_cap as u128),
+        vault.net_assets() + (assets as u128) <= (vault.deposit_cap as u128),
         EDepositCapExceeded,
     );
-    let (nav, supply, now_ms) = (vault.total_assets(), vault.total_supply(), clock.timestamp_ms());
+    let (nav, supply, now_ms) = (vault.net_assets(), vault.total_supply(), clock.timestamp_ms());
     if (supply == 0) {
         // The first shares are priced at par, as if every unpaid fee were covered. Fees the
         // assets do not cover would be paid out of this deposit.
@@ -1114,7 +1105,7 @@ public(package) fun deposit<Asset, Share>(
         receiver,
         assets,
         shares,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
     minted
@@ -1158,7 +1149,7 @@ public(package) fun redeem<Asset, Share>(
         gross,
         net,
         fee,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
     payout
@@ -1215,7 +1206,7 @@ public(package) fun request_withdrawal<Asset, Share>(
         escrowed,
         request.eligible_at_ms(),
         request.expires_at_ms(),
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
     request
@@ -1240,7 +1231,7 @@ public(package) fun cancel_withdrawal<Asset, Share>(
         request_id,
         owner,
         shares.value(),
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
     shares
@@ -1271,8 +1262,11 @@ public(package) fun assert_unlock_allowed<Asset, Share>(
 // === Reads and previews ===
 
 /// Return max(0, idle + deployed AUM - collectable fees) in asset base units.
-public fun total_assets<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
-    share_math::total_assets(vault.idle.value(), vault.deployed_aum, vault.total_collectable_fees)
+/// Like every read that applies the pricing rules, it aborts through a retired version, so
+/// that code linked to a retired package gets no value instead of one computed by old rules.
+public fun total_assets<Asset, Share>(vault: &Vault<Asset, Share>, registry: &Registry): u128 {
+    registry.assert_valid_version();
+    vault.net_assets()
 }
 
 /// Return minted share supply, including shares escrowed in pending requests.
@@ -1291,8 +1285,10 @@ public fun metadata_cap_id<Asset, Share>(vault: &Vault<Asset, Share>): ID {
 }
 
 /// Return the current share price in asset base units per 10^decimals shares.
-public fun share_price<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
-    share_math::share_price(vault.total_assets(), vault.total_supply(), vault.decimals)
+/// Aborts through a retired version.
+public fun share_price<Asset, Share>(vault: &Vault<Asset, Share>, registry: &Registry): u128 {
+    registry.assert_valid_version();
+    share_math::share_price(vault.net_assets(), vault.total_supply(), vault.decimals)
 }
 
 public fun idle_assets<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
@@ -1410,20 +1406,29 @@ public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: addres
 
 /// Preview shares minted for an asset amount using the current ledger, after the
 /// performance fee that the deposit would settle. Limits and idle capital are not checked.
+/// Aborts through a retired version.
 /// Pending: the final frontend/keeper query API.
-public fun preview_deposit<Asset, Share>(vault: &Vault<Asset, Share>, assets: u64): u64 {
-    let (nav, supply) = (vault.total_assets(), vault.total_supply());
+public fun preview_deposit<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    assets: u64,
+): u64 {
+    registry.assert_valid_version();
+    let (nav, supply) = (vault.net_assets(), vault.total_supply());
     let payouts = vault.fee_state.performance_fee_due(nav, supply, vault.decimals);
     let paid = payouts.fold!(0, |sum, payout| sum + payout);
     share_math::shares_for_deposit(assets, supply, nav - (paid as u128))
 }
 
 /// Return current gross and net asset estimates; queued gross equals net.
+/// Aborts through a retired version.
 public fun preview_redemption<Asset, Share>(
     vault: &Vault<Asset, Share>,
+    registry: &Registry,
     shares: u64,
     is_instant: bool,
 ): (u64, u64) {
+    registry.assert_valid_version();
     let gross = vault.assets_for(shares);
     let fee = if (is_instant) vault.instant_fee(gross) else 0;
     (gross, gross - fee)
@@ -1496,9 +1501,14 @@ fun assert_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
     assert!(!vault.allow_list_enabled || vault.is_allowed(addr), ENotAllowed);
 }
 
+/// max(0, idle + deployed AUM - collectable fees), for use inside the package.
+fun net_assets<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
+    share_math::total_assets(vault.idle.value(), vault.deployed_aum, vault.total_collectable_fees)
+}
+
 /// Convert shares to gross assets on the current ledger.
 fun assets_for<Asset, Share>(vault: &Vault<Asset, Share>, shares: u64): u64 {
-    share_math::assets_for_redemption(shares, vault.total_supply(), vault.total_assets())
+    share_math::assets_for_redemption(shares, vault.total_supply(), vault.net_assets())
 }
 
 /// Whether idle and deployed capital together cover the collectable fees.
@@ -1555,7 +1565,7 @@ fun expedite<Asset, Share>(
 /// Charge the management fee accrued on current NAV since the last charge and credit
 /// it to the collectable pool.
 fun accrue_management_fee<Asset, Share>(vault: &mut Vault<Asset, Share>, clock: &Clock) {
-    let (nav, now_ms) = (vault.total_assets(), clock.timestamp_ms());
+    let (nav, now_ms) = (vault.net_assets(), clock.timestamp_ms());
     let accrued_to_ms = vault.fee_state.fees_timestamp_ms();
     let fee = vault.fee_state.accrue_management_fee(nav, now_ms);
     // A fee of one unit or more always moves the timestamp, so nothing was charged either.
@@ -1565,7 +1575,7 @@ fun accrue_management_fee<Asset, Share>(vault: &mut Vault<Asset, Share>, clock: 
         vault.id.to_inner(),
         fee,
         now_ms,
-        vault.total_assets(),
+        vault.net_assets(),
         vault.total_supply(),
     );
 }
