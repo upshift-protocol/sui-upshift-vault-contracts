@@ -2809,6 +2809,17 @@ fun stranger_cannot_finalize_one_millisecond_before_the_finalizer_term_ends() {
     abort
 }
 
+#[test, expected_failure(abort_code = vault::ENotFinalizer, location = vault)]
+fun stranger_before_eligibility_is_refused_as_a_stranger() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    // Not eligible yet either; the caller learns first that the request is not theirs.
+    env.advance_to(MS_PER_HOUR);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
 #[test]
 fun anyone_finalizes_once_the_finalizer_term_has_ended() {
     let (mut env, mut vault, shares) = setup_queue(config());
@@ -5451,6 +5462,29 @@ fun deposit_one_unit_short_of_the_settled_fee_is_rejected() {
     abort
 }
 
+#[test, expected_failure(abort_code = vault::EDepositCapExceeded, location = vault)]
+fun deposit_cap_counts_the_assets_before_the_settled_fee() {
+    let (mut env, mut vault, _alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    // Total assets are 1,100,000,000. The fee of 20,000,000 would make room for this
+    // deposit under a cap of 1,150,000,000, but the cap is checked before it is paid.
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, 1_150_000_000, max, max);
+    env.scenario.next_tx(BOB);
+    let _bob = env.deposit(&mut vault, 60_000_000);
+    abort
+}
+
+#[test]
+fun deposit_preview_does_not_check_idle_capital() {
+    let (env, vault, alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    // A deposit of this size aborts, because nothing is idle to pay the fee of 20,000,000.
+    // The preview still answers with the shares it would mint.
+    assert_eq!(vault.preview_deposit(&env.registry, 19_999_999), 18_518_517);
+    destroy(alice);
+    destroy(vault);
+    env.teardown();
+}
+
 #[test]
 fun checked_deposit_counts_its_minimum_after_the_settled_fee() {
     let (mut env, mut vault, alice) = setup_unsettled_gain(one_collector(COLLECTOR));
@@ -6722,9 +6756,11 @@ fun walk(seed0: u64, steps: u64, queue: bool, instant_fee_bps: u64) {
                 vault.fee_state().performance_fee_due(a0, s0, DECIMALS).fold!(0, |sum, x| sum + x)
             } else 0;
             let funded = (idle0 as u128) + (amount as u128) >= (due as u128);
-            if (priced && funded && vault.preview_deposit(&env.registry, amount) > 0) {
+            let previewed = if (priced) vault.preview_deposit(&env.registry, amount) else 0;
+            if (priced && funded && previewed > 0) {
                 env.scenario.next_tx(actors[who]);
                 let minted = env.deposit(&mut vault, amount);
+                assert_eq!(minted.value(), previewed);
                 assert_eq!(vault.idle_assets(), idle0 + amount - due);
                 // What was just minted is never worth more than what was paid.
                 let (value, _) = vault.preview_redemption(&env.registry, minted.value(), false);

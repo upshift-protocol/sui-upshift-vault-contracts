@@ -276,3 +276,11 @@ fun reading_the_pending_value_with_another_value_type_aborts() {
     parent.pending_value<_, bool>(RateKey());
     abort
 }
+
+#[test, expected_failure(abort_code = timelock::EValueTypeMismatch, location = timelock)]
+fun reading_the_expiry_with_another_value_type_aborts() {
+    let (mut parent, clock) = setup(1_000);
+    parent.schedule(RateKey(), 250u64, 0, &clock);
+    parent.expires_at_ms<_, bool>(RateKey());
+    abort
+}

@@ -85,7 +85,7 @@ public fun create_vault_and_share<Asset, Share: key>(
 
 /// Deposit assets and return shares for PTB composition.
 /// The performance fee owed on the current holders' gains is settled first.
-/// Aborts if paused or outside the minimum, transaction or vault deposit limits.
+/// Aborts if paused or outside the minimum, the per-call maximum or the vault's deposit cap.
 public fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,

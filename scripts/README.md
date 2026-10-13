@@ -27,13 +27,14 @@ Each successful check prints `PASS`. A failed assertion or command makes the scr
 
 ### check_auth_types.mjs
 
-Creates 21 temporary external-package cases, builds each with `sui move --warnings-are-errors build`, and checks either successful compilation or the expected compiler error code.
+Creates 23 temporary external-package cases, builds each with `sui move --warnings-are-errors build`, and checks either successful compilation or the expected compiler error code.
 
 - Public Registry authorization issuance and reading an Auth address compile.
 - External callers cannot access Registry's UID accessor/private fields or forge Auth through its constructor/private fields.
 - VaultCreator authorization and authorization with a different Scope cannot manage protocol roles.
 - Different Auth Scope/Role types cannot be substituted for one another; Auth cannot be copied or stored.
 - External packages can construct and return VaultParams using FeeParams, but cannot put either parameter type in a storable value.
+- Vault creation compiles for a share type with `key` and not for a one-time-witness type, which a legacy currency has.
 - A price read compiles with the Registry as an argument. The price and fee calculations, the allow-list setter and the request escrow are closed to external callers, and a WithdrawalRequest cannot be stored in another object.
 
 The temporary packages are removed afterward. This is a compiler-boundary check; runtime role membership is covered by Move unit tests and the Registry publish test.

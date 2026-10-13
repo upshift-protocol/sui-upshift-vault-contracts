@@ -714,7 +714,8 @@ public fun operator_deposit<Asset, Share>(
 
 /// Replace aggregate deployed AUM with the Operator's report.
 /// Aborts above the per-report or cumulative bounds, and for an increase while paused.
-/// A report from zero or one that repeats the current value is not bounded.
+/// A report that repeats the current value is not bounded. No value other than zero can be
+/// reported while deployed AUM is zero.
 public fun operator_update_aum<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -944,7 +945,8 @@ public fun update_performance_fee_collectors<Asset, Share>(
 // === Withdrawal expedition ===
 
 /// Bring a pending request's eligibility forward to now, so that it can be finalized at once.
-/// Expiry, payout and finalizer stay as they are, and so does who may finalize.
+/// Expiry, payout and finalizer stay as they are. A named finalizer's one day of exclusive
+/// right runs from the new eligibility.
 /// A request that is already eligible changes nothing and emits nothing. Available while paused.
 public fun expedite_withdrawal<Asset, Share>(
     vault: &Vault<Asset, Share>,
