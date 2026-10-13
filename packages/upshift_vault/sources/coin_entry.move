@@ -44,7 +44,9 @@ public fun create_vault<Asset, Share: key>(
 }
 
 /// Share a newly created Coin vault in the creation PTB.
-public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>) {
+/// Aborts for a retired version, so later code decides what an unshared vault must satisfy.
+public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>, registry: &Registry) {
+    registry.assert_valid_version();
     vault.share();
 }
 
@@ -72,7 +74,7 @@ public fun create_vault_and_share<Asset, Share: key>(
         ctx,
     );
     let vault_id = object::id(&vault);
-    vault.share_vault();
+    vault.share_vault(registry);
     vault_id
 }
 

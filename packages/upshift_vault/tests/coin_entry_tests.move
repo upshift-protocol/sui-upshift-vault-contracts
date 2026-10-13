@@ -803,6 +803,14 @@ fun creation_rejects_a_retired_version_even_with_authorization_already_issued() 
     abort
 }
 
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun sharing_through_a_retired_version_is_rejected() {
+    let (mut env, vault) = setup_vault(config());
+    env.retire_current_version();
+    coin_entry::share_vault(vault, &env.registry);
+    abort
+}
+
 // === Deposit ===
 
 #[test]
@@ -811,7 +819,7 @@ fun vault_accepts_a_deposit_before_it_is_shared() {
     let mut vault = env.create(treasury, metadata, config());
     let shares = env.deposit(&mut vault, 1_000_000);
     let vault_id = object::id(&vault);
-    coin_entry::share_vault(vault);
+    coin_entry::share_vault(vault, &env.registry);
 
     env.scenario.next_tx(ALICE);
     let vault = env.scenario.take_shared_by_id<Vault<TEST_ASSET, TEST_SHARE>>(vault_id);
