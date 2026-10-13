@@ -122,7 +122,8 @@ public struct Env {
 }
 
 /// No minimum, no caps and no instant fee, so a test sets only the limit it exercises.
-/// 2% management and 20% performance fees with a 30-day window; no recipients yet.
+/// A 2% management fee and a 30-day watermark window. No performance fee and no recipients:
+/// a test of the performance fee sets its rate and its recipients.
 fun config(): Config {
     Config {
         owner: OWNER,
@@ -139,7 +140,7 @@ fun config(): Config {
         fulfillment_window_ms: 7 * MS_PER_DAY,
         timelock_delay_ms: 2 * MS_PER_DAY,
         management_fee_bps: 200,
-        performance_fee_rate: 200_000,
+        performance_fee_rate: 0,
         instant_redemption_fee_bps: 0,
         watermark_window_ms: 30 * MS_PER_DAY,
         fee_collectors: vector[],
@@ -150,6 +151,14 @@ fun config(): Config {
 /// One third to COLLECTOR and two thirds to OTHER_COLLECTOR, so most splits leave dust.
 fun two_collectors(): vector<Collector> {
     vector[fees::collector(COLLECTOR, 333_333), fees::collector(OTHER_COLLECTOR, 666_667)]
+}
+
+/// The default configuration with a 20% performance fee split between two recipients.
+fun performance_config(): Config {
+    let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
+    config
 }
 
 fun build(config: Config): VaultParams {
@@ -576,6 +585,8 @@ fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
 #[test]
 fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
     let mut config = config();
+    config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     config.min_deposit = 11;
     config.deposit_cap = 12;
     config.max_deposit_amount = 13;
@@ -5058,6 +5069,7 @@ fun collecting_fees_through_a_retired_version_is_rejected() {
 fun setup_gain(recipients: vector<Collector>): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
     let mut config = config();
     config.performance_fee_recipients = recipients;
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     destroy(env.deposit(&mut vault, 1_000_000));
     env.owner_registers(&mut vault, SUBACCOUNT);
@@ -5102,33 +5114,6 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
     assert_eq!(ts::settled_balance<TEST_ASSET>(COLLECTOR), 3_999);
     assert_eq!(ts::settled_balance<TEST_ASSET>(OTHER_COLLECTOR), 8_000);
     assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
-fun performance_fee_without_recipients_pays_nothing_and_moves_the_watermark() {
-    let (mut env, mut vault) = setup_gain(vector[]);
-    env.scenario.next_tx(BOB);
-    vault.charge_performance_fees(&env.registry, &env.clock);
-
-    assert_eq!(vault.idle_assets(), 400_000);
-    assert_eq!(vault.total_assets(), 1_060_000);
-    assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
-    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
-    assert_eq!(
-        event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
-        vector[
-            events::performance_fee_charged_for_testing(
-                object::id(&vault),
-                0,
-                1_060_000,
-                START_MS + 30 * MS_PER_DAY,
-                1_060_000,
-                1_000_000,
-            ),
-        ],
-    );
     destroy(vault);
     env.teardown();
 }
@@ -5201,6 +5186,7 @@ fun performance_fee_succeeds_once_deployed_capital_returns() {
 fun performance_fee_one_millisecond_before_the_window_elapses_is_rejected() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     destroy(env.deposit(&mut vault, 1_000_000));
     env.owner_registers(&mut vault, SUBACCOUNT);
@@ -5223,6 +5209,7 @@ fun second_performance_fee_inside_the_same_window_is_rejected() {
 fun performance_fee_without_a_gain_is_rejected() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     destroy(env.deposit(&mut vault, 1_000_000));
     env.advance_to(30 * MS_PER_DAY);
@@ -5242,6 +5229,7 @@ fun performance_fee_with_no_shares_outstanding_is_rejected() {
 fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     config.instant_redemption_fee_bps = 100;
     let (mut env, mut vault) = setup_vault(config);
     let shares = env.deposit(&mut vault, 1_000_000);
@@ -5261,6 +5249,7 @@ fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding
 fun reopened_vault_starts_again_from_a_par_watermark() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     let shares = env.deposit(&mut vault, 1_000_000);
     env.owner_registers(&mut vault, SUBACCOUNT);
@@ -5297,6 +5286,7 @@ fun reopened_vault_starts_again_from_a_par_watermark() {
 fun sole_holder_cannot_carry_an_inflated_watermark_into_a_reopened_vault() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     let mut shares = env.deposit(&mut vault, 1_000_000);
     env.owner_registers(&mut vault, SUBACCOUNT);
@@ -5404,6 +5394,7 @@ fun gain_crystallized_at_a_zero_rate_is_not_charged_by_a_later_rate() {
 fun gain_too_small_for_a_fee_only_moves_the_watermark() {
     let mut config = config();
     config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     destroy(env.deposit(&mut vault, 1_000_000));
     env.owner_registers(&mut vault, SUBACCOUNT);
@@ -5737,7 +5728,7 @@ fun one_collector(addr: address): vector<Collector> {
 
 #[test]
 fun owner_updates_the_performance_fee_rate_with_one_event() {
-    let (mut env, mut vault) = setup_vault(config());
+    let (mut env, mut vault) = setup_vault(performance_config());
     let auth = env.owner_auth(&vault);
     vault.update_performance_fee(&env.registry, &auth, 300_000);
 
@@ -5757,7 +5748,7 @@ fun owner_updates_the_performance_fee_rate_with_one_event() {
 
 #[test]
 fun setting_the_same_performance_fee_rate_emits_nothing() {
-    let (mut env, mut vault) = setup_vault(config());
+    let (mut env, mut vault) = setup_vault(performance_config());
     let auth = env.owner_auth(&vault);
     vault.update_performance_fee(&env.registry, &auth, 200_000);
     assert_eq!(event::events_by_type<ConfigUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
@@ -5767,10 +5758,29 @@ fun setting_the_same_performance_fee_rate_emits_nothing() {
 
 #[test]
 fun performance_fee_rate_of_the_whole_gain_is_accepted() {
-    let (mut env, mut vault) = setup_vault(config());
+    let (mut env, mut vault) = setup_vault(performance_config());
     let auth = env.owner_auth(&vault);
     vault.update_performance_fee(&env.registry, &auth, 1_000_000);
     assert_eq!(vault.fee_state().performance_fee_rate(), 1_000_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ENoPerformanceFeeRecipients, location = fees)]
+fun performance_fee_rate_cannot_be_raised_from_zero_with_no_recipient() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee(&env.registry, &auth, 1);
+    abort
+}
+
+#[test]
+fun performance_fee_rate_is_raised_from_zero_once_a_recipient_is_set() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.update_performance_fee_collectors(&env.registry, &auth, one_collector(COLLECTOR));
+    vault.update_performance_fee(&env.registry, &auth, 200_000);
+    assert_eq!(vault.fee_state().performance_fee_rate(), 200_000);
     destroy(vault);
     env.teardown();
 }
@@ -5908,6 +5918,7 @@ fun replacing_either_recipient_list_with_itself_emits_nothing() {
     let mut config = config();
     config.fee_collectors = two_collectors();
     config.performance_fee_recipients = one_collector(COLLECTOR);
+    config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
     let auth = env.owner_auth(&vault);
     vault.update_fee_collectors(&env.registry, &auth, two_collectors());
@@ -6047,7 +6058,7 @@ fun registry_address_cannot_be_a_performance_fee_recipient() {
 
 #[test]
 fun fee_settings_change_while_paused() {
-    let (mut env, mut vault) = setup_vault(config());
+    let (mut env, mut vault) = setup_vault(performance_config());
     env.owner_pauses(&mut vault);
     let auth = env.owner_auth(&vault);
     vault.update_performance_fee(&env.registry, &auth, 300_000);
@@ -6102,11 +6113,19 @@ fun creation_keeps_both_fee_recipient_lists() {
     let mut config = config();
     config.fee_collectors = two_collectors();
     config.performance_fee_recipients = one_collector(COLLECTOR);
+    config.performance_fee_rate = 200_000;
     let (env, vault) = setup_vault(config);
     assert_eq!(*vault.fee_state().fee_collectors(), two_collectors());
     assert_eq!(*vault.fee_state().performance_fee_recipients(), one_collector(COLLECTOR));
     destroy(vault);
     env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::ENoPerformanceFeeRecipients, location = fees)]
+fun creation_rejects_a_performance_fee_with_no_recipient() {
+    let mut config = config();
+    config.performance_fee_rate = 200_000;
+    create_with(config);
 }
 
 #[test]
@@ -6156,6 +6175,7 @@ fun creation_rejects_the_registry_as_a_performance_fee_recipient() {
     let (mut env, treasury, metadata) = setup(DECIMALS);
     let mut config = config();
     config.performance_fee_recipients = one_collector(object::id_address(&env.registry));
+    config.performance_fee_rate = 200_000;
     let _vault = env.create(treasury, metadata, config);
     abort
 }

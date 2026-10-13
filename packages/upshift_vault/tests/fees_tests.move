@@ -106,14 +106,43 @@ fun state_starts_from_the_params_at_the_creation_time() {
 }
 
 #[test]
-fun params_accept_empty_lists_and_full_rates() {
-    let params = fees::new_params(10_000, 1_000_000, 10_000, 0, vector[], vector[]);
+fun params_accept_empty_lists_while_the_performance_rate_is_zero() {
+    let params = fees::new_params(10_000, 0, 10_000, 0, vector[], vector[]);
     let state = fees::new_state(params, PAR, 0);
     assert!(state.fee_collectors().is_empty());
     assert!(state.performance_fee_recipients().is_empty());
     assert_eq!(state.management_fee_bps(), 10_000);
-    assert_eq!(state.performance_fee_rate(), 1_000_000);
+    assert_eq!(state.performance_fee_rate(), 0);
     assert_eq!(state.instant_redemption_fee_bps(), 10_000);
+    destroy(state);
+}
+
+#[test]
+fun params_accept_the_full_performance_rate_with_a_recipient() {
+    let recipients = vector[fees::collector(@0xA, 1_000_000)];
+    let params = fees::new_params(0, 1_000_000, 0, 0, vector[], recipients);
+    let state = fees::new_state(params, PAR, 0);
+    assert_eq!(state.performance_fee_rate(), 1_000_000);
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::ENoPerformanceFeeRecipients, location = fees)]
+fun params_reject_a_performance_rate_with_no_recipient() {
+    // The smallest rate above zero already needs someone to pay.
+    fees::new_params(0, 1, 0, 0, vector[], vector[]);
+}
+
+#[test, expected_failure(abort_code = fees::ENoPerformanceFeeRecipients, location = fees)]
+fun performance_rate_cannot_be_raised_from_zero_with_no_recipient() {
+    let mut state = fees::new_state(fees::new_params(0, 0, 0, 0, vector[], vector[]), PAR, 0);
+    state.set_performance_fee_rate(1);
+    abort
+}
+
+#[test]
+fun performance_rate_of_zero_is_set_with_no_recipient() {
+    let mut state = fees::new_state(fees::new_params(0, 0, 0, 0, vector[], vector[]), PAR, 0);
+    assert!(!state.set_performance_fee_rate(0));
     destroy(state);
 }
 

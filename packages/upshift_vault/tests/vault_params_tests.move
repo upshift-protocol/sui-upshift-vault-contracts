@@ -13,7 +13,7 @@ fun params_return_each_creation_input() {
         50,
         2_592_000_000,
         vector[fees::collector(@0xF1, 1_000_000)],
-        vector[],
+        vector[fees::collector(@0xF2, 1_000_000)],
     );
     let params = vault_params::new(
         @0xA,

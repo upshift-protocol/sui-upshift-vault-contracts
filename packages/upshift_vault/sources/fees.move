@@ -5,8 +5,10 @@
 /// the performance rate and recipient percentages are millionths (1,000,000 = 100%).
 /// Fees round down, except the instant-redemption fee, which rounds up.
 ///
-/// Recipient lists may be empty only at creation. A replacement list must be
-/// nonempty and total 1,000,000; each Collector is valid by construction.
+/// Recipient lists may be empty only at creation, and the performance list only while the
+/// performance rate is zero: a fee with no one to pay would move the watermark for nothing.
+/// A replacement list must be nonempty and total 1,000,000; each Collector is valid by
+/// construction.
 module upshift_vault::fees;
 
 use upshift_vault::share_math;
@@ -42,6 +44,9 @@ const ENoSharesOutstanding: vector<u8> = b"No shares are outstanding";
 #[error(code = 10)]
 const EFeeShareTooLow: vector<u8> =
     b"Each performance-fee recipient must receive at least one unit";
+#[error(code = 11)]
+const ENoPerformanceFeeRecipients: vector<u8> =
+    b"A performance fee above zero needs at least one recipient";
 
 /// Recipient and proportional payout weight; percentages are measured in millionths.
 public struct Collector has copy, drop, store {
@@ -90,7 +95,8 @@ public fun collector(addr: address, pct: u64): Collector {
 
 /// Construct initial rates, watermark timing and fee recipient lists.
 /// A list may be empty until its first update; a nonempty list must total 1,000,000.
-/// Aborts for any rate above 100% or a watermark window above 365 days.
+/// Aborts for any rate above 100%, a watermark window above 365 days, or a performance rate
+/// above zero with no performance-fee recipients.
 public fun new_params(
     management_fee_bps: u64,
     performance_fee_rate: u64,
@@ -105,6 +111,7 @@ public fun new_params(
     assert!(watermark_window_ms <= MAX_WATERMARK_WINDOW_MS, EWatermarkWindowTooLong);
     if (!fee_collectors.is_empty()) validate_collectors(&fee_collectors);
     if (!performance_fee_recipients.is_empty()) validate_collectors(&performance_fee_recipients);
+    assert_performance_fee_payable(performance_fee_rate, &performance_fee_recipients);
     FeeParams {
         management_fee_bps,
         performance_fee_rate,
@@ -272,9 +279,10 @@ public(package) fun set_management_fee_bps(state: &mut FeeState, value: u64) {
     state.management_fee_bps = value;
 }
 
-/// Returns whether the rate changed.
+/// Returns whether the rate changed. Aborts for a rate above zero while no recipient is set.
 public(package) fun set_performance_fee_rate(state: &mut FeeState, value: u64): bool {
     assert_performance_fee_rate(value);
+    assert_performance_fee_payable(value, &state.performance_fee_recipients);
     let changed = state.performance_fee_rate != value;
     state.performance_fee_rate = value;
     changed
@@ -350,6 +358,11 @@ public fun performance_fee_recipients(state: &FeeState): &vector<Collector> {
 /// A performance fee above 100% would pay out more than the gain.
 fun assert_performance_fee_rate(rate: u64) {
     assert!(rate <= RATE_DENOMINATOR, ERateAboveFull);
+}
+
+/// A rate above zero with no recipient would let anyone crystallize a fee that pays no one.
+fun assert_performance_fee_payable(rate: u64, recipients: &vector<Collector>) {
+    assert!(rate == 0 || !recipients.is_empty(), ENoPerformanceFeeRecipients);
 }
 
 /// An instant-redemption fee above 100% would exceed the gross amount redeemed.
