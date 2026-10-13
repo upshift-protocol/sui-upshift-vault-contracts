@@ -106,13 +106,23 @@ public struct ManagementFeeCharged<phantom Asset, phantom Share> has copy, drop 
     total_supply: u64,
 }
 
+/// Emitted by a charge and by a deposit that settles the fee first. For a deposit, the
+/// totals are those after the fee and before the new shares.
 public struct PerformanceFeeCharged<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
+    /// Amount paid to the recipients; the remainder of the split stays with the holders.
     fee: u64,
     high_watermark: u128,
     charged_at_ms: u64,
     total_assets: u128,
     total_supply: u64,
+}
+
+/// A deposit into a vault with no shares outstanding put the high watermark back at par.
+public struct HighWatermarkReset<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    previous_high_watermark: u128,
+    high_watermark: u128,
 }
 
 public struct FeesCollected<phantom Asset, phantom Share> has copy, drop {
@@ -437,6 +447,18 @@ public(package) fun emit_performance_fee_charged<Asset, Share>(
     });
 }
 
+public(package) fun emit_high_watermark_reset<Asset, Share>(
+    vault_id: ID,
+    previous_high_watermark: u128,
+    high_watermark: u128,
+) {
+    event::emit(HighWatermarkReset<Asset, Share> {
+        vault_id,
+        previous_high_watermark,
+        high_watermark,
+    });
+}
+
 public(package) fun emit_fees_collected<Asset, Share>(
     vault_id: ID,
     paid: u64,
@@ -724,6 +746,15 @@ public fun management_fee_charged_for_testing<Asset, Share>(
     total_supply: u64,
 ): ManagementFeeCharged<Asset, Share> {
     ManagementFeeCharged { vault_id, fee, charged_at_ms, total_assets, total_supply }
+}
+
+#[test_only]
+public fun high_watermark_reset_for_testing<Asset, Share>(
+    vault_id: ID,
+    previous_high_watermark: u128,
+    high_watermark: u128,
+): HighWatermarkReset<Asset, Share> {
+    HighWatermarkReset { vault_id, previous_high_watermark, high_watermark }
 }
 
 #[test_only]

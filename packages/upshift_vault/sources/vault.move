@@ -1057,8 +1057,14 @@ public(package) fun deposit<Asset, Share>(
         assert!(vault.covers_collectable_fees(), EFeePoolExceedsAssets);
         // New holders enter at par, so their gains are measured from par. A watermark left by
         // earlier holders would keep performance fees off until the price passed it.
-        let par = share_math::share_price(0, 0, vault.decimals);
+        let (par, previous) = (
+            share_math::share_price(0, 0, vault.decimals),
+            vault.fee_state.high_watermark(),
+        );
         vault.fee_state.reset_high_watermark(par);
+        if (previous != par) {
+            events::emit_high_watermark_reset<Asset, Share>(vault.id.to_inner(), previous, par);
+        };
     };
     // Holders settle the fee on their gains so far; the depositor buys in after it.
     let payouts = vault.fee_state.settle_performance_fee(nav, supply, vault.decimals, now_ms);

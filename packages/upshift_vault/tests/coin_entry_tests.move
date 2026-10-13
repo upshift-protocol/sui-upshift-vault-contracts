@@ -24,6 +24,7 @@ use upshift_vault::{
         ConfigUpdated,
         Deposited,
         FeesCollected,
+        HighWatermarkReset,
         ManagementFeeCharged,
         OperatorDeposited,
         OperatorWithdrew,
@@ -813,6 +814,8 @@ fun first_deposit_mints_one_share_per_asset_unit() {
             ),
         ],
     );
+    // The watermark of a new vault is already at par, so nothing is reset.
+    assert_eq!(event::events_by_type<HighWatermarkReset<TEST_ASSET, TEST_SHARE>>().length(), 0);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -5496,6 +5499,10 @@ fun reopened_vault_starts_again_from_a_par_watermark() {
     destroy(env.deposit(&mut vault, 1_000_000));
     assert_eq!(vault.share_price(), PAR);
     assert_eq!(vault.fee_state().high_watermark(), PAR);
+    assert_eq!(
+        event::events_by_type<HighWatermarkReset<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::high_watermark_reset_for_testing(object::id(&vault), 1_060_000, PAR)],
+    );
     // The time of the last crystallization is kept.
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
 
