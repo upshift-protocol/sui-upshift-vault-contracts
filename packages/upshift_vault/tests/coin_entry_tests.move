@@ -1873,6 +1873,10 @@ fun expired_nomination_can_be_cancelled() {
     let auth = env.owner_auth(&vault);
     vault.cancel_owner_nomination(&env.registry, &auth);
     assert!(vault.roles().pending_owner().is_none());
+    assert_eq!(
+        event::events_by_type<OwnerNominationCancelled<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::owner_nomination_cancelled_for_testing(object::id(&vault), BOB)],
+    );
     destroy(vault);
     env.teardown();
 }
@@ -3219,6 +3223,18 @@ fun minimum_deposit_above_the_deposit_maximum_is_accepted_and_refuses_every_depo
     vault.set_min_deposit(&env.registry, &auth, 600_000);
     env.scenario.next_tx(ALICE);
     let _shares = env.deposit(&mut vault, 500_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxDeposit, location = vault)]
+fun deposit_at_a_minimum_above_the_deposit_maximum_exceeds_the_maximum() {
+    let (mut env, mut vault) = setup_vault(config());
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, 500_000, max);
+    let auth = env.owner_auth(&vault);
+    vault.set_min_deposit(&env.registry, &auth, 600_000);
+    env.scenario.next_tx(ALICE);
+    let _shares = env.deposit(&mut vault, 600_000);
     abort
 }
 
