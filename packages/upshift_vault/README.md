@@ -31,7 +31,7 @@ Coin and PAS shares use the same Vault, ledger, fee and withdrawal types. [Move.
 2. Call `share::create_share`. It shares the Currency and returns TreasuryCap and MetadataCap with zero supply.
 3. In a later transaction, get `Auth<Registry, VaultCreatorRole>` from `registry::auth`, build `VaultParams`, and call `coin_entry::create_vault_and_share`.
 
-Step 3 needs its own transaction, because a Currency shared in one transaction is not available to that transaction's later commands. Creation aborts if any share was minted in between.
+Step 3 needs its own transaction, because a Currency shared in one transaction is not available to that transaction's later commands. Creation aborts if any share was minted in between, for a regulated share currency, and for more than 18 decimals.
 
 Each share type has one vault, at an ID derived from the Registry ID and the share type. Coin shares transfer freely, so a Coin vault is permissionless and creation rejects allow-list inputs.
 
@@ -40,7 +40,9 @@ Each share type has one vault, at an ID derived from the Registry ID and the sha
 `coin_entry::deposit` and `coin_entry::redeem` take and return Coin values for the sender. The `_checked` variants also abort when the output is below the caller's minimum.
 
 - A deposit must be within `min_deposit` and `max_deposit_amount`, and keep total assets within `deposit_cap`. Shares are priced pro-rata, at par while none are outstanding. A deposit with no shares outstanding aborts while the collectable fees exceed the vault's assets.
+- While the price is above the high watermark, a deposit first settles the performance fee on the gains so far and pays it from idle capital. The new shares are priced after it, so a depositor does not pay for gains made before entering. The deposit aborts if idle capital, the deposit included, cannot pay that fee.
 - A redemption is capped on gross assets by `max_withdrawal_amount`, is paid from idle capital, and is unavailable while a withdrawal queue is attached.
+- `max_deposit_amount` and `max_withdrawal_amount` bound one call. A transaction that calls twice moves twice the cap.
 - The instant-redemption fee rounds up and stays in the vault as collectable fees.
 - Both abort while the vault is paused, and when they would mint or pay nothing.
 
@@ -48,11 +50,13 @@ Each share type has one vault, at an ID derived from the Registry ID and the sha
 
 The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. While it is attached, instant redemption is off and holders withdraw through requests.
 
-1. `coin_entry::request_withdrawal` escrows shares in a `WithdrawalRequest`. Share it in the same PTB with `withdrawal::share`.
-2. After the cooldown and before the request expires, `vault::finalize_withdrawal` burns the shares and sends assets at the current price, without a fee, to the payout's address balance. The request owner or its named finalizer may call it; anyone may when no finalizer is named. It aborts when the amount exceeds `max_withdrawal_amount` or idle capital at that moment, so a request sized at the cap can be refused after any price rise. The request stays pending.
-3. The request owner can take the shares back at any time with `coin_entry::cancel_withdrawal`.
+1. `coin_entry::request_withdrawal` escrows shares in a `WithdrawalRequest`. Share it in the same PTB with `withdrawal::share`. The request belongs to the sender of that transaction, and each `request_id` can be used once per owner. The payout must be an account address.
+2. After the cooldown and before the request expires, `vault::finalize_withdrawal` burns the shares and sends assets at the current price, without a fee, to the payout's address balance. It aborts when the amount exceeds `max_withdrawal_amount` or idle capital at that moment, so a request sized at the cap can be refused after any price rise. The request stays pending. `vault::finalize_withdrawal_checked` also aborts below a minimum payout.
+3. The request owner can take the shares back at any time with `coin_entry::cancel_withdrawal`. An expired request can only be cancelled; time spent paused counts toward its expiry.
 
-The Owner or an Operator can bring a request's eligibility forward to now with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`. The request's expiry, payout and finalizer do not change, and neither does who may finalize it. A request that names no finalizer can therefore be finalized by anyone as soon as it is expedited; name a finalizer to keep control of the timing.
+The request owner or its named finalizer may finalize; anyone may when no finalizer is named. One day after a request became eligible, anyone may finalize it, so that it cannot be kept as a standing option to leave at a chosen moment.
+
+The Owner or an Operator can bring a request's eligibility forward to now with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`. The request's expiry, payout and finalizer do not change. A request that names no finalizer can be finalized by anyone as soon as it is expedited; a named finalizer keeps the timing for one day.
 
 `vault::pause` blocks deposits, instant redemption, new requests and finalization. Cancellation stays available. Owner calls take an `Auth<Share, OwnerRole>` from `vault::auth`.
 
@@ -61,18 +65,19 @@ The Owner or an Operator can bring a request's eligibility forward to now with `
 The Owner registers capital destinations with `vault::register_subaccount`. Operator calls take an `Auth<Share, OperatorRole>` from `vault::auth`.
 
 - `vault::operator_withdraw` sends idle capital to a registered subaccount's address balance, and `vault::operator_deposit` returns it without naming a subaccount. Neither changes total assets, and both stay available while the vault is paused.
-- `vault::operator_update_aum` reports the value of the deployed capital, which moves the share price. A return above deployed AUM aborts, so a gain is reported before it is returned.
-- A report may move deployed AUM by at most the per-report bound, and reports within 24 hours share a cumulative bound that starts at +10% / -5%. The Owner sets them with `vault::set_aum_limits` and `vault::set_aum_cumulative_limits`. While the vault is paused, a report cannot raise deployed AUM.
+- `vault::operator_update_aum` reports the value of the deployed capital, which moves the share price. A return above deployed AUM aborts, so a gain is reported before it is returned. No value can be reported while deployed AUM is zero: capital is deployed first.
+- A report may move deployed AUM by at most the per-report bound. The reports of one 24-hour window also share a cumulative bound that starts at +10% / -5% of the deployed AUM the window opened at, moved by the capital deployed and returned since. The window is fixed, not rolling: it opens with a report and the next one opens with the first report 24 hours later. The Owner sets the bounds with `vault::set_aum_limits` and `vault::set_aum_cumulative_limits`. While the vault is paused, a report cannot raise deployed AUM.
 - The vault tracks total deployed AUM only. A subaccount can be deregistered while capital sent to it is still deployed, and that capital can still be returned.
 
 ### Fees
 
 Charging and collecting fees need no authorization, and stay available while the vault is paused.
 
-- `vault::charge_management_fee` charges the annual rate on current total assets for the whole time since the last charge, up to those total assets. The fee joins the collectable fees, which are deducted from total assets. Deposits, redemptions and AUM reports charge nothing, so call it after a report and before a deposit.
-- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. A fee that rounds to zero still moves the watermark. It does not charge the management fee first. A deposit into a vault with no shares outstanding puts the watermark back at par.
+- `vault::charge_management_fee` charges the annual rate on current total assets for the whole time since the last charge, up to those total assets. The fee joins the collectable fees, which are deducted from total assets. Time whose fee is below one unit is carried to the next charge. Deposits, redemptions and AUM reports charge nothing, so call it after a report and before a deposit.
+- `vault::charge_performance_fees` charges the gain above the high watermark once the watermark window has passed, and pays the recipients from idle capital at once. A fee that rounds to zero still moves the watermark. It does not charge the management fee first. The window limits this call only: a deposit settles the fee whenever one is owed. A deposit into a vault with no shares outstanding puts the watermark back at par.
+- A performance rate above zero needs at least one recipient, at creation and when the rate is set.
 - `vault::collect_fees` pays the collectable fees to the fee collectors. Idle capital is not reserved for it: it aborts while too little is idle.
-- The Owner changes the performance and instant-redemption rates and both recipient lists directly. A management-fee change is scheduled with `vault::schedule_management_fee_change` and applied with `vault::execute_management_fee_change` once the vault's timelock delay has passed; the time up to then is charged at the old rate.
+- The Owner changes the performance and instant-redemption rates and both recipient lists directly. A management-fee change is scheduled with `vault::schedule_management_fee_change` and applied with `vault::execute_management_fee_change` once the vault's timelock delay has passed; the time up to then is charged at the old rate. A change not applied within 14 days of that moment expires and is scheduled again.
 
 Fees are sent to the recipients' address balances.
 
@@ -80,9 +85,9 @@ Fees are sent to the recipients' address balances.
 
 The Owner changes these with an `Auth<Share, OwnerRole>`. They stay available while the vault is paused, and a call that changes nothing emits no event.
 
-- `vault::update_limits` sets `deposit_cap`, `max_deposit_amount` and `max_withdrawal_amount`. The two per-transaction caps must be at least 1, at creation too. A pending request is checked against the cap in force when it is finalized.
+- `vault::update_limits` sets `deposit_cap`, `max_deposit_amount` and `max_withdrawal_amount`. The two per-call caps must be at least 1, at creation too. A pending request is checked against the cap in force when it is finalized.
 - `vault::set_min_deposit` sets the minimum deposit.
-- `vault::set_cooldown` (up to 30 days, or 0) and `vault::set_fulfillment_window` (up to 90 days, or 0 for no expiry) apply to requests made afterwards.
+- `vault::set_cooldown` (up to 30 days, or 0) and `vault::set_fulfillment_window` (up to 90 days, or 0 for no expiry) apply to requests made afterwards. A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
 - `vault::update_metadata` changes the share's name, description and icon URL through the MetadataCap the vault holds. The symbol and the decimals are fixed.
 
 ## Roles and authorization
@@ -152,9 +157,11 @@ sequenceDiagram
 
 `Auth` records membership at issuance, so revoking a role does not invalidate a value already issued in that transaction.
 
+`auth` checks only the sender of the transaction. Keep role addresses for that purpose alone, and do not pass the vault or the Registry to another package in a transaction a role holder signs.
+
 ## Upgrade package
 
-Each published version carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes, vault creation and every vault operation that changes state check it, including cancellation; reads do not.
+Each published version carries a compatibility marker, `versioning::breaking_version!()`. The Registry stores the minimum marker that may run. Authorization, role changes, vault creation and every vault operation that changes state check it, including cancellation. So do the reads that apply the pricing rules: `vault::total_assets`, `vault::share_price` and the previews. Plain reads do not.
 
 Run the following commands from the repository root, using the intended client configuration:
 

@@ -407,7 +407,8 @@ public fun accept_owner<Asset, Share>(
 }
 
 /// Block deposits, instant redemptions, new requests and finalization.
-/// Cancellation, P2P transfers and authorized administration remain available.
+/// Cancellation, P2P transfers and authorized administration remain available, except that
+/// an AUM report cannot raise deployed AUM while paused.
 public fun pause<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,

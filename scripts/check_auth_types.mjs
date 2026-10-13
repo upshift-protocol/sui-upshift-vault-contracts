@@ -12,7 +12,10 @@ use upshift_vault::{
     fees::{Self, FeeParams},
     registry::{Self, Registry},
     roles::{Roles, OwnerRole, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
+    share_math,
+    vault::{Self, Vault},
     vault_params::{Self, VaultParams},
+    withdrawal::{Self, WithdrawalRequest},
 };
 public struct ScopeA has drop {}
 public struct ScopeB has drop {}
@@ -70,6 +73,27 @@ public struct StoredParams has store { params: VaultParams }
 `, "EC05001"],
   ["fee_params_cannot_be_stored", `#[allow(unused_field)]
 public struct StoredParams has store { params: FeeParams }
+`, "EC05001"],
+  ["price_read_takes_the_registry", `public fun price<A, S>(vault: &Vault<A, S>, registry: &Registry): u128 {
+    vault::share_price(vault, registry)
+}
+`, null],
+  ["price_math_is_package_only", `public fun price(): u128 { share_math::share_price(1, 1, 6) }
+`, "EC04001"],
+  ["fee_math_is_package_only", `public fun fee(): u64 { fees::management_fee(1, 1, 1) }
+`, "EC04001"],
+  ["allow_list_setter_is_package_only", `public fun allow<A, S>(
+    vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, OwnerRole>,
+) {
+    vault::set_allowed(vault, registry, proof, @0xB, true)
+}
+`, "EC04001"],
+  ["request_escrow_is_package_only", `public fun take<S>(request: WithdrawalRequest<S>): sui::balance::Balance<S> {
+    withdrawal::destroy(request)
+}
+`, "EC04001"],
+  ["request_cannot_be_stored", `#[allow(unused_field)]
+public struct Holder<phantom S> has key { id: UID, request: WithdrawalRequest<S> }
 `, "EC05001"],
 ];
 

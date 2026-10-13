@@ -27,13 +27,14 @@ Each successful check prints `PASS`. A failed assertion or command makes the scr
 
 ### check_auth_types.mjs
 
-Creates 15 temporary external-package cases, builds each with `sui move --warnings-are-errors build`, and checks either successful compilation or the expected compiler error code.
+Creates 21 temporary external-package cases, builds each with `sui move --warnings-are-errors build`, and checks either successful compilation or the expected compiler error code.
 
 - Public Registry authorization issuance and reading an Auth address compile.
 - External callers cannot access Registry's UID accessor/private fields or forge Auth through its constructor/private fields.
 - VaultCreator authorization and authorization with a different Scope cannot manage protocol roles.
 - Different Auth Scope/Role types cannot be substituted for one another; Auth cannot be copied or stored.
 - External packages can construct and return VaultParams using FeeParams, but cannot put either parameter type in a storable value.
+- A price read compiles with the Registry as an argument. The price and fee calculations, the allow-list setter and the request escrow are closed to external callers, and a WithdrawalRequest cannot be stored in another object.
 
 The temporary packages are removed afterward. This is a compiler-boundary check; runtime role membership is covered by Move unit tests and the Registry publish test.
 
@@ -66,15 +67,15 @@ The repository's source files are not edited by the upgrade test. Its replacemen
 Publishes the core package and three share templates on a disposable local network, using one template as the deposit asset. It verifies:
 
 - Vault creation in a transaction after `create_share`: both capabilities become the vault's children, and VaultCreated and RoleGranted are emitted.
-- A deposit at par and a full instant redemption, including the rounded-up fee left in the vault and the Deposited and Redeemed events.
+- A deposit at par and a full instant redemption, including the fee left in the vault and the Deposited and Redeemed events. A second redemption of 333,333 shows the fee rounding up.
 - Creation aborts with `ENonzeroShareSupply` for a share currency with supply already minted.
 - With the queue attached, instant redemption aborts and requests escrow shares. A third party finalizes a request to the payout's address balance, and the owner cancels another.
 - While the vault is paused, deposits and finalization abort.
 - The Operator deploys idle capital to a registered subaccount's address balance and reports a gain within the bound. The Owner deregisters the subaccount while the capital is out, and the Operator then returns it. A deployment to an unregistered address, a return above deployed AUM and a report above the bound all abort.
 - The Owner sets the fee recipients and the performance rate. An address with no role then collects the fee pool and charges the performance fee, and each recipient's address balance grows by its share. A recipient list naming the vault and a second charge on the same gain abort.
-- A scheduled management-fee change aborts before its delay has passed. Executing it charges the time so far at the old rate, and later charges use the new rate.
+- A scheduled management-fee change aborts before its delay has passed, and its event carries the expiry 14 days after the ready time. Executing it charges the time so far at the old rate, and later charges use the new rate.
 - The Owner grants the Operator role to a second address and revokes it. That address gets Operator authorization only in between.
-- The Owner changes the limits and the minimum deposit. A per-transaction cap of zero aborts, and so do deposits outside the new values.
+- The Owner changes the limits and the minimum deposit. A per-call cap of zero aborts, and so do deposits outside the new values.
 - With a cooldown set, a new request cannot be finalized until the Operator brings it forward. The Owner also updates the share's name, description and icon.
 - The Owner nominates a second address, which accepts. The previous Owner then gets no authorization.
 

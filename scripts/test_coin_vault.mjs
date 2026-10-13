@@ -17,7 +17,10 @@ const INSTANT_FEE_BPS = 50n;
 // 100% a year, so that a few seconds on the capital added for the fee steps charge whole units.
 const MANAGEMENT_FEE_BPS = 10_000n;
 const NEW_MANAGEMENT_FEE_BPS = 5_000n;
-const PERFORMANCE_FEE_RATE = 200_000n;
+// A performance rate above zero needs a recipient, so the vault starts at zero and the Owner
+// sets the recipient and then the rate.
+const PERFORMANCE_FEE_RATE = 0n;
+const MS_PER_DAY = 86_400_000n;
 // Long enough that the attempt right after scheduling is still early, short enough to wait out.
 const TIMELOCK_DELAY_MS = 10_000n;
 const MS_PER_YEAR = 31_536_000_000n;
@@ -134,7 +137,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
 
   const depositOf = (payment) => [
     "ptb", "--move-call", `${core}::coin_entry::deposit${types}`,
-    `@${vaultId}`, `@${registryId}`, `@${payment}`, "--assign", "shares",
+    `@${vaultId}`, `@${registryId}`, `@${payment}`, CLOCK, "--assign", "shares",
     "--transfer-objects", "[shares]", `@${sender}`,
     "--gas-budget", GAS_BUDGET, "--json",
   ];
@@ -170,7 +173,16 @@ async function verifyCoinVault({ client, reject, temporary }) {
   const drained = await vault();
   assert.equal(BigInt(drained.idle), fee);
   assert.equal(BigInt(drained.total_collectable_fees), fee);
-  console.log("PASS Coin instant redemption: shares burned, net assets paid, fee retained");
+  // 50 bps of 333,333 is 1,666.665: the fee is 1,667, not 1,666.
+  const oddShares = created(
+    await client(...depositOf(await mint(asset, 333_333n))), `0x2::coin::Coin<${share.type}>`,
+  ).objectId;
+  const [oddRedemption] = emitted(await client(...redeemOf(oddShares)), core, "Redeemed");
+  assert.equal(oddRedemption.gross_assets, "333333");
+  assert.equal(oddRedemption.fee, "1667");
+  assert.equal(oddRedemption.net_assets, "331666");
+  assert.equal(BigInt((await vault()).total_collectable_fees), fee + 1_667n);
+  console.log("PASS Coin instant redemption: shares burned, net assets paid, fee rounded up and retained");
 
   // Owner and Operator calls take authorization issued earlier in the same transaction.
   const withAuth = (role, name, ...args) => [
@@ -287,7 +299,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
     emitted(await asOwner("register_subaccount", `@${subaccount}`), core, "SubaccountRegistered"),
     [{ vault_id: vaultId, subaccount }],
   );
-  // Idle is 605,000: the unredeemed 600,000 and the 5,000 fee. Deploying leaves the price alone.
+  // Idle is 606,667: the unredeemed 600,000 and the 6,667 of fees. Deploying leaves the price alone.
   const deployed = await client(...deployOf(500_000n));
   assert.deepEqual(emitted(deployed, core, "OperatorWithdrew"), [{
     vault_id: vaultId, subaccount, assets: "500000",
@@ -303,7 +315,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
   assert(!deployed.objectChanges.some((change) => change.type === "created"));
   const [sent] = (await client("balance", subaccount))[0];
   assert.equal(sent.balance.addressBalance, "500000");
-  assert.equal(BigInt((await vault()).idle), 105_000n);
+  assert.equal(BigInt((await vault()).idle), 106_667n);
   console.log("PASS Deployment: the Operator sends idle capital to a registered subaccount");
 
   // A gain is returned only after it is reported, and a report is bounded at +10%.
@@ -327,7 +339,7 @@ async function verifyCoinVault({ client, reject, temporary }) {
     deployed_aum: "0", total_assets: "650000", total_supply: "600000",
   }]);
   const recalled = await vault();
-  assert.equal(BigInt(recalled.idle), 655_000n);
+  assert.equal(BigInt(recalled.idle), 656_667n);
   assert.equal(BigInt(recalled.deployed_aum), 0n);
   console.log("PASS Capital return: the Owner deregisters the subaccount, then the Operator returns the capital");
 
@@ -389,17 +401,17 @@ async function verifyCoinVault({ client, reject, temporary }) {
     "--type-args", asset.type, share.type, "--args", vaultId, registryId, ...args,
     "--sender", outsider, "--gas-budget", GAS_BUDGET,
   ];
-  // The pool holds the 5,000 instant fee. The two large shares round down to 1,666 and 3,333,
+  // The pool holds 6,667 of instant fees. The two large shares round down to 2,222 and 4,444,
   // the one-millionth share rounds to nothing, and one unit stays in the pool.
   const collected = await client(...outsiderCall("collect_fees"));
   assert.equal(collected.transaction.data.sender, outsider);
   assert.deepEqual(emitted(collected, core, "FeesCollected"), [{
-    vault_id: vaultId, paid: "4999", remaining: "1",
+    vault_id: vaultId, paid: "6666", remaining: "1",
     total_assets: "650000", total_supply: "600000",
   }]);
-  assert.deepEqual(assetReceipts(collected), [[collector, "1666"], [otherCollector, "3333"]]);
-  assert.equal(await addressBalance(collector), "1666");
-  assert.equal(await addressBalance(otherCollector), "3333");
+  assert.deepEqual(assetReceipts(collected), [[collector, "2222"], [otherCollector, "4444"]]);
+  assert.equal(await addressBalance(collector), "2222");
+  assert.equal(await addressBalance(otherCollector), "4444");
   assert.equal(BigInt((await vault()).idle), 650_001n);
   console.log("PASS Fee collection: anyone pays the pool to the collectors' address balances");
 
@@ -437,6 +449,8 @@ async function verifyCoinVault({ client, reject, temporary }) {
     await client(...scheduleOf(NEW_MANAGEMENT_FEE_BPS)), "ChangeScheduled",
   );
   assert.equal(scheduled.value, String(NEW_MANAGEMENT_FEE_BPS));
+  // The change stays executable for 14 days from its ready time.
+  assert.equal(BigInt(scheduled.expires_at_ms), BigInt(scheduled.ready_at_ms) + 14n * MS_PER_DAY);
   await reject("timelock::ENotReady", ...executeCall);
   // Wait for the network clock to pass the ready time, with a margin for its granularity.
   await delay(Math.max(0, Number(scheduled.ready_at_ms) - Date.now()) + 3_000);
