@@ -5,7 +5,7 @@ module upshift_vault_specs::fees_specs;
 use upshift_vault::fees::{Self, Collector, FeeState};
 
 #[mode(spec), ext(spec_only)]
-use prover::prover::{asserts, clone, ensures};
+use prover::prover::{asserts, clone, ensures, forall};
 
 #[mode(spec), ext(spec_only)]
 const BPS_DENOMINATOR: u64 = 10_000;
@@ -138,6 +138,50 @@ fun management_fee_spec(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64
     let fee = fees::management_fee(total_assets, rate_bps, elapsed_ms);
     ensures(fee.to_int() == rounded_down);
     fee
+}
+
+/// The share of a collector, in millionths.
+#[mode(spec), ext(spec_only, pure)]
+fun collector_pct(collector: &Collector): u64 {
+    collector.pct()
+}
+
+/// Whether payout `k`, when there is one, is at most the amount times that collector's share:
+/// payouts[k] * 1,000,000 <= amount * share.
+#[mode(spec), ext(spec_only, pure)]
+fun is_bounded_payout(
+    k: u64,
+    amount: u64,
+    collectors: &vector<Collector>,
+    payouts: &vector<u64>,
+): bool {
+    k >= payouts.length() || k >= collectors.length() ||
+    (payouts[k] as u128) * (RATE_DENOMINATOR as u128) <=
+    (amount as u128) * (collectors[k].pct() as u128)
+}
+
+/// Holds before every step of the loop in split_fee: one payout for each collector read so
+/// far, each within its bound.
+#[mode(spec), ext(spec_only(loop_inv(target = upshift_vault::fees::split_fee)), pure)]
+fun split_fee_loop_inv(
+    amount: u64,
+    collectors: &vector<Collector>,
+    r: &vector<u64>,
+    i: u64,
+    stop: u64,
+): bool {
+    i <= stop && stop == collectors.length() && r.length() == i &&
+    forall!<u64>(|k| is_bounded_payout(*k, amount, collectors, r))
+}
+
+/// A split pays one amount for each collector, each at most the amount times that
+/// collector's share.
+#[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::fees::split_fee))]
+fun split_fee_spec(amount: u64, collectors: &vector<Collector>): vector<u64> {
+    let payouts = fees::split_fee(amount, collectors);
+    ensures(payouts.length() == collectors.length());
+    ensures(forall!<u64>(|k| is_bounded_payout(*k, amount, collectors, &payouts)));
+    payouts
 }
 
 // === State changes ===
