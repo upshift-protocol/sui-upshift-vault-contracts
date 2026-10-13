@@ -2607,6 +2607,11 @@ fun anyone_finalizes_when_no_finalizer_is_named_and_the_payout_address_is_paid()
             ),
         ],
     );
+    // The assets reach the payout address, not the request owner or the caller.
+    env.scenario.next_tx(BOB);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(PAYOUT), 1_000_000);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(ALICE), 0);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
     destroy(vault);
     env.teardown();
 }
@@ -3769,6 +3774,10 @@ fun deployment_moves_idle_capital_into_deployed_aum() {
             ),
         ],
     );
+    // The capital reaches the subaccount, not the Operator.
+    env.scenario.next_tx(ALICE);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(SUBACCOUNT), 600_000);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(OPERATOR), 0);
     destroy(shares);
     destroy(vault);
     env.teardown();
@@ -4552,6 +4561,11 @@ fun collection_splits_the_pool_and_leaves_the_dust_without_moving_nav() {
         event::events_by_type<FeesCollected<TEST_ASSET, TEST_SHARE>>(),
         vector[events::fees_collected_for_testing(object::id(&vault), 4_999, 1, 500_000, 500_000)],
     );
+    // Each collector is paid its own share; the caller gets nothing.
+    env.scenario.next_tx(BOB);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(COLLECTOR), 1_666);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(OTHER_COLLECTOR), 3_333);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
     destroy(vault);
     env.teardown();
 }
@@ -4724,6 +4738,11 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
             ),
         ],
     );
+    // Each recipient is paid its own share; the caller gets nothing.
+    env.scenario.next_tx(BOB);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(COLLECTOR), 3_999);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(OTHER_COLLECTOR), 8_000);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
     destroy(vault);
     env.teardown();
 }
