@@ -6655,3 +6655,310 @@ fun deposit_into_an_empty_vault_that_lost_the_capital_behind_its_fees_is_rejecte
     let _shares = env.deposit(&mut vault, 1_000_000);
     abort
 }
+
+// === Ledger invariants under random operations ===
+
+/// Deterministic pseudo-random numbers, so that a failing walk can be replayed.
+fun next_random(seed: &mut u64): u64 {
+    let x = ((*seed as u128) * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF;
+    *seed = x as u64;
+    (x >> 33) as u64
+}
+
+/// Random walk over deposit, exit, queue, capital movement, reports and fees.
+/// Every step is guarded so that it should not abort; the invariants are checked after each.
+fun walk(seed0: u64, steps: u64, queue: bool, instant_fee_bps: u64) {
+    let mut config = config();
+    config.instant_redemption_fee_bps = instant_fee_bps;
+    config.fee_collectors = one_collector(COLLECTOR);
+    config.performance_fee_recipients = one_collector(OTHER_COLLECTOR);
+    config.performance_fee_rate = 200_000;
+    config.watermark_window_ms = MS_PER_DAY;
+    config.cooldown_ms = 0;
+    config.fulfillment_window_ms = 0;
+    let (mut env, mut vault) = setup_vault(config);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    if (queue) env.owner_attaches_queue(&mut vault);
+
+    let actors = vector[ALICE, BOB];
+    let mut wallets = vector[
+        coin::zero<TEST_SHARE>(env.scenario.ctx()),
+        coin::zero<TEST_SHARE>(env.scenario.ctx()),
+    ];
+    let mut requests = vector<WithdrawalRequest<TEST_SHARE>>[];
+    let mut request_owners = vector<u64>[];
+    let (mut seed, mut next_request_id, mut now, mut i) = (seed0, 0, 0, 0);
+    // Money that entered and left the ledger, to compare with idle at the end.
+    let (mut money_in, mut money_out) = (0u128, 0u128);
+
+    while (i < steps) {
+        let op = next_random(&mut seed) % 10;
+        let who = next_random(&mut seed) % 2;
+        let (a0, s0) = (vault.total_assets(&env.registry), vault.total_supply());
+        let idle0 = vault.idle_assets();
+        let gross0 = (idle0 as u128) + (vault.deployed_aum() as u128);
+        let covered0 = (vault.total_collectable_fees() as u128) <= gross0;
+        let mut holder_step = false;
+        let mut lowering_report = false;
+        // Performance fee that a deposit settled before minting.
+        let mut settled = 0;
+
+        if (op == 0 || op == 1) {
+            let amount = 1 + next_random(&mut seed) % 10_000_000;
+            let priced = if (s0 == 0) covered0 else a0 > 0;
+            // The fee a deposit settles first is paid from idle capital, the deposit included.
+            let due = if (priced) {
+                vault.fee_state().performance_fee_due(a0, s0, DECIMALS).fold!(0, |sum, x| sum + x)
+            } else 0;
+            let funded = (idle0 as u128) + (amount as u128) >= (due as u128);
+            if (priced && funded && vault.preview_deposit(&env.registry, amount) > 0) {
+                env.scenario.next_tx(actors[who]);
+                let minted = env.deposit(&mut vault, amount);
+                assert_eq!(vault.idle_assets(), idle0 + amount - due);
+                // What was just minted is never worth more than what was paid.
+                let (value, _) = vault.preview_redemption(&env.registry, minted.value(), false);
+                assert!(value <= amount);
+                wallets.borrow_mut(who).join(minted);
+                money_in = money_in + (amount as u128);
+                money_out = money_out + (due as u128);
+                settled = due;
+                holder_step = true;
+            };
+        } else if (op == 2) {
+            let held = wallets[who].value();
+            if (held > 0 && a0 > 0) {
+                let part = 1 + next_random(&mut seed) % held;
+                if (!queue) {
+                    let (_, net) = vault.preview_redemption(&env.registry, part, true);
+                    if (net > 0 && net <= idle0) {
+                        env.scenario.next_tx(actors[who]);
+                        let piece = wallets.borrow_mut(who).split(part, env.scenario.ctx());
+                        let out = env.redeem(&mut vault, piece);
+                        assert_eq!(out.value(), net);
+                        money_out = money_out + (net as u128);
+                        destroy(out);
+                        holder_step = true;
+                    };
+                } else {
+                    env.scenario.next_tx(actors[who]);
+                    let piece = wallets.borrow_mut(who).split(part, env.scenario.ctx());
+                    let request = env.request_to(
+                        &mut vault,
+                        piece,
+                        next_request_id,
+                        actors[who],
+                        option::none(),
+                    );
+                    next_request_id = next_request_id + 1;
+                    requests.push_back(request);
+                    request_owners.push_back(who);
+                };
+            };
+        } else if (op == 3) {
+            if (!requests.is_empty()) {
+                let k = next_random(&mut seed) % requests.length();
+                let request = requests.swap_remove(k);
+                let owner = request_owners.swap_remove(k);
+                let gross = if (a0 > 0) {
+                    let (gross, _) = vault.preview_redemption(
+                        &env.registry,
+                        request.shares(),
+                        false,
+                    );
+                    gross
+                } else 0;
+                if (next_random(&mut seed) % 3 == 0 || gross == 0 || gross > idle0) {
+                    env.scenario.next_tx(actors[owner]);
+                    let back = env.cancel(&mut vault, request);
+                    wallets.borrow_mut(owner).join(back);
+                } else {
+                    env.scenario.next_tx(BOB);
+                    env.finalize(&mut vault, request);
+                    assert_eq!(vault.idle_assets(), idle0 - gross);
+                    money_out = money_out + (gross as u128);
+                    holder_step = true;
+                };
+            };
+        } else if (op == 4) {
+            if (idle0 > 0) {
+                let amount = 1 + next_random(&mut seed) % idle0;
+                env.operator_deploys(&mut vault, SUBACCOUNT, amount);
+                money_out = money_out + (amount as u128);
+            };
+        } else if (op == 5) {
+            let deployed = vault.deployed_aum();
+            if (deployed > 0) {
+                let amount = 1 + next_random(&mut seed) % deployed;
+                env.operator_returns(&mut vault, amount);
+                money_in = money_in + (amount as u128);
+            };
+        } else if (op == 6) {
+            let deployed = vault.deployed_aum();
+            if (deployed > 0) {
+                let owner = env.owner_auth(&vault);
+                vault.set_aum_cumulative_limits(&env.registry, &owner, 10_000, 10_000);
+                let up = next_random(&mut seed) % 3 != 0;
+                let bound = if (up) deployed / 10 else deployed / 20;
+                let delta = next_random(&mut seed) % (bound + 1);
+                let reported = if (up) deployed + delta else deployed - delta;
+                lowering_report = !up;
+                env.operator_reports(&mut vault, reported);
+            };
+        } else if (op == 7) {
+            now = now + next_random(&mut seed) % (10 * MS_PER_DAY);
+            env.advance_to(now);
+            env.scenario.next_tx(BOB);
+            vault.charge_management_fee(&env.registry, &env.clock);
+        } else if (op == 8) {
+            let state = vault.fee_state();
+            let elapsed = env.clock.timestamp_ms() - state.watermark_updated_ms();
+            if (s0 > 0 && a0 > 0 && elapsed >= state.watermark_window_ms()) {
+                let watermark = state.high_watermark();
+                if (vault.share_price(&env.registry) > watermark) {
+                    let fee = fees::performance_fee(
+                        a0,
+                        s0,
+                        watermark,
+                        DECIMALS,
+                        state.performance_fee_rate(),
+                    );
+                    if (fee <= idle0) {
+                        env.scenario.next_tx(BOB);
+                        vault.charge_performance_fees(&env.registry, &env.clock);
+                        assert_eq!(vault.idle_assets(), idle0 - fee);
+                        assert!(vault.fee_state().high_watermark() > watermark);
+                        money_out = money_out + (fee as u128);
+                    };
+                };
+            };
+        } else {
+            let pool = vault.total_collectable_fees();
+            if (pool > 0 && pool <= idle0) {
+                env.scenario.next_tx(BOB);
+                vault.collect_fees(&env.registry);
+                assert_eq!(vault.total_collectable_fees(), 0);
+                assert_eq!(vault.total_assets(&env.registry), a0);
+                money_out = money_out + (pool as u128);
+            };
+        };
+
+        // --- invariants ---
+        let (idle, deployed, pool) = (
+            vault.idle_assets() as u128,
+            vault.deployed_aum() as u128,
+            vault.total_collectable_fees() as u128,
+        );
+        let (a1, s1) = (vault.total_assets(&env.registry), vault.total_supply());
+        // NAV = max(0, idle + deployed - pool)
+        assert_eq!(a1, if (idle + deployed >= pool) idle + deployed - pool else 0);
+        // idle is exactly the money that entered minus the money that left
+        assert_eq!(idle, money_in - money_out);
+        // escrow and supply
+        let mut escrowed = 0;
+        requests.do_ref!(|request| escrowed = escrowed + request.shares());
+        assert_eq!(vault.pending_shares(), escrowed);
+        assert_eq!(vault.pending_requests(), requests.length());
+        assert_eq!(s1, wallets[0].value() + wallets[1].value() + escrowed);
+        // A deposit, redemption or finalization never lowers the price for the others, once
+        // the fee that a deposit settled for them is set aside.
+        if (holder_step && s0 > 0 && s1 > 0) {
+            assert!(a1 * (s0 as u128) >= (a0 - (settled as u128)) * (s1 as u128));
+        };
+        // only a lowering report can leave the pool above the assets
+        if (covered0 && !lowering_report) assert!(pool <= idle + deployed);
+        i = i + 1;
+    };
+
+    // Wind down: cancel every request, return all deployed capital, everyone leaves.
+    while (!requests.is_empty()) {
+        let request = requests.pop_back();
+        let owner = request_owners.pop_back();
+        env.scenario.next_tx(actors[owner]);
+        let back = env.cancel(&mut vault, request);
+        wallets.borrow_mut(owner).join(back);
+    };
+    requests.destroy_empty();
+    if (queue) env.owner_detaches_queue(&mut vault);
+    let deployed = vault.deployed_aum();
+    if (deployed > 0) env.operator_returns(&mut vault, deployed);
+    let mut who = 0;
+    while (who < 2) {
+        let wallet = wallets.pop_back();
+        if (wallet.value() > 0 && vault.total_assets(&env.registry) > 0) {
+            let (_, net) = vault.preview_redemption(&env.registry, wallet.value(), true);
+            if (net > 0) {
+                env.scenario.next_tx(actors[1 - who]);
+                destroy(env.redeem(&mut vault, wallet));
+            } else destroy(wallet);
+        } else destroy(wallet);
+        who = who + 1;
+    };
+    wallets.destroy_empty();
+    // With every share burned, what is left in idle is exactly the fee pool.
+    if (vault.total_supply() == 0) {
+        assert_eq!(vault.total_assets(&env.registry), 0);
+        assert_eq!(vault.idle_assets(), vault.total_collectable_fees());
+    };
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun walk_seed_1() {
+    walk(1, 600, false, 0);
+}
+
+#[test]
+fun walk_seed_2() {
+    walk(2, 600, false, 0);
+}
+
+#[test]
+fun walk_seed_3() {
+    walk(3, 600, false, 0);
+}
+
+#[test]
+fun walk_seed_11() {
+    walk(11, 600, false, 37);
+}
+
+#[test]
+fun walk_seed_12() {
+    walk(12, 600, false, 3333);
+}
+
+#[test]
+fun walk_seed_13() {
+    walk(13, 600, false, 1);
+}
+
+#[test]
+fun walk_seed_21() {
+    walk(21, 600, true, 0);
+}
+
+#[test]
+fun walk_seed_22() {
+    walk(22, 600, true, 50);
+}
+
+#[test]
+fun walk_seed_23() {
+    walk(23, 600, true, 0);
+}
+
+#[test]
+fun walk_seed_31() {
+    walk(31, 600, false, 10000);
+}
+
+#[test]
+fun walk_seed_32() {
+    walk(32, 600, true, 0);
+}
+
+#[test]
+fun walk_seed_33() {
+    walk(33, 600, false, 500);
+}
