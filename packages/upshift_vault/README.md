@@ -32,6 +32,31 @@ flowchart TB
     idle -- "fees" --> recipients
 ```
 
+## Ledger: what each call changes
+
+- **Idle capital**: assets held in the vault. Every payout comes from it.
+- **Deployed AUM**: the value of the capital sent to subaccounts, as an Operator last reported it.
+- **Collectable fees**: management and instant-redemption fees charged and awaiting collection.
+- **Total assets**: idle capital + deployed AUM − collectable fees, never below zero.
+- **Share price**: total assets divided by the shares outstanding, escrowed shares included. Par while none are outstanding.
+
+| Call | Caller | Idle capital | Deployed AUM | Collectable fees | Share price |
+|---|---|---|---|---|---|
+| Deposit | anyone | + assets | | | unchanged |
+| Instant redemption | holder | − net payout | | + fee | unchanged |
+| Finalize | see [Queued withdrawals](#queued-withdrawals) | − payout | | | unchanged |
+| `operator_withdraw` | Operator | − amount | + amount | | unchanged |
+| `operator_deposit` | Operator | + amount | − amount | | unchanged |
+| `operator_update_aum` | Operator | | = reported value | | moves with the report |
+| `charge_management_fee` | anyone | | | + fee | falls by the fee |
+| `charge_performance_fees` | anyone | − fee | | | falls by the fee |
+| `collect_fees` | anyone | − collected | | − collected | unchanged |
+
+- A deposit made while the price is above the high watermark first settles the performance fee, as `charge_performance_fees` does.
+- Conversions round in the vault's favor, so "unchanged" means never lower for the other holders.
+- A request and a cancellation move shares only.
+- Collectable fees are not set aside inside idle capital. Fee payouts, redemptions and finalizations draw on the same idle capital, in the order they are called.
+
 ## User flow: from deposit to withdrawal
 
 The Owner decides whether a withdrawal queue is attached.
@@ -52,13 +77,13 @@ flowchart TD
     cancel --> hold
 ```
 
-| Step | Call |
-|---|---|
-| Deposit | `coin_entry::deposit` |
-| Instant redemption | `coin_entry::redeem` |
-| Withdrawal request | `coin_entry::request_withdrawal` |
-| Finalize | `vault::finalize_withdrawal` |
-| Cancel | `coin_entry::cancel_withdrawal` |
+| Step | Call | Takes | Returns |
+|---|---|---|---|
+| Deposit | `coin_entry::deposit` | asset Coin | share Coin |
+| Instant redemption | `coin_entry::redeem` | share Coin | asset Coin, net of the fee |
+| Withdrawal request | `coin_entry::request_withdrawal` | share Coin, request ID, payout address, optional finalizer | the request, to share in the same PTB |
+| Finalize | `vault::finalize_withdrawal` | the request | nothing: the assets go to the payout's address balance |
+| Cancel | `coin_entry::cancel_withdrawal` | the request | share Coin |
 
 ## Withdrawal request lifecycle
 
@@ -110,7 +135,24 @@ Creation aborts for shares already minted, a regulated share currency and more t
 
 ### Capital and AUM reports
 
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    actor Op as Operator
+    participant V as Vault
+    participant S as Subaccount
+
+    O->>V: register_subaccount
+    Op->>V: operator_withdraw
+    V->>S: idle capital, to the address balance
+    Op->>V: operator_update_aum
+    S-->>Op: capital, sent back as a Coin
+    Op->>V: operator_deposit
+```
+
 - Capital goes only to subaccounts the Owner registered. A return cannot exceed deployed AUM, so a gain is reported first.
+- The vault cannot pull capital back. Whoever controls the subaccount sends it to an Operator, who returns it with `operator_deposit`. A return names no subaccount.
+- A subaccount can be deregistered while capital is out. That capital stays in deployed AUM and can still be returned.
 - No value can be reported while deployed AUM is zero.
 - A report is bounded twice: per report, and per fixed 24-hour window (+10% / -5% by default of the deployed AUM at its start, adjusted for capital moved since).
 - While paused, a report cannot raise deployed AUM. Capital movements stay available.
