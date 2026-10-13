@@ -217,6 +217,13 @@ public(package) fun split_fee(amount: u64, collectors: &vector<Collector>): vect
     collectors.map_ref!(|collector| amount.mul_div(collector.pct, RATE_DENOMINATOR))
 }
 
+/// Add up the payouts of a split. Aborts if the total does not fit u64.
+public(package) fun total(payouts: &vector<u64>): u64 {
+    let mut total = 0;
+    payouts.do_ref!(|payout| total = total + *payout);
+    total
+}
+
 /// Split a performance fee like split_fee; the remainder stays with the vault's holders.
 /// A fee of zero pays no one. Aborts if a fee leaves any recipient's payout at zero.
 public(package) fun split_performance_fee(

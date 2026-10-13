@@ -34,6 +34,7 @@ use fun dof::borrow_mut as UID.borrow_mut;
 #[test_only]
 use fun dof::exists_with_type as UID.exists_with_type;
 use fun fees::contains_address as vector.contains_address;
+use fun fees::total as vector.total;
 use fun may_finalize as WithdrawalRequest.may_finalize;
 use fun timelock::cancel as UID.cancel_change;
 use fun timelock::execute as UID.execute_change;
@@ -717,7 +718,7 @@ public fun charge_performance_fees<Asset, Share>(
     let recipients = *vault.fee_state.performance_fee_recipients();
     // The remainder of the split stays in idle, with the vault's holders.
     let payouts = fees::split_performance_fee(fee, &recipients);
-    let paid = payouts.fold!(0, |sum, payout| sum + payout);
+    let paid = payouts.total();
     assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
 
     vault.pay_from_idle(recipients, payouts);
@@ -739,7 +740,7 @@ public fun collect_fees<Asset, Share>(vault: &mut Vault<Asset, Share>, registry:
     let collectors = *vault.fee_state.fee_collectors();
     assert!(!collectors.is_empty(), ENoFeeCollectors);
     let payouts = fees::split_fee(vault.total_collectable_fees, &collectors);
-    let paid = payouts.fold!(0, |sum, payout| sum + payout);
+    let paid = payouts.total();
     if (paid == 0) return;
     assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
 
