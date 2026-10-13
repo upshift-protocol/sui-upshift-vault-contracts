@@ -65,7 +65,7 @@ public struct ProtocolAdminRole has drop {}
 public struct VaultCreatorRole has drop {}
 /// Role for configuring and administering a vault; held by exactly one address.
 public struct OwnerRole has drop {}
-/// Role for moving vault capital and reporting deployed AUM.
+/// Role for moving vault capital, reporting deployed AUM and expediting withdrawal requests.
 public struct OperatorRole has drop {}
 
 /// Create role state with one vault Owner, or no Owner for protocol scope.

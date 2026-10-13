@@ -3,7 +3,7 @@
 /// Intended Scope and Role combinations:
 /// ├── Share: the vault's unique share type
 /// │   ├── OwnerRole: vault configuration and administration
-/// │   └── OperatorRole: capital movements and deployed-AUM reporting
+/// │   └── OperatorRole: capital movements, deployed-AUM reporting and request expedition
 /// └── Registry: protocol scope
 ///     ├── ProtocolAdminRole: protocol role management
 ///     └── VaultCreatorRole: vault creation

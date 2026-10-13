@@ -917,7 +917,7 @@ public fun update_performance_fee_collectors<Asset, Share>(
     };
 }
 
-// === User flows ===
+// === Withdrawal expedition ===
 
 /// Bring a pending request's eligibility forward to now, so that it can be finalized at once.
 /// Expiry, payout and finalizer stay as they are, and so does who may finalize.
@@ -942,6 +942,8 @@ public fun operator_expedite_withdrawal<Asset, Share>(
 ) {
     vault.expedite(registry, request, clock);
 }
+
+// === User flows ===
 
 /// Burn escrow, consume the request and send the current gross payout without a fee.
 /// Aborts if paused, outside the request window, unauthorized or underfunded.

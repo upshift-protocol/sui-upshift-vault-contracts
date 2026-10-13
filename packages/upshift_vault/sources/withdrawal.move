@@ -6,7 +6,7 @@
 /// The key is claimed once and stays claimed after the request is destroyed,
 /// so an owner can never reuse a request ID within a vault.
 ///
-/// The vault authorizes creation, finalization and cancellation, and checks
+/// The vault authorizes creation, expedition, finalization and cancellation, and checks
 /// amounts, addresses and limits; this module only stamps and stores them.
 module upshift_vault::withdrawal;
 

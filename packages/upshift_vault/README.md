@@ -52,7 +52,7 @@ The Owner attaches a withdrawal queue with `vault::attach_withdrawal_queue`. Whi
 2. After the cooldown and before the request expires, `vault::finalize_withdrawal` burns the shares and sends assets at the current price, without a fee, to the payout's address balance. The request owner or its named finalizer may call it; anyone may when no finalizer is named. It aborts when the amount exceeds `max_withdrawal_amount` or idle capital at that moment, so a request sized at the cap can be refused after any price rise. The request stays pending.
 3. The request owner can take the shares back at any time with `coin_entry::cancel_withdrawal`.
 
-The Owner or an Operator can bring a request's eligibility forward to now with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`. The request's expiry, payout and finalizer do not change, and neither does who may finalize it.
+The Owner or an Operator can bring a request's eligibility forward to now with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`. The request's expiry, payout and finalizer do not change, and neither does who may finalize it. A request that names no finalizer can therefore be finalized by anyone as soon as it is expedited; name a finalizer to keep control of the timing.
 
 `vault::pause` blocks deposits, instant redemption, new requests and finalization. Cancellation stays available. Owner calls take an `Auth<Share, OwnerRole>` from `vault::auth`.
 
@@ -92,7 +92,7 @@ The Owner changes these with an `Auth<Share, OwnerRole>`. They stay available wh
 | ProtocolAdminRole | Registry | Manage protocol-role assignments. Package upgrades separately require possession of UpgradeCap. |
 | VaultCreatorRole | Registry | Create vaults. |
 | OwnerRole | Vault's unique Share type | Configure the vault and manage Operators. |
-| OperatorRole | Vault's unique Share type | Move capital and report AUM. |
+| OperatorRole | Vault's unique Share type | Move capital, report AUM and expedite withdrawal requests. |
 
 Arrows show who assigns each role. Creating a vault sets its Owner and initial Operators.
 
