@@ -46,6 +46,8 @@ const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
 /// The delay has no setter, so a value that cannot be waited out would fix the rate for good.
 const MAX_TIMELOCK_DELAY_MS: u64 = 2_592_000_000; // 30 days
+/// Largest decimals of a share and its asset; share_math prices nothing above it.
+const MAX_DECIMALS: u8 = 18;
 /// How long after eligibility only the request owner and its named finalizer may finalize.
 const FINALIZER_EXCLUSIVE_MS: u64 = 86_400_000; // 1 day
 /// Action name carried by the events of a timelocked management-fee change.
@@ -124,6 +126,12 @@ const EZeroTransactionLimit: vector<u8> =
     b"Per-transaction deposit and withdrawal limits must be at least 1";
 #[error(code = 33)]
 const EWrongVault: vector<u8> = b"Withdrawal request belongs to another vault";
+#[error(code = 34)]
+const ERegulatedShare: vector<u8> = b"Share currency must not be regulated";
+#[error(code = 35)]
+const EInvalidOwner: vector<u8> = b"Owner must not be the vault or Registry address";
+#[error(code = 36)]
+const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed 18";
 
 // === Types ===
 
@@ -180,7 +188,8 @@ public struct Vault<phantom Asset, phantom Share> has key {
 // === Creation and authorization ===
 
 /// Create a derived Coin vault and attach both share capabilities as dynamic object fields.
-/// Aborts for nonzero supply or mismatched decimals.
+/// Aborts for nonzero supply, mismatched decimals or decimals above 18, a regulated share
+/// currency, and an Owner that is the vault's or the Registry's own address.
 /// Pending: creation authority and activation prerequisites.
 public(package) fun new_coin<Asset, Share>(
     registry: &mut Registry,
@@ -197,7 +206,16 @@ public(package) fun new_coin<Asset, Share>(
     registry.assert_valid_version();
     let decimals = share_currency.decimals();
     assert!(asset_currency.decimals() == decimals, EDecimalsMismatch);
+    assert!(decimals <= MAX_DECIMALS, EDecimalsTooLarge);
     assert!(treasury_cap.total_supply() == 0, ENonzeroShareSupply);
+    // A deny capability held outside the vault could freeze holders that no vault role chose.
+    assert!(!share_currency.is_regulated(), ERegulatedShare);
+    // Neither address can sign, so the vault could never be configured or handed over.
+    let owner = params.owner();
+    assert!(
+        owner != derive_address<Share>(registry) && owner != object::id_address(registry),
+        EInvalidOwner,
+    );
     let aum_limits = aum_limits::new(
         params.aum_increase_limit_bps(),
         params.aum_decrease_limit_bps(),
@@ -219,7 +237,6 @@ public(package) fun new_coin<Asset, Share>(
     id.add(MetadataCapKey(), metadata_cap);
 
     // emit vault created event and grant operators
-    let owner = params.owner();
     let mut roles = roles::new(option::some(owner), ctx);
     events::emit_vault_created<Asset, Share>(vault_id, owner, false);
     params.operators().do_ref!(|operator| {

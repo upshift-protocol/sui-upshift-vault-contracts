@@ -191,6 +191,16 @@ fun build(config: Config): VaultParams {
 /// Register both currencies, publish the Registry and make ADMIN a vault creator.
 /// Returns the zero-supply share capabilities that creation consumes.
 fun setup(asset_decimals: u8): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_SHARE>) {
+    setup_currencies(asset_decimals, DECIMALS, false)
+}
+
+/// As setup, with the share's decimals chosen. A regulated share leaves its deny capability
+/// outside the vault, as a share package other than the template could.
+fun setup_currencies(
+    asset_decimals: u8,
+    share_decimals: u8,
+    regulated_share: bool,
+): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_SHARE>) {
     let mut scenario = ts::begin(@0x0);
     let mut coin_registry = coin_registry::create_coin_data_registry_for_testing(scenario.ctx());
     let (asset_init, asset_treasury) = coin_registry.new_currency<TEST_ASSET>(
@@ -202,14 +212,15 @@ fun setup(asset_decimals: u8): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_S
         scenario.ctx(),
     );
     let (asset_currency, asset_metadata) = asset_init.finalize_unwrap_for_testing(scenario.ctx());
-    let (share_init, treasury) = coin_registry.new_currency<TEST_SHARE>(
-        DECIMALS,
+    let (mut share_init, treasury) = coin_registry.new_currency<TEST_SHARE>(
+        share_decimals,
         b"SHR".to_string(),
         b"Test Share".to_string(),
         b"".to_string(),
         b"".to_string(),
         scenario.ctx(),
     );
+    if (regulated_share) destroy(share_init.make_regulated(true, scenario.ctx()));
     let (share_currency, metadata) = share_init.finalize_unwrap_for_testing(scenario.ctx());
     destroy(coin_registry);
     destroy(asset_treasury);
@@ -668,6 +679,31 @@ fun creation_rejects_an_asset_with_different_decimals() {
     abort
 }
 
+#[test]
+fun creation_accepts_18_decimals() {
+    let (mut env, treasury, metadata) = setup_currencies(18, 18, false);
+    let vault = env.create(treasury, metadata, config());
+    assert_eq!(vault.decimals(), 18);
+    assert_eq!(vault.share_price(), 1_000_000_000_000_000_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EDecimalsTooLarge, location = vault)]
+fun creation_rejects_more_than_18_decimals() {
+    let (mut env, treasury, metadata) = setup_currencies(19, 19, false);
+    let _vault = env.create(treasury, metadata, config());
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ERegulatedShare, location = vault)]
+fun creation_rejects_a_regulated_share_currency() {
+    let (mut env, treasury, metadata) = setup_currencies(DECIMALS, DECIMALS, true);
+    assert!(env.share_currency.is_regulated());
+    let _vault = env.create(treasury, metadata, config());
+    abort
+}
+
 #[test, expected_failure(abort_code = vault::ENonzeroShareSupply, location = vault)]
 fun creation_rejects_shares_minted_before_the_vault_exists() {
     let (mut env, mut treasury, metadata) = setup(DECIMALS);
@@ -754,6 +790,24 @@ fun creation_rejects_a_zero_owner() {
     let mut config = config();
     config.owner = @0x0;
     create_with(config);
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidOwner, location = vault)]
+fun creation_rejects_the_vault_address_as_owner() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut config = config();
+    config.owner = env.registry.derive_vault_address<TEST_SHARE>();
+    let _vault = env.create(treasury, metadata, config);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EInvalidOwner, location = vault)]
+fun creation_rejects_the_registry_address_as_owner() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let mut config = config();
+    config.owner = object::id_address(&env.registry);
+    let _vault = env.create(treasury, metadata, config);
+    abort
 }
 
 #[test, expected_failure(abort_code = roles::EZeroAddress, location = roles)]

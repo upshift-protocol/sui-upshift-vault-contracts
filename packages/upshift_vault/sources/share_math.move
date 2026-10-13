@@ -10,8 +10,9 @@
 /// Intermediate values use u128 and abort on overflow; no value is truncated silently.
 module upshift_vault::share_math;
 
-/// Largest exponent for which 10^decimals fits u128.
-const MAX_DECIMALS: u8 = 38;
+/// Largest share decimals. A whole share is 10^decimals units and the price multiplies that
+/// by total assets, so beyond 18 the product leaves u128 at ordinary sizes.
+const MAX_DECIMALS: u8 = 18;
 
 #[error(code = 0)]
 const ESharePriceUndefined: vector<u8> =
@@ -43,7 +44,7 @@ public fun assets_for_redemption(shares: u64, total_supply: u64, total_assets: u
 
 /// Return the current price in asset base units per 10^decimals shares.
 /// The price is what one whole share redeems for, before narrowing to u64.
-/// Aborts for zero NAV with outstanding shares, decimals above 38 or
+/// Aborts for zero NAV with outstanding shares, decimals above 18 or
 /// intermediate arithmetic overflow.
 public fun share_price(total_assets: u128, total_supply: u64, decimals: u8): u128 {
     assert!(decimals <= MAX_DECIMALS, EArithmeticOverflow);

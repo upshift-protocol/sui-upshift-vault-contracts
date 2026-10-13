@@ -212,16 +212,21 @@ fun redemption_product_above_u128_aborts() {
 
 #[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
 fun share_price_product_above_u128_aborts() {
-    // 10^38 * 4 does not fit u128.
-    share_math::share_price(4, 1, 38);
+    // 10^18 times these assets is one past the largest u128.
+    share_math::share_price(u128::max_value!() / 10u128.pow(18) + 1, 1, 18);
 }
 
 #[test]
-fun share_price_accepts_the_largest_power_of_ten_in_u128() {
-    assert_eq!(share_math::share_price(0, 0, 38), 10u128.pow(38));
+fun share_price_accepts_18_decimals() {
+    assert_eq!(share_math::share_price(0, 0, 18), 10u128.pow(18));
+    // The largest u64 balance still prices without overflow.
+    assert_eq!(
+        share_math::share_price(u64::max_value!() as u128, 1, 18),
+        (u64::max_value!() as u128) * 10u128.pow(18),
+    );
 }
 
 #[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
-fun share_price_unit_above_u128_aborts() {
-    share_math::share_price(1, 1, 39);
+fun share_price_above_18_decimals_aborts() {
+    share_math::share_price(1, 1, 19);
 }
