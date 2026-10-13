@@ -146,12 +146,6 @@ public struct Unpaused<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
-public struct AllowListUpdated<phantom Asset, phantom Share> has copy, drop {
-    vault_id: ID,
-    addr: address,
-    allowed: bool,
-}
-
 public struct SubaccountRegistered<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     subaccount: address,
@@ -485,14 +479,6 @@ public(package) fun emit_paused<Asset, Share>(vault_id: ID) {
 
 public(package) fun emit_unpaused<Asset, Share>(vault_id: ID) {
     event::emit(Unpaused<Asset, Share> { vault_id });
-}
-
-public(package) fun emit_allow_list_updated<Asset, Share>(
-    _vault_id: ID,
-    _addr: address,
-    _allowed: bool,
-) {
-    abort
 }
 
 public(package) fun emit_subaccount_registered<Asset, Share>(vault_id: ID, subaccount: address) {

@@ -64,71 +64,69 @@ const EFulfillmentWindowTooLong: vector<u8> = b"Fulfillment window must be zero 
 #[error(code = 4)]
 const EPaused: vector<u8> = b"Vault is paused";
 #[error(code = 5)]
-const ENotAllowed: vector<u8> = b"Address is not on the allow-list";
-#[error(code = 6)]
 const EBelowMinDeposit: vector<u8> = b"Deposit is below the minimum deposit";
-#[error(code = 7)]
+#[error(code = 6)]
 const EAboveMaxDeposit: vector<u8> = b"Deposit exceeds the per-call maximum";
-#[error(code = 8)]
+#[error(code = 7)]
 const EDepositCapExceeded: vector<u8> = b"Deposit would exceed the vault deposit cap";
-#[error(code = 9)]
+#[error(code = 8)]
 const ESlippageExceeded: vector<u8> = b"Output is below the caller's minimum";
-#[error(code = 10)]
+#[error(code = 9)]
 const EZeroShares: vector<u8> = b"Deposit mints no shares";
-#[error(code = 11)]
+#[error(code = 10)]
 const EZeroAssets: vector<u8> = b"Redemption pays no assets";
-#[error(code = 12)]
+#[error(code = 11)]
 const EQueueAttached: vector<u8> =
     b"Instant redemption is unavailable while a withdrawal queue is attached";
-#[error(code = 13)]
+#[error(code = 12)]
 const EAboveMaxWithdrawal: vector<u8> = b"Gross assets exceed the per-call maximum";
-#[error(code = 14)]
+#[error(code = 13)]
 const EInsufficientLiquidity: vector<u8> = b"Idle capital is insufficient";
-#[error(code = 15)]
+#[error(code = 14)]
 const EQueueNotAttached: vector<u8> = b"Withdrawal requests need an attached queue";
-#[error(code = 16)]
+#[error(code = 15)]
 const EEmptyRequest: vector<u8> = b"A withdrawal request must escrow shares";
-#[error(code = 17)]
+#[error(code = 16)]
 const EInvalidPayout: vector<u8> =
     b"Payout must not be the zero, vault, Registry or request address";
-#[error(code = 18)]
+#[error(code = 17)]
 const ENotRequestOwner: vector<u8> = b"Only the request owner may cancel";
-#[error(code = 19)]
+#[error(code = 18)]
 const ENotFinalizer: vector<u8> = b"Only the request owner or its finalizer may finalize";
-#[error(code = 20)]
+#[error(code = 19)]
 const ENotEligibleYet: vector<u8> = b"Cooldown has not elapsed";
-#[error(code = 21)]
+#[error(code = 20)]
 const ERequestExpired: vector<u8> = b"Fulfillment window has passed";
-#[error(code = 22)]
+#[error(code = 21)]
 const EInvalidSubaccount: vector<u8> =
     b"Subaccount must not be the zero, vault or Registry address";
-#[error(code = 23)]
+#[error(code = 22)]
 const ESubaccountNotRegistered: vector<u8> = b"Subaccount is not registered";
-#[error(code = 24)]
+#[error(code = 23)]
 const EZeroAmount: vector<u8> = b"Amount must not be zero";
-#[error(code = 25)]
+#[error(code = 24)]
 const EReturnExceedsDeployedAum: vector<u8> = b"Return exceeds deployed AUM; report the gain first";
-#[error(code = 26)]
+#[error(code = 25)]
 const EAumIncreaseWhilePaused: vector<u8> = b"Deployed AUM cannot be increased while paused";
-#[error(code = 27)]
+#[error(code = 26)]
 const ENoFeeCollectors: vector<u8> = b"No fee collectors are set";
-#[error(code = 28)]
+#[error(code = 27)]
 const EInvalidFeeRecipient: vector<u8> = b"Fee recipient must not be the vault or Registry address";
-#[error(code = 29)]
+#[error(code = 28)]
 const ETimelockDelayTooLong: vector<u8> = b"Timelock delay must not exceed 30 days";
-#[error(code = 30)]
+#[error(code = 29)]
 const EFeePoolExceedsAssets: vector<u8> =
     b"Collectable fees exceed the vault's assets; a deposit now would pay for them";
-#[error(code = 31)]
+#[error(code = 30)]
 const EZeroTransactionLimit: vector<u8> =
     b"Per-call deposit and withdrawal limits must be at least 1";
-#[error(code = 32)]
+#[error(code = 31)]
 const EWrongVault: vector<u8> = b"Withdrawal request belongs to another vault";
-#[error(code = 33)]
+#[error(code = 32)]
 const ERegulatedShare: vector<u8> = b"Share currency must not be regulated";
-#[error(code = 34)]
+#[error(code = 33)]
 const EInvalidOwner: vector<u8> = b"Owner must not be the vault or Registry address";
-#[error(code = 35)]
+#[error(code = 34)]
 const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed 18";
 
 // === Types ===
@@ -168,8 +166,6 @@ public struct Vault<phantom Asset, phantom Share> has key {
     /// Bounds on Operator AUM reports and the state of their 24-hour window.
     aum_limits: AumLimits,
     paused: bool,
-    allow_list_enabled: bool,
-    allow_list: Table<address, bool>,
     /// Registered capital destinations; the value is always true.
     subaccounts: Table<address, bool>,
     subaccount_count: u64,
@@ -261,8 +257,6 @@ public(package) fun new_coin<Asset, Share: key>(
         max_withdrawal_amount: params.max_withdrawal_amount(),
         aum_limits,
         paused: false,
-        allow_list_enabled: false,
-        allow_list: table::new(ctx),
         subaccounts: table::new(ctx),
         subaccount_count: 0,
         queue_attached: false,
@@ -403,7 +397,7 @@ public fun accept_owner<Asset, Share>(
 }
 
 /// Block deposits, instant redemptions, new requests and finalization.
-/// Cancellation, P2P transfers and authorized administration remain available, except that
+/// Cancellation, share transfers and authorized administration remain available, except that
 /// an AUM report cannot raise deployed AUM while paused.
 public fun pause<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
@@ -417,7 +411,7 @@ public fun pause<Asset, Share>(
     };
 }
 
-/// Resume user operations under their ordinary permissioning and limit checks.
+/// Resume user operations under their ordinary limit checks.
 public fun unpause<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -428,18 +422,6 @@ public fun unpause<Asset, Share>(
         vault.paused = false;
         events::emit_unpaused<Asset, Share>(vault.id.to_inner());
     };
-}
-
-/// Update per-vault user membership; existing requests recheck it at finalization.
-/// Package-only until the PAS flows are implemented: its inputs are not final.
-public(package) fun set_allowed<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _auth: &Auth<Share, OwnerRole>,
-    _addr: address,
-    _allowed: bool,
-) {
-    abort
 }
 
 /// Set the vault-wide deposit cap and the deposit/withdrawal caps of a single call, in asset
@@ -968,7 +950,7 @@ public fun operator_expedite_withdrawal<Asset, Share>(
 /// The request owner may call it, and so may its named finalizer, or anyone when none is
 /// named. One day after the request became eligible, anyone may call it.
 /// Aborts if paused, outside the request window, unauthorized or underfunded.
-/// Recheck owner/payout permissioning and the current gross withdrawal cap.
+/// Recheck the current gross withdrawal cap.
 public fun finalize_withdrawal<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1001,8 +983,6 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
     let (owner, payout) = (request.owner(), request.payout());
-    vault.assert_allowed(owner);
-    vault.assert_allowed(payout);
     let burned = request.shares();
     // Valued and capped at the price and cap of this moment, not those of the request.
     let assets = vault.assets_for(burned);
@@ -1032,7 +1012,7 @@ public fun finalize_withdrawal_checked<Asset, Share>(
 /// Mint shares for a Balance using current NAV and supply.
 /// The performance fee on the gains of the current holders is settled first, whatever the
 /// watermark window, and paid from idle capital: the new shares are priced after it.
-/// Aborts for pause, payer/receiver permissioning, deposit-limit or minimum-output failure,
+/// Aborts for pause, deposit-limit or minimum-output failure,
 /// with no shares outstanding while collectable fees exceed the vault's assets, and when
 /// idle capital, this deposit included, cannot pay the settled fee.
 public(package) fun deposit<Asset, Share>(
@@ -1046,8 +1026,6 @@ public(package) fun deposit<Asset, Share>(
 ): Balance<Share> {
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
-    vault.assert_allowed(payer);
-    vault.assert_allowed(receiver);
     let assets = payment.value();
     assert!(assets >= vault.min_deposit, EBelowMinDeposit);
     assert!(assets <= vault.max_deposit_amount, EAboveMaxDeposit);
@@ -1109,7 +1087,7 @@ public(package) fun deposit<Asset, Share>(
 }
 
 /// Burn shares for a net Balance; credit the instant fee to the collectable pool.
-/// Aborts for pause, an attached queue, permissioning, gross-cap, liquidity or output failure.
+/// Aborts for pause, an attached queue, gross-cap, liquidity or output failure.
 public(package) fun redeem<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1121,8 +1099,6 @@ public(package) fun redeem<Asset, Share>(
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
     assert!(!vault.queue_attached, EQueueAttached);
-    vault.assert_allowed(holder);
-    vault.assert_allowed(recipient);
     let burned = shares.value();
     let gross = vault.assets_for(burned);
     // The cap applies to gross assets, before the instant-redemption fee.
@@ -1153,8 +1129,7 @@ public(package) fun redeem<Asset, Share>(
 }
 
 /// Escrow shares at the current gross-cap check without reserving liquidity or fixing price.
-/// Aborts for pause, no queue, owner/payout permissioning, an empty request, an unreachable
-/// payout or the gross cap.
+/// Aborts for pause, no queue, an empty request, an unreachable payout or the gross cap.
 public(package) fun request_withdrawal<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1168,8 +1143,6 @@ public(package) fun request_withdrawal<Asset, Share>(
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
     assert!(vault.queue_attached, EQueueNotAttached);
-    vault.assert_allowed(owner);
-    vault.assert_allowed(payout);
     let escrowed = shares.value();
     assert!(escrowed > 0, EEmptyRequest);
     // A payout to the vault, the Registry or the request itself could never be recovered.
@@ -1210,7 +1183,7 @@ public(package) fun request_withdrawal<Asset, Share>(
 }
 
 /// Consume the request and return escrow only to its owner.
-/// Aborts for another sender; pause and allow-list checks do not restrict cancellation.
+/// Aborts for another sender; pause does not restrict cancellation.
 public(package) fun cancel_withdrawal<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1232,28 +1205,6 @@ public(package) fun cancel_withdrawal<Asset, Share>(
         vault.total_supply(),
     );
     shares
-}
-
-/// Check sender and recipient when permissioning is enabled; vault pause does not block P2P.
-/// Aborts for a retired version or missing required membership; roles provide no bypass.
-public(package) fun assert_transfer_allowed<Asset, Share>(
-    _vault: &Vault<Asset, Share>,
-    _registry: &Registry,
-    _sender: address,
-    _recipient: address,
-) {
-    abort
-}
-
-/// Check holder and recipient when permissioning is enabled.
-/// Aborts for a retired version or missing required membership; roles provide no bypass.
-public(package) fun assert_unlock_allowed<Asset, Share>(
-    _vault: &Vault<Asset, Share>,
-    _registry: &Registry,
-    _holder: address,
-    _recipient: address,
-) {
-    abort
 }
 
 // === Reads and previews ===
@@ -1317,10 +1268,6 @@ public fun paused<Asset, Share>(vault: &Vault<Asset, Share>): bool {
 
 public fun queue_attached<Asset, Share>(vault: &Vault<Asset, Share>): bool {
     vault.queue_attached
-}
-
-public fun allow_list_enabled<Asset, Share>(vault: &Vault<Asset, Share>): bool {
-    vault.allow_list_enabled
 }
 
 public fun roles<Asset, Share>(vault: &Vault<Asset, Share>): &Roles {
@@ -1390,11 +1337,6 @@ public fun management_fee_ready_at_ms<Asset, Share>(vault: &Vault<Asset, Share>)
 /// executed, or None if absent.
 public fun management_fee_expires_at_ms<Asset, Share>(vault: &Vault<Asset, Share>): Option<u64> {
     vault.id.change_expires_at_ms<_, u64>(MgmtFeeKey())
-}
-
-/// Check current allow-list membership; membership and the enabled flag are separate state.
-public fun is_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
-    vault.allow_list.contains(addr) && vault.allow_list[addr]
 }
 
 public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
@@ -1493,11 +1435,6 @@ fun assert_own_request<Asset, Share>(
     assert!(request.vault_id() == vault.id.to_inner(), EWrongVault);
 }
 
-/// Membership is required only while permissioning is enabled; roles provide no bypass.
-fun assert_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
-    assert!(!vault.allow_list_enabled || vault.is_allowed(addr), ENotAllowed);
-}
-
 /// max(0, idle + deployed AUM - collectable fees), for use inside the package.
 fun net_assets<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
     share_math::total_assets(vault.idle.value(), vault.deployed_aum, vault.total_collectable_fees)
@@ -1586,27 +1523,4 @@ fun pay_from_idle<Asset, Share>(
     recipients.zip_do!(payouts, |recipient, payout| {
         if (payout > 0) vault.idle.split(payout).send_funds(recipient.addr());
     });
-}
-
-// === Test-only state ===
-// Stand-ins for Owner operations that are still stubs.
-
-#[test_only]
-public fun set_allow_list_enabled_for_testing<Asset, Share>(
-    vault: &mut Vault<Asset, Share>,
-    enabled: bool,
-) {
-    vault.allow_list_enabled = enabled;
-}
-
-#[test_only]
-public fun set_allowed_for_testing<Asset, Share>(
-    vault: &mut Vault<Asset, Share>,
-    addr: address,
-    allowed: bool,
-) {
-    if (vault.allow_list.contains(addr)) {
-        vault.allow_list.remove(addr);
-    };
-    vault.allow_list.add(addr, allowed);
 }

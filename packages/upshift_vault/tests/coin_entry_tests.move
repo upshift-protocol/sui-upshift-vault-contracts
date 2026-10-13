@@ -633,8 +633,6 @@ fun new_vault_is_empty_at_par_and_keeps_its_creation_inputs() {
 
     assert!(!vault.paused());
     assert!(!vault.queue_attached());
-    assert!(!vault.allow_list_enabled());
-    assert!(!vault.is_allowed(ALICE));
     assert!(!vault.is_subaccount(ALICE));
     assert_eq!(vault.subaccount_count(), 0);
     assert_eq!(vault.pending_requests(), 0);
@@ -1179,67 +1177,12 @@ fun plain_reads_still_answer_through_a_retired_version() {
     env.teardown();
 }
 
-#[test]
-fun listed_payer_deposits_while_the_allow_list_is_enabled() {
-    let (mut env, mut vault) = setup_vault(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    assert!(vault.is_allowed(ALICE));
-    let shares = env.deposit(&mut vault, 1_000_000);
-    assert_eq!(shares.value(), 1_000_000);
-    destroy(shares);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_payer_is_rejected_while_the_allow_list_is_enabled() {
-    let (mut env, mut vault) = setup_vault(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(BOB, true);
-    let _shares = env.deposit(&mut vault, 1_000_000);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun delisted_payer_is_rejected_while_the_allow_list_is_enabled() {
-    let (mut env, mut vault) = setup_vault(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    vault.set_allowed_for_testing(ALICE, false);
-    let _shares = env.deposit(&mut vault, 1_000_000);
-    abort
-}
-
-// The Coin entry points pass the sender as both payer and receiver. PAS entry points will
-// pass two addresses, so the second check is exercised by calling the vault directly.
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_receiver_is_rejected_even_when_the_payer_is_listed() {
-    let (env, mut vault) = setup_vault(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_payer_is_rejected_even_when_the_receiver_is_listed() {
-    let (env, mut vault) = setup_vault(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(BOB, true);
-    let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
-    abort
-}
+// The Coin entry points pass the sender as both payer and receiver, so two different
+// addresses are exercised by calling the vault directly.
 
 #[test]
-fun deposit_for_another_listed_receiver_reports_payer_and_receiver() {
+fun deposit_for_another_receiver_reports_payer_and_receiver() {
     let (env, mut vault) = setup_vault(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    vault.set_allowed_for_testing(BOB, true);
     let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
     let shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
     assert_eq!(shares.value(), 1_000_000);
@@ -1488,42 +1431,10 @@ fun redemption_through_a_retired_version_is_rejected() {
     abort
 }
 
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_holder_is_rejected_while_the_allow_list_is_enabled() {
-    let (mut env, mut vault) = setup_vault(config());
-    let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_allow_list_enabled_for_testing(true);
-    let _assets = env.redeem(&mut vault, shares);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_recipient_is_rejected_even_when_the_holder_is_listed() {
-    let (mut env, mut vault) = setup_vault(config());
-    let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_holder_is_rejected_even_when_the_recipient_is_listed() {
-    let (mut env, mut vault) = setup_vault(config());
-    let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(BOB, true);
-    let _assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
-    abort
-}
-
 #[test]
-fun redemption_to_another_listed_recipient_reports_holder_and_recipient() {
+fun redemption_to_another_recipient_reports_holder_and_recipient() {
     let (mut env, mut vault) = setup_vault(config());
     let shares = env.deposit(&mut vault, 1_000_000);
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    vault.set_allowed_for_testing(BOB, true);
     let assets = vault.redeem(&env.registry, shares.into_balance(), ALICE, BOB, 0);
     assert_eq!(assets.value(), 1_000_000);
     assert_eq!(
@@ -2403,24 +2314,6 @@ fun request_after_the_queue_is_detached_is_rejected() {
     abort
 }
 
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_request_owner_is_rejected_while_the_allow_list_is_enabled() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(PAYOUT, true);
-    let _request = env.request(&mut vault, shares, 1);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun unlisted_payout_is_rejected_while_the_allow_list_is_enabled() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    let _request = env.request(&mut vault, shares, 1);
-    abort
-}
-
 #[test, expected_failure(abort_code = vault::EEmptyRequest, location = vault)]
 fun request_of_an_empty_coin_is_rejected() {
     let (mut env, mut vault, _shares) = setup_queue(config());
@@ -2628,18 +2521,6 @@ fun cancellation_works_after_the_queue_is_detached() {
     let (mut env, mut vault, shares) = setup_queue(config());
     let request = env.request(&mut vault, shares, 1);
     env.owner_detaches_queue(&mut vault);
-    let returned = env.cancel(&mut vault, request);
-    assert_eq!(returned.value(), 1_000_000);
-    destroy(returned);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
-fun cancellation_works_for_an_owner_removed_from_the_allow_list() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    let request = env.request(&mut vault, shares, 1);
-    vault.set_allow_list_enabled_for_testing(true);
     let returned = env.cancel(&mut vault, request);
     assert_eq!(returned.value(), 1_000_000);
     destroy(returned);
@@ -3055,57 +2936,6 @@ fun finalization_one_unit_beyond_idle_capital_is_rejected() {
     let request = env.request(&mut vault, part, 1);
     env.set_ledger(&mut vault, 399_999, 600_001);
     env.advance_to(MS_PER_DAY);
-    env.finalize(&mut vault, request);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun finalization_rechecks_the_request_owner_against_the_allow_list() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    let request = env.request(&mut vault, shares, 1);
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(PAYOUT, true);
-    env.advance_to(MS_PER_DAY);
-    env.finalize(&mut vault, request);
-    abort
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun finalization_rechecks_the_payout_against_the_allow_list() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    let request = env.request(&mut vault, shares, 1);
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    env.advance_to(MS_PER_DAY);
-    env.finalize(&mut vault, request);
-    abort
-}
-
-#[test]
-fun listed_owner_requests_and_an_unlisted_third_party_finalizes() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(ALICE, true);
-    vault.set_allowed_for_testing(PAYOUT, true);
-    let request = env.request(&mut vault, shares, 1);
-    env.advance_to(MS_PER_DAY);
-    // The caller needs no membership; only the request owner and the payout are checked.
-    env.scenario.next_tx(BOB);
-    env.finalize(&mut vault, request);
-    assert_eq!(vault.pending_requests(), 0);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test, expected_failure(abort_code = vault::ENotAllowed, location = vault)]
-fun finalization_checks_the_request_owner_not_the_caller() {
-    let (mut env, mut vault, shares) = setup_queue(config());
-    let request = env.request(&mut vault, shares, 1);
-    vault.set_allow_list_enabled_for_testing(true);
-    vault.set_allowed_for_testing(BOB, true);
-    vault.set_allowed_for_testing(PAYOUT, true);
-    env.advance_to(MS_PER_DAY);
-    env.scenario.next_tx(BOB);
     env.finalize(&mut vault, request);
     abort
 }
