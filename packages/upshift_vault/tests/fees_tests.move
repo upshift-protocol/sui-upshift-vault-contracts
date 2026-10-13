@@ -248,6 +248,62 @@ fun performance_fee_rounds_the_watermark_value_of_the_supply_down() {
     assert_eq!(fees::performance_fee(1_500_001, 1_500_000, 1_000_001, 6, 1_000_000), 0);
 }
 
+/// State with a 20% performance fee, the given recipients and a watermark at par set at time 0.
+fun performance_state(recipients: vector<Collector>): FeeState {
+    fees::new_state(fees::new_params(0, 200_000, 0, MS_PER_YEAR, vector[], recipients), PAR, 0)
+}
+
+fun thirds(): vector<Collector> {
+    vector[fees::collector(@0xA, 333_333), fees::collector(@0xB, 666_667)]
+}
+
+#[test]
+fun fee_due_is_split_between_the_recipients() {
+    let state = performance_state(thirds());
+    // 20% of the gain of 60,000 is 12,000: 3,999 and 8,000, with one unit left over.
+    assert_eq!(state.performance_fee_due(1_060_000, 1_000_000, 6), vector[3_999, 8_000]);
+    destroy(state);
+}
+
+#[test]
+fun nothing_is_due_without_shares_a_gain_or_a_payable_fee() {
+    let state = performance_state(thirds());
+    assert_eq!(state.performance_fee_due(1_060_000, 0, 6), vector[]);
+    assert_eq!(state.performance_fee_due(1_000_000, 1_000_000, 6), vector[]);
+    assert_eq!(state.performance_fee_due(900_000, 1_000_000, 6), vector[]);
+    // A gain of 4 owes 0.8, which rounds to nothing.
+    assert_eq!(state.performance_fee_due(1_000_004, 1_000_000, 6), vector[]);
+    // A gain of 10 owes 2, of which one third rounds to nothing.
+    assert_eq!(state.performance_fee_due(1_000_010, 1_000_000, 6), vector[]);
+    // A gain of 15 owes 3: 0.99 for the first recipient is still nothing.
+    assert_eq!(state.performance_fee_due(1_000_015, 1_000_000, 6), vector[]);
+    // A gain of 20 owes 4: 1 and 2.
+    assert_eq!(state.performance_fee_due(1_000_020, 1_000_000, 6), vector[1, 2]);
+    destroy(state);
+}
+
+#[test]
+fun settlement_moves_the_watermark_and_its_time_whatever_the_window() {
+    let mut state = performance_state(thirds());
+    // The window is a year; the settlement comes after one millisecond.
+    assert_eq!(state.settle_performance_fee(1_060_000, 1_000_000, 6, 1), vector[3_999, 8_000]);
+    assert_eq!(state.high_watermark(), 1_060_000);
+    assert_eq!(state.watermark_updated_ms(), 1);
+    // Nothing more is owed at the same price.
+    assert_eq!(state.settle_performance_fee(1_060_000, 1_000_000, 6, 2), vector[]);
+    assert_eq!(state.watermark_updated_ms(), 1);
+    destroy(state);
+}
+
+#[test]
+fun settlement_of_nothing_leaves_the_watermark_and_its_time() {
+    let mut state = performance_state(thirds());
+    assert_eq!(state.settle_performance_fee(1_000_010, 1_000_000, 6, 5), vector[]);
+    assert_eq!(state.high_watermark(), PAR);
+    assert_eq!(state.watermark_updated_ms(), 0);
+    destroy(state);
+}
+
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun performance_fee_watermark_value_above_u128_aborts() {
     fees::performance_fee(1, u64::max_value!(), u128::max_value!(), 6, 1);

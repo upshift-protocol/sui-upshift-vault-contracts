@@ -314,7 +314,7 @@ fun deposit(
     amount: u64,
 ): Coin<TEST_SHARE> {
     let payment = coin::mint_for_testing<TEST_ASSET>(amount, env.scenario.ctx());
-    coin_entry::deposit(vault, &env.registry, payment, env.scenario.ctx())
+    coin_entry::deposit(vault, &env.registry, payment, &env.clock, env.scenario.ctx())
 }
 
 fun deposit_checked(
@@ -329,6 +329,7 @@ fun deposit_checked(
         &env.registry,
         payment,
         min_shares_out,
+        &env.clock,
         env.scenario.ctx(),
     )
 }
@@ -1135,7 +1136,7 @@ fun unlisted_receiver_is_rejected_even_when_the_payer_is_listed() {
     vault.set_allow_list_enabled_for_testing(true);
     vault.set_allowed_for_testing(ALICE, true);
     let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0);
+    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
     abort
 }
 
@@ -1145,7 +1146,7 @@ fun unlisted_payer_is_rejected_even_when_the_receiver_is_listed() {
     vault.set_allow_list_enabled_for_testing(true);
     vault.set_allowed_for_testing(BOB, true);
     let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0);
+    let _shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
     abort
 }
 
@@ -1156,7 +1157,7 @@ fun deposit_for_another_listed_receiver_reports_payer_and_receiver() {
     vault.set_allowed_for_testing(ALICE, true);
     vault.set_allowed_for_testing(BOB, true);
     let payment = balance::create_for_testing<TEST_ASSET>(1_000_000);
-    let shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0);
+    let shares = vault.deposit(&env.registry, payment, ALICE, BOB, 0, &env.clock);
     assert_eq!(shares.value(), 1_000_000);
     assert_eq!(
         event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>(),
@@ -5114,6 +5115,185 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
     assert_eq!(ts::settled_balance<TEST_ASSET>(COLLECTOR), 3_999);
     assert_eq!(ts::settled_balance<TEST_ASSET>(OTHER_COLLECTOR), 8_000);
     assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+// A deposit settles the fee on the gains made before it, whatever the watermark window, so
+// that the depositor buys in after the fee and does not share it.
+
+/// ALICE holds 1,000,000,000 shares, all of the capital is deployed, and a gain of 10% was
+/// reported on day 29 of the 30-day window. The performance fee is 20% and there is no
+/// management fee. BOB is the next sender.
+fun setup_unsettled_gain(
+    recipients: vector<Collector>,
+): (Env, Vault<TEST_ASSET, TEST_SHARE>, Coin<TEST_SHARE>) {
+    let mut config = config();
+    config.management_fee_bps = 0;
+    config.performance_fee_recipients = recipients;
+    config.performance_fee_rate = 200_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let shares = env.deposit(&mut vault, 1_000_000_000);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 1_000_000_000);
+    env.advance_to(29 * MS_PER_DAY);
+    env.operator_reports(&mut vault, 1_100_000_000);
+    env.scenario.next_tx(BOB);
+    (env, vault, shares)
+}
+
+#[test]
+fun deposit_above_the_watermark_settles_the_fee_on_earlier_gains() {
+    let (mut env, mut vault, alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    assert_eq!(vault.preview_deposit(1_100_000_000), 1_018_518_518);
+    let bob = env.deposit(&mut vault, 1_100_000_000);
+
+    // 20% of the gain of 100,000,000 is paid first, so BOB buys at 1.08, not 1.10.
+    assert_eq!(bob.value(), 1_018_518_518);
+    assert_eq!(vault.idle_assets(), 1_080_000_000);
+    assert_eq!(vault.fee_state().high_watermark(), 1_100_000);
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 29 * MS_PER_DAY);
+    // The event shows the vault after the fee and before BOB's shares.
+    assert_eq!(
+        event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::performance_fee_charged_for_testing(
+                object::id(&vault),
+                20_000_000,
+                1_100_000,
+                START_MS + 29 * MS_PER_DAY,
+                1_080_000_000,
+                1_000_000_000,
+            ),
+        ],
+    );
+    // The fee came out of ALICE's gain alone. BOB holds what he paid, less one unit of rounding.
+    let (alice_value, _) = vault.preview_redemption(alice.value(), false);
+    let (bob_value, _) = vault.preview_redemption(bob.value(), false);
+    assert_eq!(alice_value, 1_080_000_000);
+    assert_eq!(bob_value, 1_099_999_999);
+    env.scenario.next_tx(BOB);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(COLLECTOR), 20_000_000);
+    destroy(alice);
+    destroy(bob);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowNotElapsed, location = fees)]
+fun charge_waits_a_full_window_after_a_deposit_settled_the_fee() {
+    let (mut env, mut vault, _alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    let _bob = env.deposit(&mut vault, 1_100_000_000);
+    // Thirty days after creation, but one day after the settlement.
+    env.advance_to(30 * MS_PER_DAY);
+    vault.charge_performance_fees(&env.registry, &env.clock);
+    abort
+}
+
+#[test]
+fun deposit_at_the_watermark_settles_nothing() {
+    let (mut env, mut vault) = setup_vault(performance_config());
+    let alice = env.deposit(&mut vault, 1_000_000);
+    env.advance_to(MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    let bob = env.deposit(&mut vault, 1_000_000);
+    assert_eq!(bob.value(), 1_000_000);
+    assert_eq!(vault.fee_state().high_watermark(), PAR);
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS);
+    assert_eq!(event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(alice);
+    destroy(bob);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_below_the_watermark_settles_nothing() {
+    let (mut env, mut vault) = setup_vault(performance_config());
+    let alice = env.deposit(&mut vault, 1_000_000);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 500_000);
+    env.operator_reports(&mut vault, 475_000);
+    env.scenario.next_tx(BOB);
+    let bob = env.deposit(&mut vault, 975_000);
+    assert_eq!(bob.value(), 1_000_000);
+    assert_eq!(vault.fee_state().high_watermark(), PAR);
+    assert_eq!(event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(alice);
+    destroy(bob);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_at_a_zero_performance_rate_settles_nothing() {
+    let (mut env, mut vault) = setup_deployed(600_000);
+    env.operator_reports(&mut vault, 660_000);
+    env.scenario.next_tx(BOB);
+    let bob = env.deposit(&mut vault, 1_060_000);
+    // Priced at 1.06 with nothing taken out first.
+    assert_eq!(bob.value(), 1_000_000);
+    assert_eq!(vault.fee_state().high_watermark(), PAR);
+    assert_eq!(event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(bob);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_leaves_a_fee_too_small_for_every_recipient_unsettled() {
+    let mut config = config();
+    config.management_fee_bps = 0;
+    config.performance_fee_recipients = two_collectors();
+    config.performance_fee_rate = 200_000;
+    let (mut env, mut vault) = setup_vault(config);
+    let alice = env.deposit(&mut vault, 1_000_000);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 1_000_000);
+    env.operator_reports(&mut vault, 1_000_010);
+    env.scenario.next_tx(BOB);
+    // 20% of the gain of 10 is 2, of which one third rounds to nothing.
+    let bob = env.deposit(&mut vault, 1_000_000);
+    assert_eq!(bob.value(), 999_990);
+    assert_eq!(vault.idle_assets(), 1_000_000);
+    assert_eq!(vault.fee_state().high_watermark(), PAR);
+    assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS);
+    assert_eq!(event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(alice);
+    destroy(bob);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun deposit_that_exactly_funds_the_settled_fee_succeeds() {
+    let (mut env, mut vault, alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    // Nothing is idle, so the fee of 20,000,000 is paid out of this deposit.
+    let bob = env.deposit(&mut vault, 20_000_000);
+    assert_eq!(bob.value(), 18_518_518);
+    assert_eq!(vault.idle_assets(), 0);
+    env.scenario.next_tx(BOB);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(COLLECTOR), 20_000_000);
+    destroy(alice);
+    destroy(bob);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EInsufficientLiquidity, location = vault)]
+fun deposit_one_unit_short_of_the_settled_fee_is_rejected() {
+    let (mut env, mut vault, _alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    let _bob = env.deposit(&mut vault, 19_999_999);
+    abort
+}
+
+#[test]
+fun checked_deposit_counts_its_minimum_after_the_settled_fee() {
+    let (mut env, mut vault, alice) = setup_unsettled_gain(one_collector(COLLECTOR));
+    let bob = env.deposit_checked(&mut vault, 1_100_000_000, 1_018_518_518);
+    assert_eq!(bob.value(), 1_018_518_518);
+    destroy(alice);
+    destroy(bob);
     destroy(vault);
     env.teardown();
 }
