@@ -47,6 +47,9 @@ fun assets_for_redemption_spec(shares: u64, total_supply: u64, total_assets: u12
     let assets = share_math::assets_for_redemption(shares, total_supply, total_assets);
     let (burned, paid) = (shares.to_int().mul(total_assets.to_int()), assets.to_int());
     ensures(total_supply != 0 || assets == shares);
+    // Stated as a quotient here only: the vault specs state what a redemption pays the same
+    // way. In `upshift_vault_specs` this line slows the deposit-then-redeem proof down.
+    ensures(total_supply == 0 || paid == burned.div(total_supply.to_int()));
     ensures(total_supply == 0 || paid.mul(total_supply.to_int()).lte(burned));
     ensures(
         total_supply == 0 ||

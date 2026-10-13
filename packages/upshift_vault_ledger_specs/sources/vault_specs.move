@@ -196,13 +196,12 @@ fun redeem_spec<Asset, Share>(
     ensures(vault.total_collectable_fees() >= old_fees);
     ensures(vault.pending_requests() == old_requests);
     ensures(vault.pending_shares() == old_shares);
-    // The price does not fall for the holders who stay.
-    ensures(nav.mul(old_supply.to_int()).gte(old_nav.mul(vault.total_supply().to_int())));
     // What left the NAV, the payout plus the fee, is floor(burned * NAV / supply).
-    let gross = old_nav.sub(nav);
-    let value = burned.to_int().mul(old_nav);
-    ensures(gross.mul(old_supply.to_int()).lte(value));
-    ensures(value.lt(gross.add(1u64.to_int()).mul(old_supply.to_int())));
+    let (gross, supply) = (old_nav.sub(nav), vault.total_supply().to_int());
+    ensures(gross == burned.to_int().mul(old_nav).div(old_supply.to_int()));
+    // So the price does not fall for the holders who stay.
+    exact_burn_keeps_price(burned.to_int(), old_supply.to_int(), old_nav, gross, nav, supply);
+    ensures(nav.mul(old_supply.to_int()).gte(old_nav.mul(supply)));
     payout
 }
 
@@ -240,13 +239,13 @@ fun finalize_withdrawal_checked_spec<Asset, Share>(
     ensures(vault.total_collectable_fees() == old_fees);
     ensures(vault.pending_requests().to_int() == old_requests.to_int().sub(1u64.to_int()));
     ensures(vault.pending_shares().to_int() == old_shares.to_int().sub(burned.to_int()));
-    // The price does not fall for the holders who stay.
-    ensures(nav.mul(old_supply.to_int()).gte(old_nav.mul(vault.total_supply().to_int())));
     // What left idle is floor(burned * NAV / supply).
     let paid = old_idle.to_int().sub(vault.idle_assets().to_int());
-    let value = burned.to_int().mul(old_nav);
-    ensures(paid.mul(old_supply.to_int()).lte(value));
-    ensures(value.lt(paid.add(1u64.to_int()).mul(old_supply.to_int())));
+    let supply = vault.total_supply().to_int();
+    ensures(paid == burned.to_int().mul(old_nav).div(old_supply.to_int()));
+    // So the price does not fall for the holders who stay.
+    exact_burn_keeps_price(burned.to_int(), old_supply.to_int(), old_nav, paid, nav, supply);
+    ensures(nav.mul(old_supply.to_int()).gte(old_nav.mul(supply)));
 }
 
 /// Counting a new request raises the pending requests by one and the pending shares by the
@@ -517,6 +516,44 @@ fun exact_mint_keeps_price_spec(
             supply == old_supply.add(minted)
         ) ||
         nav.mul(old_supply).gte(priced_at.mul(supply)),
+    );
+}
+
+/// The same for a redemption: taking floor(burned * NAV / supply) out of the NAV for the
+/// shares burned does not lower the price.
+#[mode(spec), ext(spec_only)]
+fun exact_burn_keeps_price(
+    _burned: Integer,
+    _old_supply: Integer,
+    _old_nav: Integer,
+    _paid: Integer,
+    _nav: Integer,
+    _supply: Integer,
+) {}
+
+/// (NAV - paid) * supply before >= NAV * (supply before - burned), when what is paid is
+/// floor(burned * NAV / supply before).
+#[
+    mode(spec),
+    ext(spec(prove, target = upshift_vault_ledger_specs::vault_specs::exact_burn_keeps_price)),
+]
+fun exact_burn_keeps_price_spec(
+    burned: Integer,
+    old_supply: Integer,
+    old_nav: Integer,
+    paid: Integer,
+    nav: Integer,
+    supply: Integer,
+) {
+    exact_burn_keeps_price(burned, old_supply, old_nav, paid, nav, supply);
+    ensures(
+        !(
+            old_supply.gt(0u64.to_int()) &&
+            paid == burned.mul(old_nav).div(old_supply) &&
+            nav == old_nav.sub(paid) &&
+            supply == old_supply.sub(burned)
+        ) ||
+        nav.mul(old_supply).gte(old_nav.mul(supply)),
     );
 }
 
