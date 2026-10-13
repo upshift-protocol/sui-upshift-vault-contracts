@@ -31,6 +31,8 @@ use fun derived_object::derive_address as ID.derive_address;
 use fun dof::add as UID.add;
 use fun dof::borrow as UID.borrow;
 use fun dof::borrow_mut as UID.borrow_mut;
+#[test_only]
+use fun dof::exists_with_type as UID.exists_with_type;
 use fun fees::contains_address as vector.contains_address;
 use fun may_finalize as WithdrawalRequest.may_finalize;
 use fun timelock::cancel as UID.cancel_change;
@@ -1327,6 +1329,13 @@ fun borrow_treasury_cap_mut<Asset, Share>(
 /// Keep MetadataCap authorization internal, including immutable references.
 fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap<Share> {
     vault.id.borrow(MetadataCapKey())
+}
+
+/// Whether the TreasuryCap field is attached, as it is from creation on. The specs take it
+/// as a precondition, because reading the supply aborts without it.
+#[test_only]
+public fun has_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    vault.id.exists_with_type<TreasuryCapKey, TreasuryCap<Share>>(TreasuryCapKey())
 }
 
 // === Private helpers ===
