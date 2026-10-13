@@ -32,7 +32,8 @@ public struct WithdrawalRequest<phantom Share> has key {
     /// Escrowed minted shares; creation does not burn them.
     shares: Balance<Share>,
     payout: address,
-    /// None allows anyone; otherwise only the owner or named finalizer may finalize.
+    /// None allows anyone. Otherwise only the owner or the named finalizer may finalize until
+    /// one day after eligibility; from then on anyone may.
     finalizer: Option<address>,
     requested_at_ms: u64,
     /// Unix time after the stamped cooldown, in milliseconds; an expedition moves it earlier.
@@ -132,6 +133,7 @@ public fun payout<Share>(request: &WithdrawalRequest<Share>): address {
 }
 
 /// Return the fixed finalizer; None permits anyone, while the owner may always finalize.
+/// The vault opens every request to anyone one day after it became eligible.
 public fun finalizer<Share>(request: &WithdrawalRequest<Share>): Option<address> {
     request.finalizer
 }

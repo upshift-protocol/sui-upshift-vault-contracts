@@ -45,6 +45,8 @@ const MAX_COOLDOWN_MS: u64 = 2_592_000_000; // 30 days
 const MAX_FULFILLMENT_WINDOW_MS: u64 = 7_776_000_000; // 90 days
 /// The delay has no setter, so a value that cannot be waited out would fix the rate for good.
 const MAX_TIMELOCK_DELAY_MS: u64 = 2_592_000_000; // 30 days
+/// How long after eligibility only the request owner and its named finalizer may finalize.
+const FINALIZER_EXCLUSIVE_MS: u64 = 86_400_000; // 1 day
 /// Action name carried by the events of a timelocked management-fee change.
 const MANAGEMENT_FEE_ACTION: vector<u8> = b"management_fee";
 
@@ -119,6 +121,8 @@ const EFeePoolExceedsAssets: vector<u8> =
 #[error(code = 32)]
 const EZeroTransactionLimit: vector<u8> =
     b"Per-transaction deposit and withdrawal limits must be at least 1";
+#[error(code = 33)]
+const EWrongVault: vector<u8> = b"Withdrawal request belongs to another vault";
 
 // === Types ===
 
@@ -948,6 +952,8 @@ public fun operator_expedite_withdrawal<Asset, Share>(
 // === User flows ===
 
 /// Burn escrow, consume the request and send the current gross payout without a fee.
+/// The request owner may call it, and so may its named finalizer, or anyone when none is
+/// named. One day after the request became eligible, anyone may call it.
 /// Aborts if paused, outside the request window, unauthorized or underfunded.
 /// Recheck owner/payout permissioning and the current gross withdrawal cap.
 public fun finalize_withdrawal<Asset, Share>(
@@ -957,10 +963,28 @@ public fun finalize_withdrawal<Asset, Share>(
     clock: &Clock,
     ctx: &TxContext,
 ) {
+    vault.finalize_withdrawal_checked(registry, request, 0, clock, ctx)
+}
+
+/// finalize_withdrawal with a minimum payout: aborts when the request would pay less.
+public fun finalize_withdrawal_checked<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    min_assets_out: u64,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
-    assert!(request.may_finalize(ctx.sender()), ENotFinalizer);
+    vault.assert_own_request(&request);
     let now_ms = clock.timestamp_ms();
+    // A request left eligible is an option to leave at a moment of the holder's choosing, so
+    // the finalizer's exclusive right ends and anyone may complete the withdrawal.
+    let open_to_anyone =
+        now_ms >= request.eligible_at_ms() &&
+        now_ms - request.eligible_at_ms() >= FINALIZER_EXCLUSIVE_MS;
+    assert!(request.may_finalize(ctx.sender()) || open_to_anyone, ENotFinalizer);
     assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
     let (owner, payout) = (request.owner(), request.payout());
@@ -970,6 +994,8 @@ public fun finalize_withdrawal<Asset, Share>(
     // Valued and capped at the price and cap of this moment, not those of the request.
     let assets = vault.assets_for(burned);
     assert!(assets <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);
+    // A caller who set a minimum sees the slippage error, including for a zero payout.
+    assert!(assets >= min_assets_out, ESlippageExceeded);
     assert!(assets > 0, EZeroAssets);
     assert!(assets <= vault.idle.value(), EInsufficientLiquidity);
 
@@ -1150,6 +1176,7 @@ public(package) fun cancel_withdrawal<Asset, Share>(
     sender: address,
 ): Balance<Share> {
     registry.assert_valid_version();
+    vault.assert_own_request(&request);
     let (owner, request_id) = (request.owner(), object::id(&request));
     assert!(sender == owner, ENotRequestOwner);
     let shares = request.destroy();
@@ -1391,6 +1418,15 @@ fun assert_fee_recipients<Asset, Share>(
     );
 }
 
+/// One vault exists per share type, so a request of this share type is this vault's. The ID
+/// is compared all the same, so that the rule does not rest on that alone.
+fun assert_own_request<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    request: &WithdrawalRequest<Share>,
+) {
+    assert!(request.vault_id() == vault.id.to_inner(), EWrongVault);
+}
+
 /// Membership is required only while permissioning is enabled; roles provide no bypass.
 fun assert_allowed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
     assert!(!vault.allow_list_enabled || vault.is_allowed(addr), ENotAllowed);
@@ -1444,6 +1480,7 @@ fun expedite<Asset, Share>(
     clock: &Clock,
 ) {
     registry.assert_valid_version();
+    vault.assert_own_request(request);
     let now_ms = clock.timestamp_ms();
     request.expedite(now_ms).do!(|previous_eligible_at_ms| {
         events::emit_withdrawal_expedited<Asset, Share>(

@@ -433,6 +433,39 @@ fun finalize(
     vault.finalize_withdrawal(&env.registry, request, &env.clock, env.scenario.ctx());
 }
 
+fun finalize_checked(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    request: WithdrawalRequest<TEST_SHARE>,
+    min_assets_out: u64,
+) {
+    vault.finalize_withdrawal_checked(
+        &env.registry,
+        request,
+        min_assets_out,
+        &env.clock,
+        env.scenario.ctx(),
+    );
+}
+
+/// A request of TEST_SHARE that was not made through `vault`: it is derived from another UID.
+fun stray_request(env: &mut Env): WithdrawalRequest<TEST_SHARE> {
+    let mut other = object::new(env.scenario.ctx());
+    let request = withdrawal::new(
+        &mut other,
+        balance::create_for_testing<TEST_SHARE>(1_000),
+        ALICE,
+        1,
+        PAYOUT,
+        option::none(),
+        0,
+        0,
+        &env.clock,
+    );
+    destroy(other);
+    request
+}
+
 /// Issue Operator authorization, leaving OPERATOR as the sender.
 fun operator_auth(
     env: &mut Env,
@@ -2644,6 +2677,139 @@ fun stranger_cannot_finalize_when_a_finalizer_is_named() {
     env.advance_to(MS_PER_DAY);
     env.scenario.next_tx(BOB);
     env.finalize(&mut vault, request);
+    abort
+}
+
+// A named finalizer keeps the exclusive right for one day after eligibility. After that the
+// request is open to anyone, so that it cannot be held as a standing option to leave.
+
+#[test, expected_failure(abort_code = vault::ENotFinalizer, location = vault)]
+fun stranger_cannot_finalize_one_millisecond_before_the_finalizer_term_ends() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(2 * MS_PER_DAY - 1);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun anyone_finalizes_once_the_finalizer_term_has_ended() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    // Eligible after one day; the finalizer's term lasts one more.
+    env.advance_to(2 * MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    env.scenario.next_tx(BOB);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(PAYOUT), 1_000_000);
+    assert_eq!(ts::settled_balance<TEST_ASSET>(BOB), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotFinalizer, location = vault)]
+fun finalizer_term_of_an_expedited_request_runs_from_the_expedition() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    env.advance_to(MS_PER_HOUR + MS_PER_DAY - 1);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun anyone_finalizes_an_expedited_request_a_day_after_the_expedition() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let mut request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(MS_PER_HOUR);
+    env.operator_expedites(&vault, &mut request);
+    env.advance_to(MS_PER_HOUR + MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ERequestExpired, location = vault)]
+fun expired_request_stays_closed_after_the_finalizer_term() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(8 * MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ERequestExpired, location = vault)]
+fun window_shorter_than_the_finalizer_term_never_opens_the_request_to_others() {
+    let mut config = config();
+    config.fulfillment_window_ms = MS_PER_HOUR;
+    let (mut env, mut vault, shares) = setup_queue(config);
+    let request = env.request_to(&mut vault, shares, 1, PAYOUT, option::some(CAROL));
+    env.advance_to(2 * MS_PER_DAY);
+    env.scenario.next_tx(BOB);
+    env.finalize(&mut vault, request);
+    abort
+}
+
+#[test]
+fun checked_finalization_at_its_minimum_output_succeeds() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    env.finalize_checked(&mut vault, request, 1_000_000);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_finalization_below_its_minimum_output_is_rejected() {
+    let (mut env, mut vault, shares) = setup_queue(config());
+    let request = env.request(&mut vault, shares, 1);
+    env.advance_to(MS_PER_DAY);
+    env.finalize_checked(&mut vault, request, 1_000_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ESlippageExceeded, location = vault)]
+fun checked_finalization_that_pays_nothing_reports_slippage_first() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
+    let part = shares.split(1, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    // After a deep loss ten shares are worth one asset unit.
+    env.set_ledger(&mut vault, 100_000, 0);
+    env.advance_to(MS_PER_DAY);
+    env.finalize_checked(&mut vault, request, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EWrongVault, location = vault)]
+fun request_of_another_vault_cannot_be_finalized() {
+    let (mut env, mut vault, _shares) = setup_queue(config());
+    let stray = env.stray_request();
+    env.finalize(&mut vault, stray);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EWrongVault, location = vault)]
+fun request_of_another_vault_cannot_be_cancelled() {
+    let (mut env, mut vault, _shares) = setup_queue(config());
+    let stray = env.stray_request();
+    let _shares = env.cancel(&mut vault, stray);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EWrongVault, location = vault)]
+fun request_of_another_vault_cannot_be_expedited() {
+    let (mut env, mut vault, _shares) = setup_queue(config());
+    let mut stray = env.stray_request();
+    env.operator_expedites(&vault, &mut stray);
     abort
 }
 
