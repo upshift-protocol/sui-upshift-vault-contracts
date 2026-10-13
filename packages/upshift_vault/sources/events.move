@@ -189,6 +189,8 @@ public struct ChangeScheduled<phantom Asset, phantom Share> has copy, drop {
     /// Scheduled value, in the unit of the setting that `action` names.
     value: u64,
     ready_at_ms: u64,
+    /// The change can be executed from `ready_at_ms` until just before this time.
+    expires_at_ms: u64,
 }
 
 public struct ChangeExecuted<phantom Asset, phantom Share> has copy, drop {
@@ -516,8 +518,15 @@ public(package) fun emit_change_scheduled<Asset, Share>(
     action: String,
     value: u64,
     ready_at_ms: u64,
+    expires_at_ms: u64,
 ) {
-    event::emit(ChangeScheduled<Asset, Share> { vault_id, action, value, ready_at_ms });
+    event::emit(ChangeScheduled<Asset, Share> {
+        vault_id,
+        action,
+        value,
+        ready_at_ms,
+        expires_at_ms,
+    });
 }
 
 public(package) fun emit_change_executed<Asset, Share>(
@@ -753,8 +762,9 @@ public fun change_scheduled_for_testing<Asset, Share>(
     action: String,
     value: u64,
     ready_at_ms: u64,
+    expires_at_ms: u64,
 ): ChangeScheduled<Asset, Share> {
-    ChangeScheduled { vault_id, action, value, ready_at_ms }
+    ChangeScheduled { vault_id, action, value, ready_at_ms, expires_at_ms }
 }
 
 #[test_only]

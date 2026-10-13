@@ -4,9 +4,11 @@
 /// One change may be pending per action key:
 ///   (none) -- schedule(v, t) --> (v, ready at t + delay)
 ///   (v, ready) -- schedule(w, u) --> (w, ready at u + delay)   replaces v, restarts the delay
-///   (v, ready) -- execute(now >= ready) --> (none), returns v
+///   (v, ready) -- execute(ready <= now < expiry) --> (none), returns v
 ///   (v, ready) -- cancel --> (none), returns v
-/// The delay is fixed when the change is scheduled. A scheduled change never expires.
+/// The delay is fixed when the change is scheduled. A change expires 14 days after it
+/// becomes ready: one left unexecuted cannot be applied long after the notice it gave.
+/// An expired change is cancelled or replaced like any other.
 ///
 /// Callers authorize every operation and use each key with a single value type.
 /// Naming another value type while a change is pending aborts EValueTypeMismatch.
@@ -30,11 +32,18 @@ const ENotReady: vector<u8> = b"Scheduled change is still timelocked";
 const EReadyTimeOverflow: vector<u8> = b"Scheduled execution time overflows";
 #[error(code = 3)]
 const EValueTypeMismatch: vector<u8> = b"Scheduled change has a different value type";
+#[error(code = 4)]
+const EExpired: vector<u8> = b"Scheduled change has expired; schedule it again";
 
-/// Dynamic-field value with a fixed earliest execution time in Unix milliseconds.
+/// How long a change stays executable once it is ready.
+const EXECUTION_WINDOW_MS: u64 = 1_209_600_000; // 14 days
+
+/// Dynamic-field value executable from `ready_at_ms` until just before `expires_at_ms`,
+/// both in Unix milliseconds.
 public struct PendingChange<Value: store + drop> has drop, store {
     value: Value,
     ready_at_ms: u64,
+    expires_at_ms: u64,
 }
 
 /// Store one pending change per action key.
@@ -51,23 +60,28 @@ public(package) fun schedule<Key: copy + drop + store, Value: store + drop>(
         .timestamp_ms()
         .checked_add(delay_ms)
         .destroy_or!(abort EReadyTimeOverflow);
+    let expires_at_ms = ready_at_ms
+        .checked_add(EXECUTION_WINDOW_MS)
+        .destroy_or!(abort EReadyTimeOverflow);
     parent.assert_value_type<Key, Value>(key);
     let replaced = parent.replace<_, _, PendingChange<Value>>(
         key,
-        PendingChange { value, ready_at_ms },
+        PendingChange { value, ready_at_ms, expires_at_ms },
     );
     (ready_at_ms, replaced.map!(|PendingChange { value, .. }| value))
 }
 
-/// Consume the scheduled value; aborts if absent or its timelock has not elapsed.
-/// This draft gives scheduled changes no execution expiry.
+/// Consume the scheduled value; aborts if absent, if its timelock has not elapsed, or if
+/// it has expired.
 public(package) fun execute<Key: copy + drop + store, Value: store + drop>(
     parent: &mut UID,
     key: Key,
     clock: &Clock,
 ): Value {
-    let PendingChange { value, ready_at_ms } = parent.remove<Key, Value>(key);
-    assert!(clock.timestamp_ms() >= ready_at_ms, ENotReady);
+    let PendingChange { value, ready_at_ms, expires_at_ms } = parent.remove<Key, Value>(key);
+    let now_ms = clock.timestamp_ms();
+    assert!(now_ms >= ready_at_ms, ENotReady);
+    assert!(now_ms < expires_at_ms, EExpired);
     value
 }
 
@@ -90,6 +104,20 @@ public(package) fun ready_at_ms<Key: copy + drop + store, Value: store + drop>(
         key,
         option::none(),
         |change| option::some(change.ready_at_ms),
+    )
+}
+
+/// Return the Unix time in milliseconds from which the scheduled change can no longer be
+/// executed, or None if absent.
+public(package) fun expires_at_ms<Key: copy + drop + store, Value: store + drop>(
+    parent: &UID,
+    key: Key,
+): Option<u64> {
+    parent.assert_value_type<Key, Value>(key);
+    parent.get_fold!<_, PendingChange<Value>, _>(
+        key,
+        option::none(),
+        |change| option::some(change.expires_at_ms),
     )
 }
 

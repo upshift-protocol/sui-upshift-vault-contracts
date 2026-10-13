@@ -5691,6 +5691,7 @@ fun owner_schedules_a_management_fee_change_that_waits_for_the_delay() {
                 b"management_fee".to_string(),
                 300,
                 START_MS + 2 * MS_PER_DAY,
+                START_MS + 16 * MS_PER_DAY,
             ),
         ],
     );
@@ -5780,9 +5781,53 @@ fun management_fee_change_one_millisecond_early_is_rejected() {
 }
 
 #[test]
+fun management_fee_change_executes_one_millisecond_before_it_expires() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    // Ready after the 2-day delay, and executable for 14 days from then.
+    assert_eq!(vault.management_fee_expires_at_ms(), option::some(START_MS + 16 * MS_PER_DAY));
+    env.advance_to(16 * MS_PER_DAY - 1);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    assert_eq!(vault.fee_state().management_fee_bps(), 300);
+    assert_eq!(vault.management_fee_expires_at_ms(), option::none());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = timelock::EExpired, location = timelock)]
+fun management_fee_change_left_for_14_days_after_its_ready_time_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(16 * MS_PER_DAY);
+    let auth = env.owner_auth(&vault);
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    abort
+}
+
+#[test]
+fun expired_management_fee_change_is_cancelled_or_scheduled_again() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.owner_schedules_rate(&mut vault, 300);
+    env.advance_to(20 * MS_PER_DAY);
+    // The expired change is still listed until the Owner removes or replaces it.
+    assert_eq!(vault.pending_management_fee(), option::some(300));
+    let auth = env.owner_auth(&vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, 350, &env.clock);
+    assert_eq!(vault.management_fee_ready_at_ms(), option::some(START_MS + 22 * MS_PER_DAY));
+    assert_eq!(vault.management_fee_expires_at_ms(), option::some(START_MS + 36 * MS_PER_DAY));
+    vault.cancel_management_fee_change(&env.registry, &auth);
+    assert_eq!(vault.pending_management_fee(), option::none());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
 fun executing_a_change_charges_the_old_rate_first_and_the_new_rate_afterwards() {
     let (mut env, mut vault) = setup_vault(config());
     destroy(env.deposit(&mut vault, 1_000_000));
+    // Scheduled two days before the half-year, so that it is ready exactly then.
+    env.advance_to(HALF_YEAR_MS - 2 * MS_PER_DAY);
     env.owner_schedules_rate(&mut vault, 400);
     env.advance_to(HALF_YEAR_MS);
     let auth = env.owner_auth(&vault);
@@ -5831,6 +5876,7 @@ fun rescheduling_replaces_the_pending_rate_and_restarts_the_delay() {
                 b"management_fee".to_string(),
                 500,
                 START_MS + 3 * MS_PER_DAY,
+                START_MS + 17 * MS_PER_DAY,
             ),
         ],
     );

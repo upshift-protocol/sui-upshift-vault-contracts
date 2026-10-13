@@ -36,6 +36,7 @@ use fun fees::contains_address as vector.contains_address;
 use fun may_finalize as WithdrawalRequest.may_finalize;
 use fun timelock::cancel as UID.cancel_change;
 use fun timelock::execute as UID.execute_change;
+use fun timelock::expires_at_ms as UID.change_expires_at_ms;
 use fun timelock::pending_value as UID.pending_change;
 use fun timelock::ready_at_ms as UID.change_ready_at_ms;
 use fun timelock::schedule as UID.schedule_change;
@@ -794,7 +795,8 @@ public fun collect_fees<Asset, Share>(vault: &mut Vault<Asset, Share>, registry:
 }
 
 /// Schedule a management-fee rate in basis points; it can be applied once the vault's
-/// timelock delay has passed. A change already scheduled is replaced and its delay restarts.
+/// timelock delay has passed, and for 14 days from then. A change already scheduled is
+/// replaced and its delay restarts.
 /// Aborts for a rate above 10,000.
 public fun schedule_management_fee_change<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
@@ -807,16 +809,18 @@ public fun schedule_management_fee_change<Asset, Share>(
     fees::assert_management_fee_bps(new_rate_bps);
     let delay_ms = vault.timelock_delay_ms;
     let (ready_at_ms, _) = vault.id.schedule_change(MgmtFeeKey(), new_rate_bps, delay_ms, clock);
+    let expires_at_ms = vault.id.change_expires_at_ms<_, u64>(MgmtFeeKey()).destroy_some();
     events::emit_change_scheduled<Asset, Share>(
         vault.id.to_inner(),
         MANAGEMENT_FEE_ACTION.to_string(),
         new_rate_bps,
         ready_at_ms,
+        expires_at_ms,
     );
 }
 
 /// Apply a ready management-fee change after accruing at the old rate.
-/// Aborts if no change is scheduled or its timelock has not elapsed.
+/// Aborts if no change is scheduled, its timelock has not elapsed, or it has expired.
 public fun execute_management_fee_change<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1364,6 +1368,12 @@ public fun pending_management_fee<Asset, Share>(vault: &Vault<Asset, Share>): Op
 /// Return the scheduled change's Unix execution time in milliseconds, or None if absent.
 public fun management_fee_ready_at_ms<Asset, Share>(vault: &Vault<Asset, Share>): Option<u64> {
     vault.id.change_ready_at_ms<_, u64>(MgmtFeeKey())
+}
+
+/// Return the Unix time in milliseconds from which the scheduled change can no longer be
+/// executed, or None if absent.
+public fun management_fee_expires_at_ms<Asset, Share>(vault: &Vault<Asset, Share>): Option<u64> {
+    vault.id.change_expires_at_ms<_, u64>(MgmtFeeKey())
 }
 
 /// Check current allow-list membership; membership and the enabled flag are separate state.
