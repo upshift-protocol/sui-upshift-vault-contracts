@@ -4732,8 +4732,8 @@ fun management_fee_charged_twice_at_the_same_time_charges_once() {
     vault.charge_management_fee(&env.registry, &env.clock);
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 10_000);
-    // The second call charges nothing and still reports itself.
-    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 2);
+    // The second call changes nothing, so it emits nothing.
+    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 1);
     destroy(vault);
     env.teardown();
 }
@@ -4814,14 +4814,63 @@ fun management_fee_on_an_empty_vault_is_zero_and_advances_the_timestamp() {
 }
 
 #[test]
-fun management_fee_with_no_time_elapsed_is_zero_and_still_emits() {
+fun management_fee_with_no_time_elapsed_is_zero_and_emits_nothing() {
     let (mut env, mut vault) = setup_vault(config());
     destroy(env.deposit(&mut vault, 1_000_000));
     env.scenario.next_tx(BOB);
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 0);
     assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS);
-    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun management_fee_too_small_to_charge_keeps_its_time_and_emits_nothing() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000_000));
+    // 2% a year on 1,000,000,000 is 0.63 of a unit per second.
+    env.advance_to(1_000);
+    env.scenario.next_tx(BOB);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS);
+    assert_eq!(event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>().length(), 0);
+
+    // A second later the two seconds owe 1.27 units: one is charged, and 423 ms stay unpaid.
+    env.advance_to(2_000);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 1);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + 1_577);
+    assert_eq!(
+        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::management_fee_charged_for_testing(
+                object::id(&vault),
+                1,
+                START_MS + 2_000,
+                999_999_999,
+                1_000_000_000,
+            ),
+        ],
+    );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun charging_every_second_collects_what_one_charge_would() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000_000));
+    env.scenario.next_tx(BOB);
+    1_000u64.do!(|second| {
+        env.advance_to((second + 1) * 1_000);
+        vault.charge_management_fee(&env.registry, &env.clock);
+    });
+    // One charge after the same 1,000 seconds would take 634.
+    assert_eq!(fees::management_fee(1_000_000_000, 200, 1_000_000), 634);
+    assert_eq!(vault.total_collectable_fees(), 634);
     destroy(vault);
     env.teardown();
 }
@@ -5696,6 +5745,26 @@ fun management_fee_change_executes_exactly_at_its_ready_time() {
             ),
         ],
     );
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun executing_a_management_fee_change_closes_the_period_at_the_old_rate() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000));
+    let auth = env.owner_auth(&vault);
+    vault.schedule_management_fee_change(&env.registry, &auth, 10_000, &env.clock);
+    env.advance_to(2 * MS_PER_DAY);
+    // Two days at 2% a year on 1,000 owe 0.11 of a unit: nothing is charged.
+    vault.execute_management_fee_change(&env.registry, &auth, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + 2 * MS_PER_DAY);
+
+    // The new rate of 100% a year applies to the one day after the change: 2.74 units.
+    env.advance_to(3 * MS_PER_DAY);
+    vault.charge_management_fee(&env.registry, &env.clock);
+    assert_eq!(vault.total_collectable_fees(), 2);
     destroy(vault);
     env.teardown();
 }

@@ -224,6 +224,10 @@ public fun split_performance_fee(amount: u64, recipients: &vector<Collector>): v
 // === State changes ===
 
 /// Return accrued fees and advance the accrual timestamp; the caller updates the pool.
+/// The timestamp advances by the time that the whole units charged pay for. Time whose fee
+/// is still below one unit is carried to the next call, so charging often loses nothing to
+/// rounding. With a rate of zero or no assets nothing can accrue, and the timestamp moves
+/// to `now_ms`.
 /// The fee is at most the assets it is charged on: a pool larger than the vault's assets
 /// could never be collected, however long the gap since the last charge.
 public(package) fun accrue_management_fee(
@@ -233,8 +237,22 @@ public(package) fun accrue_management_fee(
 ): u64 {
     let elapsed_ms = now_ms - state.fees_timestamp_ms;
     let fee = management_fee(total_assets, state.management_fee_bps, elapsed_ms);
+    // Assets times rate: what a whole year at 10,000 bps would accrue.
+    let yearly = mul(total_assets, state.management_fee_bps as u128);
+    if (yearly == 0 || (fee as u128) >= total_assets) {
+        state.fees_timestamp_ms = now_ms;
+        return (fee as u128).min(total_assets) as u64
+    };
+    // Rounded up, so that no part of a millisecond is ever charged twice.
+    let paid_ms = mul(fee as u128, MS_PER_YEAR * (BPS_DENOMINATOR as u128)).div_ceil(yearly);
+    state.fees_timestamp_ms = state.fees_timestamp_ms + (paid_ms as u64);
+    fee
+}
+
+/// End the accrual period at `now_ms`, writing off time whose fee is still below one unit.
+/// Called when the rate changes, so that the new rate never applies to earlier time.
+public(package) fun close_management_fee_period(state: &mut FeeState, now_ms: u64) {
     state.fees_timestamp_ms = now_ms;
-    (fee as u128).min(total_assets) as u64
 }
 
 /// Calculate performance fees and advance the watermark to the gross pre-fee price.

@@ -415,6 +415,59 @@ fun accrual_equal_to_the_assets_is_charged_in_full() {
 }
 
 #[test]
+fun accrual_that_rounds_to_zero_keeps_the_timestamp() {
+    let mut state = new_state();
+    // 2% a year on 1,000,000,000 is 0.63 of a unit per second.
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
+    assert_eq!(state.fees_timestamp_ms(), 1_000);
+    destroy(state);
+}
+
+#[test]
+fun accrual_advances_by_the_time_the_charged_units_pay_for() {
+    let mut state = new_state();
+    // Two seconds owe 1.27 units. One is charged; it pays for 1,576.8 ms, rounded up.
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 1);
+    assert_eq!(state.fees_timestamp_ms(), 2_577);
+    destroy(state);
+}
+
+#[test]
+fun accrual_every_second_collects_what_one_accrual_would() {
+    let mut state = new_state();
+    let mut total = 0;
+    1_000u64.do!(|second| {
+        total = total + state.accrue_management_fee(1_000_000_000, 2_000 + second * 1_000);
+    });
+    assert_eq!(total, fees::management_fee(1_000_000_000, 200, 1_000_000));
+    assert_eq!(total, 634);
+    destroy(state);
+}
+
+#[test]
+fun accrual_on_no_assets_or_at_a_zero_rate_moves_the_timestamp() {
+    let mut state = new_state();
+    assert_eq!(state.accrue_management_fee(0, 2_000), 0);
+    assert_eq!(state.fees_timestamp_ms(), 2_000);
+    state.set_management_fee_bps(0);
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 0);
+    assert_eq!(state.fees_timestamp_ms(), 3_000);
+    destroy(state);
+}
+
+#[test]
+fun closing_the_period_writes_off_time_too_short_to_charge() {
+    let mut state = new_state();
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
+    state.close_management_fee_period(2_000);
+    assert_eq!(state.fees_timestamp_ms(), 2_000);
+    // The second that was written off is not charged with the next one.
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 3_000), 0);
+    assert_eq!(state.fees_timestamp_ms(), 2_000);
+    destroy(state);
+}
+
+#[test]
 fun accrual_before_a_rate_change_uses_the_old_rate() {
     let mut state = new_state();
     let assets = 1_000_000_000_000;
