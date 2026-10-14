@@ -31,8 +31,6 @@ use fun derived_object::derive_address as ID.derive_address;
 use fun dof::add as UID.add;
 use fun dof::borrow as UID.borrow;
 use fun dof::borrow_mut as UID.borrow_mut;
-#[test_only]
-use fun dof::exists_with_type as UID.exists_with_type;
 use fun fees::contains_address as vector.contains_address;
 use fun fees::total as vector.total;
 use fun may_finalize as WithdrawalRequest.may_finalize;
@@ -1336,7 +1334,7 @@ fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap
 /// as a precondition, because reading the supply aborts without it.
 #[test_only]
 public fun has_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): bool {
-    vault.id.exists_with_type<TreasuryCapKey, TreasuryCap<Share>>(TreasuryCapKey())
+    dof::exists_with_type<TreasuryCapKey, TreasuryCap<Share>>(&vault.id, TreasuryCapKey())
 }
 
 // === Private helpers ===
