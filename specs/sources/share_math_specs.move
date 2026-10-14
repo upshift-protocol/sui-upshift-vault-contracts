@@ -57,6 +57,9 @@ fun assets_for_redemption_spec(shares: u64, total_supply: u64, total_assets: u12
     };
     let assets = share_math::assets_for_redemption(shares, total_supply, total_assets);
     let (burned, paid) = (shares.to_int().mul(total_assets.to_int()), assets.to_int());
+    // Two inequalities here, not a quotient as the README advises: stated as a quotient, this
+    // summary made deposit_then_redeem_spec slow enough to time out. The vault specs state
+    // what a redemption pays as a quotient themselves.
     ensures(total_supply != 0 || assets == shares);
     ensures(total_supply == 0 || paid.mul(total_supply.to_int()).lte(burned));
     ensures(

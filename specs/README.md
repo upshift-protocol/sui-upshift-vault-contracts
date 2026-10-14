@@ -13,7 +13,7 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 | `fees`, performance fee | The share price is floor(10^decimals·A/S). The performance fee is zero at or below the watermark and floor(gain·rate/1,000,000) above it. A crystallization returns that fee and sets the watermark to the price. A settlement pays nothing unless the price is above the watermark, and at most that fee when the recipients' list is empty or its shares add up to 100%, as in every valid fee state; it never lowers the watermark. |
 | `aum_limits` | In full: a report that changes the value is accepted exactly when it starts from a value above zero, is within the per-report bound, keeps its direction within the cumulative budget of the window and does not carry a time before the open window started; what it leaves in the window, including when the window opened. Capital movements move the window's base and nothing else. The setters store what they are given. New limits have no bound above 100%, and every function that changes limits keeps it so; the spec of a report takes that as given. |
 | `timelock` | A scheduled change is stored as ready after the delay and as expiring 14 days later; it executes only in between. |
-| `vault` | For each function below, how idle capital, deployed AUM, share supply, the fee pool and the pending-request counters change, including the fields that must not change. Exactly: `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `cancel_withdrawal`, `collect_fees` (which leaves NAV unchanged) and the supply and counters everywhere. A deposit mints at par with no shares outstanding and floor(a·S/NAV after the settled fee) otherwise. A redemption, instant or queued, takes floor(s·NAV/S) out of the NAV. Neither lowers the price for the other holders. A management-fee accrual adds at most the NAV to the fee pool, and an instant redemption does not lower it. A performance-fee charge takes at most the performance fee out of idle capital, and the fee a deposit settles is at most the performance fee, when the recipients' list is empty or its shares add up to 100%, as in every valid fee state. |
+| `vault` | For `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `deposit`, `redeem`, `finalize_withdrawal_checked`, `cancel_withdrawal`, `charge_management_fee`, `collect_fees`, `charge_performance_fees` and the helpers `open_request`, `accrue_management_fee` and `pay_from_idle`: how idle capital, deployed AUM, share supply, the fee pool and the pending-request counters change, including the fields that must not change. Exactly: `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `cancel_withdrawal`, and the supply and counters everywhere. `collect_fees` takes the same amount out of idle and the fee pool, so NAV is unchanged. A deposit mints at par with no shares outstanding and floor(a·S/NAV after the settled fee) otherwise. A redemption, instant or queued, takes floor(s·NAV/S) out of the NAV. Neither lowers the price for the other holders; for a deposit, the price taken after the fee it settles. A management-fee accrual adds at most the NAV to the fee pool, and an instant redemption does not lower it. A performance-fee charge takes at most the performance fee out of idle capital, and the fee a deposit settles is at most the performance fee, when the recipients' list is empty or its shares add up to 100%, as in every valid fee state. |
 
 ## What is assumed
 
@@ -30,12 +30,13 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 
 ```sh
 brew install asymptotic-code/sui-prover/sui-prover z3 dotnet@8
+brew reinstall --build-from-source asymptotic-code/sui-prover/sui-prover
 sui-prover --path specs
 ```
 
 The run takes about two minutes and ends with `Verification successful`. Do not pass the core package as `--path`: the prover would rewrite its `Move.lock`.
 
-The prover takes its framework and specification library from the head of their branches. Last verified with sui-prover `949d1441`, its Sui framework fork at `a30b3efc` (Sui 1.81.0) and Z3 5.1.0. If the prover reports errors inside its own `sui-specs` package, the installed binary is older than that library: rebuild it with `brew reinstall --build-from-source asymptotic-code/sui-prover/sui-prover`.
+The prover takes its framework and specification library from the head of their branches. Last verified with sui-prover `949d1441`, its Sui framework fork at `a30b3efc` (Sui 1.81.0) and Z3 5.1.0. The second command builds the prover from source: the published binary can be older than that library, and then the prover reports errors inside its own `sui-specs` package.
 
 ## Maintaining
 
@@ -43,9 +44,9 @@ How these specs are built, so that a new one proves quickly and every time:
 
 - A function can have one spec. A proven spec stands in for its function wherever another spec calls it.
 - Keep the specs of functions that call each other in one module. The prover uses the spec of a function that has a loop, and an assumed spec, only inside the module that declares it. This is why the specs of `fees` and of `vault` share a module.
-- Write each formula once, as a function marked `uninterpreted`, and state every spec through it. Name it as `interpreted` only in the spec that ties it to the implementation. Elsewhere the prover then treats two uses with the same arguments as the same value and does not redo the arithmetic.
+- Write each formula once, as a function marked `uninterpreted`, and state every spec through it. Name it as `interpreted` only where its definition is needed: in the spec that ties it to the implementation and in the lemmas about it. Elsewhere the prover then treats two uses with the same arguments as the same value and does not redo the arithmetic.
 - State a quotient as an equality with a division, not as two inequalities.
-- Keep loops out of specs and out of the functions they are about. A sum belongs in a function of its own, with a loop invariant and a spec. A lemma is a function that only counts through a vector, with a spec that states what holds at the end; other specs call it to use that.
+- Keep loops out of specs, and out of functions that do more than loop: a sum belongs in a function of its own, with a loop invariant and a spec. A lemma is a function whose body only counts through a vector; its spec states what holds at the end, and other specs call the function to use that.
 - A spec can pass while proving nothing. After writing or changing one, add `ensures(1u64 == 2u64);` to it alone and check that the prover rejects it. A timeout is not a rejection.
 - A proof that passes only some of the time is not done: run it several times.
 

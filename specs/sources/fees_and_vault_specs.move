@@ -327,7 +327,8 @@ fun scaled_shares_total(_amount: u64, collectors: &vector<Collector>) {
 }
 
 /// Holds before every step: the scaled shares read so far are the amount times the shares
-/// read so far.
+/// read so far. `_amount` is the lemma's parameter, unused in its body; the invariant has to
+/// take it by the same name.
 #[
     mode(spec),
     ext(
@@ -686,8 +687,10 @@ fun performance_fee_due_spec(
     payouts
 }
 
-/// Settling never lowers the watermark, and with nothing to pay it leaves the state as it was.
-/// It pays at most the performance fee at the watermark and rate it started from.
+/// Settling pays nothing unless the price is above the watermark, and at most the performance
+/// fee at the watermark and rate it started from when the recipients' list is empty or adds up
+/// to 100%. It never lowers the watermark, with nothing to pay it leaves the state as it was,
+/// and a valid state stays valid.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::fees::settle_performance_fee))]
 fun settle_performance_fee_spec(
     state: &mut FeeState,
@@ -702,6 +705,10 @@ fun settle_performance_fee_spec(
     ensures(!payouts.is_empty() || state == old_state);
     ensures(total_supply != 0 || payouts.is_empty());
     ensures(
+        payouts.is_empty() ||
+        price_of(total_assets, total_supply, decimals).gt(old_state.high_watermark().to_int()),
+    );
+    ensures(
         !is_whole_or_empty(old_state.performance_fee_recipients()) ||
         sum(&payouts)
             .lte(
@@ -714,6 +721,7 @@ fun settle_performance_fee_spec(
                 ),
             ),
     );
+    ensures(!is_valid_fee_state(old_state) || is_valid_fee_state(state));
     payouts
 }
 
