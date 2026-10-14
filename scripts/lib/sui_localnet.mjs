@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,6 +9,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+// Every sui command reads this empty client config, never the user's. Without a config
+// the CLI asks whether to create one, so it would not run on a fresh machine.
+const suiConfig = mkdtempSync(join(tmpdir(), "upshift-sui-config-"));
+writeFileSync(join(suiConfig, "sui.keystore"), "[]");
+writeFileSync(join(suiConfig, "client.yaml"),
+  `keystore:\n  File: ${JSON.stringify(join(suiConfig, "sui.keystore"))}\n`
+  + "envs: []\nactive_env: ~\nactive_address: ~\n",
+);
+process.env.SUI_CONFIG_DIR = suiConfig;
+process.on("exit", () => rmSync(suiConfig, { recursive: true, force: true }));
 
 // The CLI renders an executed abort as its module, function and named error constant.
 const ABORT = /aborted within function '0x[0-9a-f]+::(\w+)::\w+' at line \d+\. Aborted with error code \d+ --'(\w+)'/;
@@ -30,6 +42,8 @@ export function runCommand(args, timeout = 180_000) {
         resolve({ status: error?.code ?? 0, stdout, stderr });
       }
     });
+    // A command that asks a question then reads the end of input instead of waiting for it.
+    child.stdin.end();
     running.add(child);
   });
 }
