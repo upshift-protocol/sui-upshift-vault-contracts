@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The version the runbooks are verified with.
+  SUI_VERSION: 1.81.1
+  SUI_SHA256: d921910fdedf5ae2bc3f08a7236c57819a457ce53a8cc60c85f3653c7831b5d4
+
+jobs:
+  move:
+    name: Move ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [upshift_vault, upshift_share_template]
+    defaults:
+      run:
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-sui
+        with:
+          version: ${{ env.SUI_VERSION }}
+          sha256: ${{ env.SUI_SHA256 }}
+      - run: sui move build --build-env testnet --warnings-are-errors
+      - run: sui move test --build-env testnet --warnings-are-errors
+
+  # Each branch of a stack can hold a different set of scripts.
+  list-scripts:
+    name: List scripts
+    runs-on: ubuntu-latest
+    outputs:
+      scripts: ${{ steps.list.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          shopt -s nullglob
+          echo "scripts=$(jq -nc '$ARGS.positional' --args scripts/*.mjs)" >> "$GITHUB_OUTPUT"
+
+  script:
+    name: ${{ matrix.script }}
+    needs: list-scripts
+    if: needs.list-scripts.outputs.scripts != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        script: ${{ fromJSON(needs.list-scripts.outputs.scripts) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: ./.github/actions/setup-sui
+        with:
+          version: ${{ env.SUI_VERSION }}
+          sha256: ${{ env.SUI_SHA256 }}
+      - env:
+          SCRIPT: ${{ matrix.script }}
+        run: node "$SCRIPT"

@@ -1,0 +1,48 @@
+name: Set up the Sui CLI
+description: Install a Sui CLI release after checking its archive, and restore the Move dependency cache.
+
+inputs:
+  version:
+    description: Sui CLI release, such as 1.81.1.
+    required: true
+  sha256:
+    description: SHA-256 of the release's ubuntu-x86_64 archive.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the Sui CLI
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.sui-cli
+        key: sui-cli-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+
+    - name: Download the Sui CLI
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        archive="$RUNNER_TEMP/sui.tgz"
+        curl -sSfL -o "$archive" \
+          "https://github.com/MystenLabs/sui/releases/download/testnet-v$VERSION/sui-testnet-v$VERSION-ubuntu-x86_64.tgz"
+        echo "$SHA256  $archive" | sha256sum --check
+        mkdir -p ~/.sui-cli
+        # The archive also holds several gigabytes of other binaries.
+        tar -xzf "$archive" -C ~/.sui-cli ./sui
+        rm "$archive"
+
+    - name: Add the Sui CLI to PATH
+      shell: bash
+      run: |
+        echo "$HOME/.sui-cli" >> "$GITHUB_PATH"
+        ~/.sui-cli/sui --version
+
+    - name: Restore Move dependencies
+      uses: actions/cache@v6
+      with:
+        path: ~/.move
+        key: move-${{ hashFiles('packages/*/Move.lock') }}
