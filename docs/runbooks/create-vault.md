@@ -1,6 +1,6 @@
 # Create a vault
 
-Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. Variables and signing: [Runbooks](README.md).
+Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction). Variables and signing: [Runbooks](README.md).
 
 ## Decide first
 
@@ -11,7 +11,7 @@ Each vault has its own share currency, published from the [share template](../..
 | Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. |
 | Share decimals | The asset's decimals, at most 18. Fixed. |
 | Share symbol | Fixed. |
-| Share name, description, icon URL | The Owner can change them later with `update_metadata`. |
+| Share name, description, icon URL | The Owner can change them later with `update_metadata` ([step 2](#2-publish-it-immutable--mpc-creator)). |
 
 **`vault_params::new`**, in argument order. Amounts are in asset base units.
 
@@ -63,11 +63,23 @@ sui client ptb \
 
 A share package never needs an upgrade. Destroying its UpgradeCap in the publishing transaction leaves no key that could change the share's module.
 
+This does not freeze the share's metadata. It lives in the `Currency<SHARE>` object, and a change needs the `MetadataCap`, which the vault holds from step 4 on:
+
+| Field | After the publish |
+|---|---|
+| Name, description, icon URL | The Owner changes them with `vault::update_metadata`. |
+| Symbol, decimals | Fixed. The CoinRegistry has no call that changes them, whatever happens to the package. |
+| Regulated (deny list) | Never. A currency becomes regulated only while it is created, and vault creation rejects a regulated share. |
+
+Of the CoinRegistry calls, only `new_currency` must come from the share's own module, and step 3 makes it once. An immutable package loses nothing else.
+
 From `result.json`, record the share package ID (`SHARE` is `<it>::share::SHARE`) and `CREATOR_CAP`, the created `ShareCreatorCap`, owned by `CREATOR`. No UpgradeCap is created.
 
 Add a `Published.toml` to `SHARE_DIR` as in [initial publish, step 2](initial-publish.md#2-record-the-publication), without `upgrade-capability`, and run `sui client verify-source "${SHARE_DIR}"`.
 
 ## 3. Create the currency — MPC `CREATOR`
+
+A separate transaction from step 2: the package's `init` transfers the ShareCreatorCap to the publisher, so later commands of step 2 cannot use it.
 
 ```sh
 sui client ptb \
@@ -82,7 +94,7 @@ Mint no share before step 4: creation aborts while any share is in circulation.
 
 ## 4. Create the vault — MPC `CREATOR`
 
-A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. Replace the example values with the ones decided above.
+A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead. Replace the example values with the ones decided above.
 
 ```sh
 sui client ptb \
@@ -129,6 +141,45 @@ sui client ptb \
 ```
 
 Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. The [settings](../../packages/upshift_vault/README.md#settings) list them all.
+
+## Steps 4 and 5 in one transaction
+
+When `CREATOR` is also `OWNER` — MPC `CREATOR`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's `owner` input must be `CREATOR`, or `vault::auth` aborts.
+
+```sh
+sui client ptb \
+  --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[]" --assign performance_recipients \
+  --move-call "${CORE}::fees::new_params" \
+    100 0 50 86400000 fee_collectors performance_recipients \
+  --assign fee_params \
+  --move-call "${CORE}::vault_params::new" \
+    "@${CREATOR}" "vector[@${OPERATOR}]" \
+    1000 "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" 1000 500 \
+    0 604800000 86400000 fee_params \
+  --assign params \
+  --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::VaultCreatorRole>" "@${REGISTRY}" \
+  --assign creator_auth \
+  --move-call "${CORE}::coin_entry::create_vault<${ASSET},${SHARE}>" \
+    "@${REGISTRY}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
+    creator_auth params @0x6 \
+  --assign vault \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    vault "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::vault::register_subaccount<${ASSET},${SHARE}>" \
+    vault "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
+  --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
+    vault "@${REGISTRY}" owner_auth \
+  --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}" \
+  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+```
+
+- Put `share_vault` last. Without it the dry run fails with `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
+- Record `VAULT` from `VaultCreated` and check the events of both steps.
+
+Steps 2, 3 and 4 stay separate whoever signs them; the reasons are at steps 3 and 4.
 
 ## 6. Check
 

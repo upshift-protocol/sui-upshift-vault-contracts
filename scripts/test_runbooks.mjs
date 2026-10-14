@@ -192,40 +192,43 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--gas-budget", GAS_BUDGET,
   ), `0x2::coin::Coin<${assetType}>`).objectId;
 
-  // The vault's share package: the template with this vault's constants, published immutable.
-  const sharePath = join(temporary, "share-vault1");
-  await packageCopy(join(ROOT, "packages/upshift_share_template"), sharePath, chainId);
-  const shareSource = join(sharePath, "sources/share.move");
-  await replaceIn(shareSource, 'b"UPSHARE"', 'b"UPV1"');
-  await replaceIn(shareSource, 'b"Upshift Share"', 'b"Upshift Vault 1"');
-  const sharePublished = await admin.run(
-    "ptb", "--publish", sharePath, "--assign", "upgrade_cap",
-    "--move-call", "0x2::package::make_immutable", "upgrade_cap",
-  );
-  const sharePackage = publishedPackage(sharePublished, "share");
-  const shareType = `${sharePackage}::share::SHARE`;
-  assert(!sharePublished.objectChanges.some(
-    (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
-  ), JSON.stringify(sharePublished.objectChanges));
-  const creatorCap = created(sharePublished, `${sharePackage}::share::ShareCreatorCap`);
-  assert.equal(creatorCap.owner.AddressOwner, admin.address);
-  await writePublication(sharePath, {
-    chainId, packageId: sharePackage, originalId: sharePackage, version: 1,
-  });
-  await verifySource(sharePath);
-
-  const shareCreated = await admin.run(
-    "ptb", "--move-call", `${sharePackage}::share::create_share`,
-    `@${creatorCap.objectId}`, COIN_REGISTRY, "--assign", "caps",
-    "--transfer-objects", "[caps.0, caps.1]", `@${admin.address}`,
-  );
-  const treasuryCap = created(shareCreated, `0x2::coin::TreasuryCap<${shareType}>`).objectId;
-  const metadataCap = created(shareCreated, `0x2::coin_registry::MetadataCap<${shareType}>`).objectId;
-  const shareCurrency = created(shareCreated, `0x2::coin_registry::Currency<${shareType}>`).objectId;
-
-  const types = `<${assetType},${shareType}>`;
-  const vaultCreated = await admin.run(
-    "ptb",
+  // A vault's share package: the template with the vault's constants, published immutable, and
+  // its currency.
+  const shareCurrency = async (label, symbol, name) => {
+    const path = join(temporary, label);
+    await packageCopy(join(ROOT, "packages/upshift_share_template"), path, chainId);
+    const source = join(path, "sources/share.move");
+    await replaceIn(source, 'b"UPSHARE"', `b"${symbol}"`);
+    await replaceIn(source, 'b"Upshift Share"', `b"${name}"`);
+    const published = await admin.run(
+      "ptb", "--publish", path, "--assign", "upgrade_cap",
+      "--move-call", "0x2::package::make_immutable", "upgrade_cap",
+    );
+    const sharePackage = publishedPackage(published, "share");
+    const type = `${sharePackage}::share::SHARE`;
+    assert(!published.objectChanges.some(
+      (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
+    ), JSON.stringify(published.objectChanges));
+    const creatorCap = created(published, `${sharePackage}::share::ShareCreatorCap`);
+    assert.equal(creatorCap.owner.AddressOwner, admin.address);
+    await writePublication(path, {
+      chainId, packageId: sharePackage, originalId: sharePackage, version: 1,
+    });
+    await verifySource(path);
+    const registered = await admin.run(
+      "ptb", "--move-call", `${sharePackage}::share::create_share`,
+      `@${creatorCap.objectId}`, COIN_REGISTRY, "--assign", "caps",
+      "--transfer-objects", "[caps.0, caps.1]", `@${admin.address}`,
+    );
+    return {
+      type,
+      treasuryCap: created(registered, `0x2::coin::TreasuryCap<${type}>`).objectId,
+      metadataCap: created(registered, `0x2::coin_registry::MetadataCap<${type}>`).objectId,
+      currency: created(registered, `0x2::coin_registry::Currency<${type}>`).objectId,
+    };
+  };
+  // Step 4's commands before the creation call: the fee and vault inputs and the authorization.
+  const creationInputs = (vaultOwner) => [
     "--move-call", `${core}::fees::collector`, `@${owner.address}`, "1000000",
     "--assign", "collector",
     "--make-move-vec", `<${core}::fees::Collector>`, "[collector]", "--assign", "fee_collectors",
@@ -234,15 +237,24 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "100", "0", "50", "86400000", "fee_collectors", "performance_recipients",
     "--assign", "fee_params",
     "--move-call", `${core}::vault_params::new`,
-    `@${owner.address}`, `vector[@${user}]`,
+    `@${vaultOwner}`, `vector[@${user}]`,
     "1000", U64_MAX, U64_MAX, U64_MAX, AUM_INCREASE_BPS, AUM_DECREASE_BPS,
     "0", "604800000", "86400000", "fee_params",
     "--assign", "params",
     "--move-call", `${core}::registry::auth<${core}::roles::VaultCreatorRole>`,
     `@${registryId}`, "--assign", "creator_auth",
-    "--move-call", `${core}::coin_entry::create_vault_and_share${types}`,
-    `@${registryId}`, `@${treasuryCap}`, `@${metadataCap}`, `@${assetCurrency}`, `@${shareCurrency}`,
-    "creator_auth", "params", CLOCK,
+  ];
+  const creationArguments = (share) => [
+    `@${registryId}`, `@${share.treasuryCap}`, `@${share.metadataCap}`, `@${assetCurrency}`,
+    `@${share.currency}`, "creator_auth", "params", CLOCK,
+  ];
+
+  const share = await shareCurrency("share-vault1", "UPV1", "Upshift Vault 1");
+  const shareType = share.type;
+  const types = `<${assetType},${shareType}>`;
+  const vaultCreated = await admin.run(
+    "ptb", ...creationInputs(owner.address),
+    "--move-call", `${core}::coin_entry::create_vault_and_share${types}`, ...creationArguments(share),
   );
   const [{ vault_id: vaultId, owner: vaultOwner }] = emitted(vaultCreated, core, "VaultCreated");
   assert.equal(vaultOwner, owner.address);
@@ -270,6 +282,44 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(configuredVault.deposit_cap, "100000000000");
   assert.equal(configuredVault.paused, false);
   console.log("PASS create-vault: immutable share package, currency and vault created by the MPC, set up by the Owner");
+
+  // When CREATOR is also OWNER, steps 4 and 5 are one transaction: the vault is shared after the
+  // Owner's calls. The share package is immutable, yet its name, description and icon change.
+  const combinedShare = await shareCurrency("share-vault2", "UPV2", "Upshift Vault 2");
+  const combinedTypes = `<${assetType},${combinedShare.type}>`;
+  const combinedCreation = [
+    "ptb", ...creationInputs(admin.address),
+    "--move-call", `${core}::coin_entry::create_vault${combinedTypes}`,
+    ...creationArguments(combinedShare), "--assign", "vault",
+    "--move-call",
+    `${core}::vault::auth<${assetType},${combinedShare.type},${core}::roles::OwnerRole>`,
+    "vault", `@${registryId}`, "--assign", "owner_auth",
+    "--move-call", `${core}::vault::register_subaccount${combinedTypes}`,
+    "vault", `@${registryId}`, "owner_auth", `@${subaccount}`,
+    "--move-call", `${core}::vault::attach_withdrawal_queue${combinedTypes}`,
+    "vault", `@${registryId}`, "owner_auth",
+    "--move-call", `${core}::vault::update_metadata${combinedTypes}`,
+    "vault", `@${registryId}`, `@${combinedShare.currency}`, "owner_auth",
+    '"Upshift Vault 2 Share"', '"Receipt for deposits"', '"https://example.com/v2.png"',
+  ];
+  // A vault cannot be dropped, so the transaction fails unless it ends by sharing the vault.
+  const unshared = await admin.dryRun(...combinedCreation);
+  assert.match(unshared.stdout, /failure due to UnusedValueWithoutDrop/);
+  const combined = await admin.run(
+    ...combinedCreation,
+    "--move-call", `${core}::coin_entry::share_vault${combinedTypes}`, "vault", `@${registryId}`,
+  );
+  const [{ vault_id: combinedId }] = emitted(combined, core, "VaultCreated");
+  const combinedVault = await client("object", combinedId);
+  assert("Shared" in combinedVault.owner, JSON.stringify(combinedVault.owner));
+  assert.equal(combinedVault.content.roles.owner, admin.address);
+  assert.equal(combinedVault.content.subaccount_count, "1");
+  assert.equal(combinedVault.content.queue_attached, true);
+  const renamed = (await client("object", combinedShare.currency)).content;
+  assert.equal(renamed.name, "Upshift Vault 2 Share");
+  assert.equal(renamed.icon_url, "https://example.com/v2.png");
+  assert.equal(renamed.symbol, "UPV2");
+  console.log("PASS create-vault: steps 4 and 5 in one transaction; the immutable share's metadata changes");
 
   const deposit = (pkg, payment) => [
     "ptb", "--move-call", `${pkg}::coin_entry::deposit${types}`,
