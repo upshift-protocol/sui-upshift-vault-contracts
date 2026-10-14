@@ -4,6 +4,6 @@
 .coverage*
 Pub.*.toml
 .DS_Store
-specs/*/Move.lock
-specs/*/output/
+specs/Move.lock
+specs/output/
 sui-prover.log.*

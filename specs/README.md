@@ -1,13 +1,6 @@
 # Formal specifications
 
-Specifications of the core package for the [Sui Prover](https://github.com/asymptotic-code/sui-prover). The prover checks each one for every possible input, where a unit test checks the inputs it was given. Neither package here is published, and neither builds with the ordinary Sui CLI: they use the prover's standard library.
-
-| Directory | Package | Covers |
-|---|---|---|
-| `specs/calculations` | `upshift_vault_specs` | Calculations: `share_math`, `fees`, `aum_limits`, `timelock` |
-| `specs/ledger` | `upshift_vault_ledger_specs` | Ledger changes of the `vault` functions that move funds |
-
-They are separate packages because the prover crashes when one package holds both a type invariant on the fee or AUM-limit state and a spec that takes the vault, which holds both states.
+Specifications of the core package for the [Sui Prover](https://github.com/asymptotic-code/sui-prover). The prover checks each one for every possible input, where a unit test checks the inputs it was given. This package, `upshift_vault_specs`, is not published, and it does not build with the ordinary Sui CLI: it uses the prover's standard library.
 
 ## What is proven
 
@@ -16,16 +9,16 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 | Module | Properties |
 |---|---|
 | `share_math` | In full: a deposit mints floor(a·S/A) shares and a redemption pays floor(s·A/S) assets, at par while S = 0; redeeming the whole supply pays exactly A. With shares outstanding, depositing and redeeming at once returns no more than was paid, and neither a deposit nor a redemption lowers the price for the other holders. |
-| `fees` | In full: the instant-redemption fee is rounded up and, at a rate of at most 100%, at most the gross amount; a management-fee accrual charges at most the assets and, below that cap, loses nothing to rounding: the fee and the carried remainder add up to what accrued; a rate setter rejects exactly the rates above 100%, and a performance rate above zero that has no recipient. A fee split pays one amount for each collector, each at most the amount times that collector's share, and at most the amount in total when the list is empty or its shares add up to 100%. In every fee state, no rate exceeds 100% and each list of collectors is empty or has shares that add up to 100%. |
-| `fees`, performance fee | The share price is floor(10^decimals·A/S). The performance fee is zero at or below the watermark and floor(gain·rate/1,000,000) above it. A crystallization returns that fee and sets the watermark to the price. A settlement pays at most that fee, and nothing unless the price is above the watermark; it never lowers the watermark. |
-| `aum_limits` | In full: a report that changes the value is accepted exactly when it starts from a value above zero, is within the per-report bound, keeps its direction within the cumulative budget of the window and does not carry a time before the open window started; what it leaves in the window, including when the window opened. Capital movements move the window's base and nothing else. The setters store what they are given. No bound ever exceeds 100%. |
+| `fees` | In full: the instant-redemption fee is rounded up and, at a rate of at most 100%, at most the gross amount; a management-fee accrual charges at most the assets and, below that cap, loses nothing to rounding: the fee and the carried remainder add up to what accrued; a rate setter rejects exactly the rates above 100%, and a performance rate above zero that has no recipient. A fee split pays one amount for each collector, each at most the amount times that collector's share, and at most the amount in total when the list is empty or its shares add up to 100%. A fee state is valid when no rate exceeds 100% and each list of collectors is empty or has shares that add up to 100%: a new fee state is valid, and every function that changes one keeps it valid. |
+| `fees`, performance fee | The share price is floor(10^decimals·A/S). The performance fee is zero at or below the watermark and floor(gain·rate/1,000,000) above it. A crystallization returns that fee and sets the watermark to the price. A settlement pays nothing unless the price is above the watermark, and at most that fee when the recipients' list is empty or its shares add up to 100%, as in every valid fee state; it never lowers the watermark. |
+| `aum_limits` | In full: a report that changes the value is accepted exactly when it starts from a value above zero, is within the per-report bound, keeps its direction within the cumulative budget of the window and does not carry a time before the open window started; what it leaves in the window, including when the window opened. Capital movements move the window's base and nothing else. The setters store what they are given. New limits have no bound above 100%, and every function that changes limits keeps it so; the spec of a report takes that as given. |
 | `timelock` | A scheduled change is stored as ready after the delay and as expiring 14 days later; it executes only in between. |
-| `vault` | For each function below, how idle capital, deployed AUM, share supply, the fee pool and the pending-request counters change, including the fields that must not change. Exactly: `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `cancel_withdrawal`, `collect_fees` (which leaves NAV unchanged) and the supply and counters everywhere. A deposit mints at par with no shares outstanding and floor(a·S/NAV after the settled fee) otherwise. A redemption, instant or queued, takes floor(s·NAV/S) out of the NAV. Neither lowers the price for the other holders. A management-fee accrual adds at most the NAV to the fee pool, and an instant redemption does not lower it. A performance-fee charge takes at most the performance fee out of idle capital, and the fee a deposit settles is at most the performance fee, when the recipients' list is empty or its shares add up to 100%; that every fee state has such a list is proven in `specs/calculations`. |
+| `vault` | For each function below, how idle capital, deployed AUM, share supply, the fee pool and the pending-request counters change, including the fields that must not change. Exactly: `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `cancel_withdrawal`, `collect_fees` (which leaves NAV unchanged) and the supply and counters everywhere. A deposit mints at par with no shares outstanding and floor(a·S/NAV after the settled fee) otherwise. A redemption, instant or queued, takes floor(s·NAV/S) out of the NAV. Neither lowers the price for the other holders. A management-fee accrual adds at most the NAV to the fee pool, and an instant redemption does not lower it. A performance-fee charge takes at most the performance fee out of idle capital, and the fee a deposit settles is at most the performance fee, when the recipients' list is empty or its shares add up to 100%, as in every valid fee state. |
 
 ## What is assumed
 
-- `std::u128::pow` returns base^exponent and aborts only on overflow. The prover cannot follow its loop. The specs of the share price and of everything about the performance fee rely on this, in both packages.
-- A vault has its TreasuryCap attached. Creation attaches it and nothing removes it; each ledger spec proves that it is still attached afterwards.
+- `std::u128::pow` returns base^exponent and aborts only on overflow. The prover cannot follow its loop. The specs of the share price and of everything about the performance fee rely on this.
+- A vault has its TreasuryCap attached. Creation attaches it and nothing removes it; each `vault` spec proves that it is still attached afterwards.
 
 ## What is not covered
 
@@ -37,11 +30,10 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 
 ```sh
 brew install asymptotic-code/sui-prover/sui-prover z3 dotnet@8
-sui-prover --path specs/calculations
-sui-prover --path specs/ledger
+sui-prover --path specs
 ```
 
-Each run takes about a minute and ends with `Verification successful`. Do not pass the core package as `--path`: the prover would rewrite its `Move.lock`.
+The run takes about two minutes and ends with `Verification successful`. Do not pass the core package as `--path`: the prover would rewrite its `Move.lock`.
 
 The prover takes its framework and specification library from the head of their branches. Last verified with sui-prover `949d1441`, its Sui framework fork at `a30b3efc` (Sui 1.81.0) and Z3 5.1.0. If the prover reports errors inside its own `sui-specs` package, the installed binary is older than that library: rebuild it with `brew reinstall --build-from-source asymptotic-code/sui-prover/sui-prover`.
 
@@ -50,7 +42,7 @@ The prover takes its framework and specification library from the head of their 
 How these specs are built, so that a new one proves quickly and every time:
 
 - A function can have one spec. A proven spec stands in for its function wherever another spec calls it.
-- Keep the specs of functions that call each other in one module. The prover uses the spec of a function that has a loop, and an assumed spec, only inside the module that declares it.
+- Keep the specs of functions that call each other in one module. The prover uses the spec of a function that has a loop, and an assumed spec, only inside the module that declares it. This is why the specs of `fees` and of `vault` share a module.
 - Write each formula once, as a function marked `uninterpreted`, and state every spec through it. Name it as `interpreted` only in the spec that ties it to the implementation. Elsewhere the prover then treats two uses with the same arguments as the same value and does not redo the arithmetic.
 - State a quotient as an equality with a division, not as two inequalities.
 - Keep loops out of specs and out of the functions they are about. A sum belongs in a function of its own, with a loop invariant and a spec. A lemma is a function that only counts through a vector, with a spec that states what holds at the end; other specs call it to use that.
@@ -59,7 +51,7 @@ How these specs are built, so that a new one proves quickly and every time:
 
 What to keep in step:
 
-- The ledger package repeats the specs of the functions its vault specs call through: two `share_math` conversions, `fees::total`, the fee split and the performance fee. Keep them the same as in `specs/calculations`, except where a comment in the ledger package says why they differ.
 - Loop invariants name variables of the function they belong to, some of them generated by the compiler (`v2` in `pay_from_idle`; `r`, `i` and `stop` inside the standard loop macros). When such a function's body changes, the prover lists the names it now expects.
-- A function added to `fees` or `aum_limits` that returns or changes the state needs a spec, so that the type invariant is checked for it.
+- A function added to `fees` or `aum_limits` that returns or changes the state needs a spec that proves the state valid afterwards, as the specs of the existing ones do with `is_valid_fee_state` and `are_valid_limits`. Nothing checks this for a function without one. The prover's own type invariants are not used: it crashes when a package holds one for either state together with a spec that takes the vault, which holds both.
+- Do not name a helper `<type>_inv`: the prover takes a function with such a name for a type invariant.
 - prettier-move cannot parse the spec attributes. Format these files by hand: four spaces, 100 columns.

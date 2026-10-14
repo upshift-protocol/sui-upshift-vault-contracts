@@ -1,11 +1,12 @@
-/// Proves when an AUM report is accepted, what it counts against the 24-hour window, and
-/// that capital movements move the window's base without touching the counted sums.
+/// Proves when an AUM report is accepted, what it counts against the 24-hour window, that
+/// capital movements move the window's base without touching the counted sums, and that no
+/// bound of the limits ever exceeds 100%.
 module upshift_vault_specs::aum_limits_specs;
 
 use upshift_vault::aum_limits::{Self, AumLimits};
 
 #[mode(spec), ext(spec_only)]
-use prover::prover::{asserts, clone, ensures};
+use prover::prover::{asserts, clone, ensures, requires};
 
 #[mode(spec), ext(spec_only)]
 const BPS_DENOMINATOR: u64 = 10_000;
@@ -14,10 +15,11 @@ const MAX_BPS: u64 = 10_000;
 #[mode(spec), ext(spec_only)]
 const WINDOW_MS: u64 = 86_400_000;
 
-/// Every bound is at most 10,000 basis points. The prover assumes this of every `AumLimits`
-/// a spec receives and checks it of every one a spec returns or leaves behind.
-#[mode(spec), ext(spec_only(inv_target = upshift_vault::aum_limits::AumLimits))]
-public fun aum_limits_inv(limits: &AumLimits): bool {
+/// Whether every bound is at most 10,000 basis points. All limits satisfy this: the spec of
+/// `new` proves it of the result, and the spec of each function that changes limits proves
+/// that limits that satisfied it still do.
+#[mode(spec), ext(spec_only, pure)]
+fun are_valid_limits(limits: &AumLimits): bool {
     limits.increase_bps() <= MAX_BPS && limits.decrease_bps() <= MAX_BPS &&
     limits.cumulative_increase_bps() <= MAX_BPS &&
     limits.cumulative_decrease_bps() <= MAX_BPS
@@ -27,7 +29,9 @@ public fun aum_limits_inv(limits: &AumLimits): bool {
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::new))]
 fun new_spec(increase_bps: u64, decrease_bps: u64): AumLimits {
     asserts(increase_bps <= MAX_BPS && decrease_bps <= MAX_BPS);
-    aum_limits::new(increase_bps, decrease_bps)
+    let limits = aum_limits::new(increase_bps, decrease_bps);
+    ensures(are_valid_limits(&limits));
+    limits
 }
 
 /// `set_report_limits` aborts only when a bound exceeds 10,000. It stores the two bounds, says
@@ -46,6 +50,7 @@ fun set_report_limits_spec(limits: &mut AumLimits, increase_bps: u64, decrease_b
     ensures(limits.window_base() == old.window_base());
     ensures(limits.window_increase() == old.window_increase());
     ensures(limits.window_decrease() == old.window_decrease());
+    ensures(!are_valid_limits(old) || are_valid_limits(limits));
     changed
 }
 
@@ -63,6 +68,7 @@ fun set_cumulative_limits_spec(limits: &mut AumLimits, increase_bps: u64, decrea
     ensures(limits.decrease_bps() == old.decrease_bps());
     ensures(!limits.window_open() && limits.window_base() == 0);
     ensures(limits.window_increase() == 0 && limits.window_decrease() == 0);
+    ensures(!are_valid_limits(old) || are_valid_limits(limits));
 }
 
 /// A report that repeats the value never aborts and changes nothing. Any other report aborts
@@ -73,6 +79,8 @@ fun set_cumulative_limits_spec(limits: &mut AumLimits, increase_bps: u64, decrea
 /// the bounds stay as they were.
 #[mode(spec), ext(spec(prove, target = upshift_vault::aum_limits::record_report))]
 fun record_report_spec(limits: &mut AumLimits, previous: u64, reported: u64, now_ms: u64) {
+    // With a bound above 100% the sum of a window could outgrow u64: one more way to abort.
+    requires(are_valid_limits(limits));
     let old = clone!(limits);
     let (changed, is_increase) = (reported != previous, reported > previous);
     let (bps, delta) = (BPS_DENOMINATOR.to_int(), reported.to_int().sub(previous.to_int()).abs());
@@ -121,6 +129,7 @@ fun record_report_spec(limits: &mut AumLimits, previous: u64, reported: u64, now
     } else {
         ensures(limits == old);
     };
+    ensures(!are_valid_limits(old) || are_valid_limits(limits));
 }
 
 /// `record_deployment` never aborts. With no window open it changes nothing. With a window
@@ -143,6 +152,7 @@ fun record_deployment_spec(limits: &mut AumLimits, amount: u64) {
     } else {
         ensures(limits == old);
     };
+    ensures(!are_valid_limits(old) || are_valid_limits(limits));
 }
 
 /// `record_return` never aborts. With no window open it changes nothing. With a window open
@@ -164,4 +174,5 @@ fun record_return_spec(limits: &mut AumLimits, amount: u64) {
     } else {
         ensures(limits == old);
     };
+    ensures(!are_valid_limits(old) || are_valid_limits(limits));
 }
