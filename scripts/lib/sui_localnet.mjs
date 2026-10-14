@@ -235,7 +235,8 @@ export async function withLocalNetwork(prefix, verify) {
       node.once("error", rejectSpawn);
     });
     await waitForNode(url, node, base);
-    await verify({ client, reject, temporary });
+    // Without --json, for commands whose output is not JSON, such as serialized transactions.
+    await verify({ client, reject, temporary, clientArgs: base.slice(0, -1) });
   } finally {
     process.removeListener("SIGINT", onInterrupt);
     process.removeListener("SIGTERM", onTerminate);

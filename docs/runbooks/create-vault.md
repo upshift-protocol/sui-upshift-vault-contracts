@@ -1,0 +1,139 @@
+# Create a vault
+
+Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. Variables and signing: [Runbooks](README.md).
+
+## Decide first
+
+**The currencies.**
+
+| Item | Rule |
+|---|---|
+| Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. |
+| Share decimals | The asset's decimals, at most 18. Fixed. |
+| Share symbol | Fixed. |
+| Share name, description, icon URL | The Owner can change them later with `update_metadata`. |
+
+**`vault_params::new`**, in argument order. Amounts are in asset base units.
+
+| # | Argument | Rule |
+|---|---|---|
+| 1 | `owner` | `OWNER`. Not the vault's or the Registry's address. |
+| 2 | `operators` | Addresses granted OperatorRole. May be empty. |
+| 3 | `min_deposit` | |
+| 4 | `deposit_cap` | Across the vault. |
+| 5 | `max_deposit_amount` | Per call. At least 1. |
+| 6 | `max_withdrawal_amount` | Per call, gross. At least 1. |
+| 7 | `aum_increase_limit_bps` | Per report. At most 10,000. |
+| 8 | `aum_decrease_limit_bps` | Per report. At most 10,000. |
+| 9 | `cooldown_ms` | At most 30 days. `0` means no wait. |
+| 10 | `fulfillment_window_ms` | At most 90 days. `0` means no expiry. |
+| 11 | `timelock_delay_ms` | For management-fee changes. At most 30 days. Fixed for the vault's life. |
+| 12 | `fees` | From `fees::new_params`, below. |
+
+**`fees::new_params`**, in argument order.
+
+| # | Argument | Rule |
+|---|---|---|
+| 1 | `management_fee_bps` | Annual. At most 10,000. Changes later go through the timelock. |
+| 2 | `performance_fee_rate` | Millionths. At most 1,000,000. Above zero needs a recipient. |
+| 3 | `instant_redemption_fee_bps` | At most 10,000. |
+| 4 | `watermark_window_ms` | At most 365 days. |
+| 5 | `fee_collectors` | `fees::collector(address, share)`, shares in millionths totalling 1,000,000. May be empty until set. |
+| 6 | `performance_fee_recipients` | The same form. |
+
+The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them in step 5.
+
+## 1. Prepare the share package
+
+Copy `packages/upshift_share_template` to a directory for this vault and keep it with the vault's records. Set the constants in its `sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`), then build and test it:
+
+```sh
+sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK"
+sui move --warnings-are-errors test --path "${SHARE_DIR}" --build-env "$NETWORK"
+```
+
+## 2. Publish it immutable — MPC `CREATOR`
+
+```sh
+sui client ptb \
+  --publish "${SHARE_DIR}" --assign upgrade_cap \
+  --move-call 0x2::package::make_immutable upgrade_cap \
+  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+```
+
+A share package never needs an upgrade. Destroying its UpgradeCap in the publishing transaction leaves no key that could change the share's module.
+
+From `result.json`, record the share package ID (`SHARE` is `<it>::share::SHARE`) and `CREATOR_CAP`, the created `ShareCreatorCap`, owned by `CREATOR`. No UpgradeCap is created.
+
+Add a `Published.toml` to `SHARE_DIR` as in [initial publish, step 2](initial-publish.md#2-record-the-publication), without `upgrade-capability`, and run `sui client verify-source "${SHARE_DIR}"`.
+
+## 3. Create the currency — MPC `CREATOR`
+
+```sh
+sui client ptb \
+  --move-call "${SHARE_PACKAGE}::share::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
+  --transfer-objects "[caps.0, caps.1]" "@${CREATOR}" \
+  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+```
+
+Record the created `TREASURY_CAP` (`0x2::coin::TreasuryCap<SHARE>`), `METADATA_CAP` (`0x2::coin_registry::MetadataCap<SHARE>`) and `SHARE_CURRENCY` (`0x2::coin_registry::Currency<SHARE>`). Look up `ASSET_CURRENCY`, the object ID of `0x2::coin_registry::Currency<ASSET>`, in an explorer.
+
+Mint no share before step 4: creation aborts while any share is in circulation.
+
+## 4. Create the vault — MPC `CREATOR`
+
+A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. Replace the example values with the ones decided above.
+
+```sh
+sui client ptb \
+  --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[]" --assign performance_recipients \
+  --move-call "${CORE}::fees::new_params" \
+    100 0 50 86400000 fee_collectors performance_recipients \
+  --assign fee_params \
+  --move-call "${CORE}::vault_params::new" \
+    "@${OWNER}" "vector[@${OPERATOR}]" \
+    1000 "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" 1000 500 \
+    0 604800000 86400000 fee_params \
+  --assign params \
+  --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::VaultCreatorRole>" "@${REGISTRY}" \
+  --assign creator_auth \
+  --move-call "${CORE}::coin_entry::create_vault_and_share<${ASSET},${SHARE}>" \
+    "@${REGISTRY}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
+    creator_auth params @0x6 \
+  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+```
+
+Check the events and record `VAULT`:
+
+- `VaultCreated`: `vault_id` is `VAULT`, `owner` is `OWNER`.
+- `RoleGranted`: OperatorRole for each operator.
+
+## 5. Configure the vault — MPC `OWNER`
+
+One transaction with the calls this vault needs. For example, a subaccount, the cumulative AUM bounds and the limits:
+
+```sh
+sui client ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::vault::register_subaccount<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
+  --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth 1000 500 \
+  --move-call "${CORE}::vault::update_limits<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" \
+  --sender "@${OWNER}" --serialize-unsigned-transaction > tx.b64
+```
+
+Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. The [settings](../../packages/upshift_vault/README.md#settings) list them all.
+
+## 6. Check
+
+```sh
+sui client object "${VAULT}" --json
+```
+
+Check `roles.owner`, `paused` (`false`), the limits, `subaccount_count`, `queue_attached` and `fee_state` against what was decided.

@@ -1,0 +1,420 @@
+#!/usr/bin/env node
+// Follow the runbooks in docs/runbooks on an isolated local Sui network. Each step a runbook gives
+// to an MPC wallet is serialized by the client, signed by a key the client does not hold and then
+// executed, so the commands are the ones an operator runs against Testnet or Mainnet.
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  ROOT, command, copyPackage, created, emitted, otherAddress, publishedPackage, runCommand,
+  withLocalNetwork,
+} from "./lib/sui_localnet.mjs";
+
+const GAS_BUDGET = "500000000";
+const CLOCK = "@0x6";
+const COIN_REGISTRY = "@0xc";
+const U64_MAX = String(2n ** 64n - 1n);
+const DEPOSIT = 1_000_000_000n;
+const DEPLOYED = 600_000_000n;
+// The vault's per-report AUM bounds, which the AUM correction widens and then restores.
+const AUM_INCREASE_BPS = "1000";
+const AUM_DECREASE_BPS = "500";
+
+// A wallet whose key lives in its own keystore, as an MPC wallet's does: the operator's client
+// builds the transaction, the wallet signs it and the client executes the signed bytes.
+async function mpcWallet(directory, clientArgs) {
+  await mkdir(directory);
+  const keystore = join(directory, "sui.keystore");
+  const config = join(directory, "client.yaml");
+  await writeFile(config,
+    `keystore:\n  File: ${JSON.stringify(keystore)}\n`
+    + "envs:\n  - alias: offline\n    rpc: \"http://127.0.0.1:1\"\n"
+    + "active_env: offline\nactive_address: ~\n",
+  );
+  const { address } = JSON.parse(await command([
+    "sui", "client", "--client.config", config, "new-address", "ed25519", "--json",
+  ]));
+  const sign = async (bytes) => JSON.parse(await command([
+    "sui", "keytool", "--keystore-path", keystore, "--json", "sign", "--address", address,
+    "--data", bytes,
+  ])).suiSignature;
+  // `ptb` takes the sender as `@address`; `publish` and `upgrade` take the bare address.
+  const sender = (args) => ["--sender", args[0] === "ptb" ? `@${address}` : address];
+  const serialize = async (...args) => (await command([
+    ...clientArgs, ...args, ...sender(args), "--serialize-unsigned-transaction",
+  ])).trim();
+  return {
+    address,
+    dryRun: (...args) => runCommand([...clientArgs, ...args, ...sender(args), "--dry-run"]),
+    async run(...args) {
+      const bytes = await serialize(...args);
+      const executed = JSON.parse(await command([
+        ...clientArgs, "execute-signed-tx", "--tx-bytes", bytes, "--signatures", await sign(bytes),
+        "--json",
+      ]));
+      assert.equal(executed.effects.status.status, "success", JSON.stringify(executed.effects.status));
+      return executed;
+    },
+  };
+}
+
+// Published.toml as the runbooks write it after a publish or upgrade the CLI did not execute.
+async function writePublication(packagePath, { chainId, packageId, originalId, version, cap }) {
+  const toolchain = (await command(["sui", "--version"])).match(/sui (\d+\.\d+\.\d+)/)[1];
+  await writeFile(join(packagePath, "Published.toml"),
+    `[published.localnet]\n`
+    + `chain-id = "${chainId}"\n`
+    + `published-at = "${packageId}"\n`
+    + `original-id = "${originalId}"\n`
+    + `version = ${version}\n`
+    + `toolchain-version = "${toolchain}"\n`
+    + `build-config = { flavor = "sui", edition = "2024" }\n`
+    + (cap ? `upgrade-capability = "${cap}"\n` : ""),
+  );
+}
+
+// The local network stands in for Testnet or Mainnet: the copy names it as an environment, so the
+// CLI's publish and upgrade run as they do there.
+async function packageCopy(source, destination, chainId) {
+  await copyPackage(source, destination);
+  const manifest = join(destination, "Move.toml");
+  await writeFile(manifest,
+    `${await readFile(manifest, "utf8")}\n[environments]\nlocalnet = "${chainId}"\n`,
+  );
+}
+
+async function replaceIn(path, from, to) {
+  const source = await readFile(path, "utf8");
+  assert(source.includes(from), `${path} does not contain ${from}`);
+  await writeFile(path, source.replace(from, to));
+}
+
+async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
+  const chainId = (await command([...clientArgs, "chain-identifier"])).match(/Hex: ([0-9a-f]+)/)[1];
+  const user = await client("active-address");
+  const subaccount = await otherAddress(client, user);
+  const fund = (address) => client(
+    "ptb", "--split-coins", "gas", "[20000000000]", "--assign", "coin",
+    "--transfer-objects", "[coin]", `@${address}`, "--gas-budget", GAS_BUDGET, "--json",
+  );
+  const wallet = async (label) => {
+    const mpc = await mpcWallet(join(temporary, label), clientArgs);
+    await fund(mpc.address);
+    return mpc;
+  };
+  const admin = await wallet("admin-mpc");
+  const owner = await wallet("owner-mpc");
+  const successor = await wallet("successor-mpc");
+  const verifySource = async (path) => assert.match(
+    await command([...clientArgs, "verify-source", path]), /Source verification succeeded/,
+  );
+
+  // === initial-publish.md ===
+  const corePath = join(temporary, "core");
+  await packageCopy(join(ROOT, "packages/upshift_vault"), corePath, chainId);
+  const dryRun = await admin.dryRun("publish", corePath);
+  assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
+  assert.match(dryRun.stdout, /execution status: success/i);
+  const published = await admin.run("publish", corePath);
+  const core = publishedPackage(published, "registry");
+  const registryId = created(published, `${core}::registry::Registry`).objectId;
+  const upgradeCap = created(published, "0x2::package::UpgradeCap");
+  assert.equal(upgradeCap.owner.AddressOwner, admin.address);
+  assert.deepEqual(emitted(published, core, "RoleGranted").map((event) => event.addr), [admin.address]);
+  await writePublication(corePath, {
+    chainId, packageId: core, originalId: core, version: 1, cap: upgradeCap.objectId,
+  });
+  await verifySource(corePath);
+  const granted = await admin.run(
+    "ptb", "--move-call", `${core}::registry::auth<${core}::roles::ProtocolAdminRole>`,
+    `@${registryId}`, "--assign", "admin_auth",
+    "--move-call", `${core}::registry::grant_vault_creator`,
+    `@${registryId}`, "admin_auth", `@${admin.address}`,
+  );
+  assert(emitted(granted, core, "RoleGranted")[0].role.endsWith("::roles::VaultCreatorRole"));
+  const registry = (await client("object", registryId)).content;
+  assert.equal(registry.protocol_admin_count, "1");
+  assert.equal(registry.versioning.min_version, "1");
+  const cap = (await client("object", upgradeCap.objectId)).content;
+  assert.equal(Number(cap.policy), 0);
+  assert.equal(cap.version, "1");
+  console.log("PASS initial-publish: the MPC publishes, holds ProtocolAdmin, VaultCreator and the UpgradeCap");
+
+  // The fallback for a wallet that cannot sign a publish: a deployer key publishes and hands
+  // everything over in one transaction.
+  const fallbackPath = join(temporary, "core-fallback");
+  await packageCopy(join(ROOT, "packages/upshift_vault"), fallbackPath, chainId);
+  const deployed = await client("publish", fallbackPath, "--gas-budget", GAS_BUDGET);
+  const fallback = publishedPackage(deployed, "registry");
+  const fallbackRegistry = created(deployed, `${fallback}::registry::Registry`).objectId;
+  const fallbackCap = created(deployed, "0x2::package::UpgradeCap").objectId;
+  const handover = await client(
+    "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
+    `@${fallbackRegistry}`, "--assign", "admin_auth",
+    "--move-call", `${fallback}::registry::grant_protocol_admin`,
+    `@${fallbackRegistry}`, "admin_auth", `@${admin.address}`,
+    "--move-call", `${fallback}::registry::revoke_protocol_admin`,
+    `@${fallbackRegistry}`, "admin_auth", `@${user}`,
+    "--transfer-objects", `[@${fallbackCap}]`, `@${admin.address}`,
+    "--gas-budget", GAS_BUDGET, "--json",
+  );
+  assert.deepEqual(emitted(handover, fallback, "RoleGranted").map((event) => event.addr), [admin.address]);
+  assert.deepEqual(emitted(handover, fallback, "RoleRevoked").map((event) => event.addr), [user]);
+  assert.equal((await client("object", fallbackCap)).owner.AddressOwner, admin.address);
+  await reject("auth::ENotAuthorized",
+    "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
+    `@${fallbackRegistry}`, "--gas-budget", GAS_BUDGET,
+  );
+  console.log("PASS initial-publish fallback: a deployer key hands the Registry and the UpgradeCap over at once");
+
+  // === create-vault.md ===
+  // The deposit asset: another currency from the template, minted to the user.
+  const assetPath = join(temporary, "asset");
+  await copyPackage(join(ROOT, "packages/upshift_share_template"), assetPath);
+  const assetPublished = await client(
+    "test-publish", assetPath, "--build-env", "testnet",
+    "--pubfile-path", join(temporary, "published_asset.toml"),
+    "--gas-budget", GAS_BUDGET, "--skip-dependency-verification",
+  );
+  const assetPackage = publishedPackage(assetPublished, "share");
+  const assetType = `${assetPackage}::share::SHARE`;
+  const assetCreated = await client(
+    "ptb", "--move-call", `${assetPackage}::share::create_share`,
+    `@${created(assetPublished, `${assetPackage}::share::ShareCreatorCap`).objectId}`, COIN_REGISTRY,
+    "--assign", "caps", "--transfer-objects", "[caps.0, caps.1]", `@${user}`,
+    "--gas-budget", GAS_BUDGET, "--json",
+  );
+  const assetTreasury = created(assetCreated, `0x2::coin::TreasuryCap<${assetType}>`).objectId;
+  const assetCurrency = created(assetCreated, `0x2::coin_registry::Currency<${assetType}>`).objectId;
+  const mint = async (amount) => created(await client(
+    "call", "--package", "0x2", "--module", "coin", "--function", "mint_and_transfer",
+    "--type-args", assetType, "--args", assetTreasury, String(amount), user,
+    "--gas-budget", GAS_BUDGET,
+  ), `0x2::coin::Coin<${assetType}>`).objectId;
+
+  // The vault's share package: the template with this vault's constants, published immutable.
+  const sharePath = join(temporary, "share-vault1");
+  await packageCopy(join(ROOT, "packages/upshift_share_template"), sharePath, chainId);
+  const shareSource = join(sharePath, "sources/share.move");
+  await replaceIn(shareSource, 'b"UPSHARE"', 'b"UPV1"');
+  await replaceIn(shareSource, 'b"Upshift Share"', 'b"Upshift Vault 1"');
+  const sharePublished = await admin.run(
+    "ptb", "--publish", sharePath, "--assign", "upgrade_cap",
+    "--move-call", "0x2::package::make_immutable", "upgrade_cap",
+  );
+  const sharePackage = publishedPackage(sharePublished, "share");
+  const shareType = `${sharePackage}::share::SHARE`;
+  assert(!sharePublished.objectChanges.some(
+    (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
+  ), JSON.stringify(sharePublished.objectChanges));
+  const creatorCap = created(sharePublished, `${sharePackage}::share::ShareCreatorCap`);
+  assert.equal(creatorCap.owner.AddressOwner, admin.address);
+  await writePublication(sharePath, {
+    chainId, packageId: sharePackage, originalId: sharePackage, version: 1,
+  });
+  await verifySource(sharePath);
+
+  const shareCreated = await admin.run(
+    "ptb", "--move-call", `${sharePackage}::share::create_share`,
+    `@${creatorCap.objectId}`, COIN_REGISTRY, "--assign", "caps",
+    "--transfer-objects", "[caps.0, caps.1]", `@${admin.address}`,
+  );
+  const treasuryCap = created(shareCreated, `0x2::coin::TreasuryCap<${shareType}>`).objectId;
+  const metadataCap = created(shareCreated, `0x2::coin_registry::MetadataCap<${shareType}>`).objectId;
+  const shareCurrency = created(shareCreated, `0x2::coin_registry::Currency<${shareType}>`).objectId;
+
+  const types = `<${assetType},${shareType}>`;
+  const vaultCreated = await admin.run(
+    "ptb",
+    "--move-call", `${core}::fees::collector`, `@${owner.address}`, "1000000",
+    "--assign", "collector",
+    "--make-move-vec", `<${core}::fees::Collector>`, "[collector]", "--assign", "fee_collectors",
+    "--make-move-vec", `<${core}::fees::Collector>`, "[]", "--assign", "performance_recipients",
+    "--move-call", `${core}::fees::new_params`,
+    "100", "0", "50", "86400000", "fee_collectors", "performance_recipients",
+    "--assign", "fee_params",
+    "--move-call", `${core}::vault_params::new`,
+    `@${owner.address}`, `vector[@${user}]`,
+    "1000", U64_MAX, U64_MAX, U64_MAX, AUM_INCREASE_BPS, AUM_DECREASE_BPS,
+    "0", "604800000", "86400000", "fee_params",
+    "--assign", "params",
+    "--move-call", `${core}::registry::auth<${core}::roles::VaultCreatorRole>`,
+    `@${registryId}`, "--assign", "creator_auth",
+    "--move-call", `${core}::coin_entry::create_vault_and_share${types}`,
+    `@${registryId}`, `@${treasuryCap}`, `@${metadataCap}`, `@${assetCurrency}`, `@${shareCurrency}`,
+    "creator_auth", "params", CLOCK,
+  );
+  const [{ vault_id: vaultId, owner: vaultOwner }] = emitted(vaultCreated, core, "VaultCreated");
+  assert.equal(vaultOwner, owner.address);
+
+  // The Owner sets the vault up in one transaction.
+  const ownerAuth = (pkg) => [
+    "--move-call", `${pkg}::vault::auth<${assetType},${shareType},${core}::roles::OwnerRole>`,
+    `@${vaultId}`, `@${registryId}`, "--assign", "owner_auth",
+  ];
+  const ownerCall = (pkg, name, ...args) => [
+    "--move-call", `${pkg}::vault::${name}${types}`, `@${vaultId}`, `@${registryId}`,
+    "owner_auth", ...args,
+  ];
+  const configured = await owner.run(
+    "ptb", ...ownerAuth(core),
+    ...ownerCall(core, "register_subaccount", `@${subaccount}`),
+    ...ownerCall(core, "set_aum_cumulative_limits", "1000", "500"),
+    ...ownerCall(core, "update_limits", "100000000000", "10000000000", "10000000000"),
+  );
+  assert.equal(emitted(configured, core, "SubaccountRegistered").length, 1);
+  const vault = async () => (await client("object", vaultId)).content;
+  const configuredVault = await vault();
+  assert.equal(configuredVault.roles.owner, owner.address);
+  assert.equal(configuredVault.subaccount_count, "1");
+  assert.equal(configuredVault.deposit_cap, "100000000000");
+  assert.equal(configuredVault.paused, false);
+  console.log("PASS create-vault: immutable share package, currency and vault created by the MPC, set up by the Owner");
+
+  const deposit = (pkg, payment) => [
+    "ptb", "--move-call", `${pkg}::coin_entry::deposit${types}`,
+    `@${vaultId}`, `@${registryId}`, `@${payment}`, CLOCK, "--assign", "shares",
+    "--transfer-objects", "[shares]", `@${user}`, "--gas-budget", GAS_BUDGET, "--json",
+  ];
+  await client(...deposit(core, await mint(DEPOSIT)));
+  const operatorCall = (pkg, name, ...args) => [
+    "ptb",
+    "--move-call", `${pkg}::vault::auth<${assetType},${shareType},${core}::roles::OperatorRole>`,
+    `@${vaultId}`, `@${registryId}`, "--assign", "operator_auth",
+    "--move-call", `${pkg}::vault::${name}${types}`, `@${vaultId}`, `@${registryId}`,
+    "operator_auth", ...args, "--gas-budget", GAS_BUDGET, "--json",
+  ];
+  await client(...operatorCall(core, "operator_withdraw", `@${subaccount}`, String(DEPLOYED)));
+
+  // === upgrade.md ===
+  // The upgrade does what the PAS release will: it adds a dependency, a module and a dynamic
+  // field on a vault that already exists, and raises the compatibility marker.
+  const dependencyPath = join(temporary, "dependency");
+  await mkdir(join(dependencyPath, "sources"), { recursive: true });
+  await writeFile(join(dependencyPath, "Move.toml"),
+    `[package]\nname = "runbook_dependency"\nedition = "2024"\n\n[environments]\nlocalnet = "${chainId}"\n`,
+  );
+  await writeFile(join(dependencyPath, "sources/marker.move"),
+    "module runbook_dependency::marker;\n\n"
+    + "public struct Marker has store { value: u64 }\n\n"
+    + "public fun new(value: u64): Marker { Marker { value } }\n",
+  );
+  await client("publish", dependencyPath, "--gas-budget", GAS_BUDGET);
+  await replaceIn(join(corePath, "Move.toml"), "[environments]",
+    '[dependencies]\nrunbook_dependency = { local = "../dependency" }\n\n[environments]');
+  await replaceIn(join(corePath, "sources/versioning.move"),
+    "public macro fun breaking_version(): u64 {\n    1\n}",
+    "public macro fun breaking_version(): u64 {\n    2\n}");
+  await replaceIn(join(corePath, "sources/vault.move"),
+    "/// Share a new vault;",
+    "public(package) fun uid_mut<Asset, Share>(vault: &mut Vault<Asset, Share>): &mut UID {\n"
+    + "    &mut vault.id\n}\n\n/// Share a new vault;");
+  await writeFile(join(corePath, "sources/extension.move"),
+    "module upshift_vault::extension;\n\n"
+    + "use runbook_dependency::marker;\n"
+    + "use upshift_vault::{auth::Auth, registry::Registry, roles::OwnerRole, vault::Vault};\n\n"
+    + "public struct ExtensionKey() has copy, drop, store;\n\n"
+    + "public fun attach<Asset, Share>(\n"
+    + "    vault: &mut Vault<Asset, Share>,\n"
+    + "    registry: &Registry,\n"
+    + "    _auth: &Auth<Share, OwnerRole>,\n"
+    + "    value: u64,\n"
+    + ") {\n"
+    + "    registry.assert_valid_version();\n"
+    + "    sui::dynamic_field::add(vault.uid_mut(), ExtensionKey(), marker::new(value));\n"
+    + "}\n",
+  );
+  const upgradeDryRun = await admin.dryRun("upgrade", corePath, "--upgrade-capability", upgradeCap.objectId);
+  assert.equal(upgradeDryRun.status, 0, upgradeDryRun.stdout + upgradeDryRun.stderr);
+  const upgraded = await admin.run("upgrade", corePath, "--upgrade-capability", upgradeCap.objectId);
+  const latest = publishedPackage(upgraded, "extension");
+  await writePublication(corePath, {
+    chainId, packageId: latest, originalId: core, version: 2, cap: upgradeCap.objectId,
+  });
+  await verifySource(corePath);
+
+  // Until retirement both versions run.
+  await client(...deposit(core, await mint(DEPOSIT)));
+  const retired = await client(
+    "ptb", "--move-call", `${latest}::registry::retire_older_versions`, `@${registryId}`,
+    "--gas-budget", GAS_BUDGET, "--json",
+  );
+  assert.deepEqual(emitted(retired, core, "MinVersionRaised").map((event) => event.min_version), ["2"]);
+  assert.equal((await client("object", upgradeCap.objectId)).content.version, "2");
+  const old = await admin.dryRun(
+    "ptb", "--move-call", `${core}::registry::assert_valid_version`, `@${registryId}`,
+  );
+  assert.match(old.stdout, /failure due to MoveAbort.*Identifier\("versioning"\)/);
+  const payment = await mint(DEPOSIT);
+  await reject("versioning::EVersionRetired", ...deposit(core, payment));
+  await client(...deposit(latest, payment));
+  await owner.run(
+    "ptb", ...ownerAuth(latest),
+    "--move-call", `${latest}::extension::attach${types}`,
+    `@${vaultId}`, `@${registryId}`, "owner_auth", "7",
+  );
+  const fields = (await client("dynamic-field", vaultId)).dynamicFields;
+  assert(fields.some((field) => field.name.name === `${latest}::extension::ExtensionKey`),
+    JSON.stringify(fields.map((field) => field.name)));
+  console.log("PASS upgrade: a new module, dependency and dynamic field on an existing vault; retirement stops the old version");
+
+  // === incident-response.md ===
+  // A compromised Operator under-reports deployed AUM; the Owner pauses and revokes it.
+  await client(...operatorCall(latest, "operator_update_aum", String(DEPLOYED * 96n / 100n), CLOCK));
+  const contained = await owner.run(
+    "ptb", ...ownerAuth(latest),
+    ...ownerCall(latest, "pause"),
+    ...ownerCall(latest, "revoke_operator", `@${user}`),
+  );
+  assert.equal(emitted(contained, core, "Paused").length, 1);
+  assert.equal(emitted(contained, core, "RoleRevoked").length, 1);
+  const blocked = await mint(DEPOSIT);
+  await reject("vault::EPaused", ...deposit(latest, blocked));
+  await reject("auth::ENotAuthorized", ...operatorCall(latest, "operator_update_aum", String(DEPLOYED), CLOCK));
+
+  // While paused no report may raise AUM, so the Owner corrects it and reopens in one transaction.
+  const corrected = await owner.run(
+    "ptb", ...ownerAuth(latest),
+    ...ownerCall(latest, "grant_operator", `@${owner.address}`),
+    "--move-call",
+    `${latest}::vault::auth<${assetType},${shareType},${core}::roles::OperatorRole>`,
+    `@${vaultId}`, `@${registryId}`, "--assign", "operator_auth",
+    ...ownerCall(latest, "unpause"),
+    ...ownerCall(latest, "set_aum_limits", "10000", "10000"),
+    ...ownerCall(latest, "set_aum_cumulative_limits", "10000", "10000"),
+    "--move-call", `${latest}::vault::operator_update_aum${types}`,
+    `@${vaultId}`, `@${registryId}`, "operator_auth", String(DEPLOYED), CLOCK,
+    ...ownerCall(latest, "set_aum_limits", AUM_INCREASE_BPS, AUM_DECREASE_BPS),
+    ...ownerCall(latest, "set_aum_cumulative_limits", "1000", "500"),
+    ...ownerCall(latest, "revoke_operator", `@${owner.address}`),
+  );
+  assert.equal(emitted(corrected, core, "AumUpdated").length, 1);
+  const recovered = await vault();
+  assert.equal(recovered.deployed_aum, String(DEPLOYED));
+  assert.equal(recovered.paused, false);
+  assert.equal(recovered.aum_limits.increase_bps, AUM_INCREASE_BPS);
+  assert.equal(recovered.aum_limits.cumulative_decrease_bps, "500");
+  await client(...deposit(latest, blocked));
+  console.log("PASS incident-response: pause and revoke, then correct AUM and reopen in one transaction");
+
+  // The Owner hands the vault to a new MPC address, which accepts within 24 hours.
+  await owner.run("ptb", ...ownerAuth(latest), ...ownerCall(latest, "nominate_owner", `@${successor.address}`, CLOCK));
+  await successor.run(
+    "ptb", "--move-call", `${latest}::vault::accept_owner${types}`,
+    `@${vaultId}`, `@${registryId}`, CLOCK,
+  );
+  assert.equal((await vault()).roles.owner, successor.address);
+  // A dry run names the aborting module and function; auth::new aborts only for a missing role.
+  const stale = await owner.dryRun("ptb", ...ownerAuth(latest));
+  assert.match(stale.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
+  // Serializing does not simulate: the bytes come out even for this aborting transaction, which is
+  // why the runbooks dry-run before every serialization.
+  const unsigned = await runCommand([
+    ...clientArgs, "ptb", ...ownerAuth(latest), "--sender", `@${owner.address}`,
+    "--serialize-unsigned-transaction",
+  ]);
+  assert.equal(unsigned.status, 0, unsigned.stdout + unsigned.stderr);
+  console.log("PASS incident-response: Owner handover to a new MPC address");
+}
+
+await withLocalNetwork("upshift-runbooks-", verifyRunbooks);
