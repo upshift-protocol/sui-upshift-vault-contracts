@@ -39,6 +39,8 @@ Decimals and symbol are selected at registration. Choose the publisher and capab
 
 Each separately published package has a distinct share type. No shared core Registry is created by this template, and the template has no dependency on `upshift_vault`.
 
+The [vault creation runbook](../../docs/runbooks/create-vault.md) gives the commands. It publishes the share package immutable, so no UpgradeCap remains for it.
+
 ## Build and test
 
 Use the Sui CLI and run these commands from the repository root:
