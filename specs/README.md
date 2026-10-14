@@ -1,13 +1,13 @@
 # Formal specifications
 
-Specifications of the core package for the [Sui Prover](https://github.com/asymptotic-code/sui-prover). The prover checks each one for every possible input, where a unit test checks the inputs it was given. Neither package here is published.
+Specifications of the core package for the [Sui Prover](https://github.com/asymptotic-code/sui-prover). The prover checks each one for every possible input, where a unit test checks the inputs it was given. Neither package here is published, and neither builds with the ordinary Sui CLI: they use the prover's standard library.
 
-| Package | Covers |
-|---|---|
-| `packages/upshift_vault_specs` | Calculations: `share_math`, `fees`, `aum_limits`, `timelock` |
-| `packages/upshift_vault_ledger_specs` | Ledger changes of the `vault` functions that move funds |
+| Directory | Package | Covers |
+|---|---|---|
+| `specs/calculations` | `upshift_vault_specs` | Calculations: `share_math`, `fees`, `aum_limits`, `timelock` |
+| `specs/ledger` | `upshift_vault_ledger_specs` | Ledger changes of the `vault` functions that move funds |
 
-They are separate packages because the prover fails when the type invariants on the fee and AUM-limit state meet helper functions that take the vault, which holds both.
+They are separate packages because the prover crashes when one package holds both a type invariant on the fee or AUM-limit state and a spec that takes the vault, which holds both states.
 
 ## What is proven
 
@@ -20,7 +20,7 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 | `fees`, performance fee | The share price is floor(10^decimals·A/S). The performance fee is zero at or below the watermark and floor(gain·rate/1,000,000) above it. A crystallization returns that fee and sets the watermark to the price. A settlement pays at most that fee, and nothing unless the price is above the watermark; it never lowers the watermark. |
 | `aum_limits` | In full: a report that changes the value is accepted exactly when it starts from a value above zero, is within the per-report bound, keeps its direction within the cumulative budget of the window and does not carry a time before the open window started; what it leaves in the window, including when the window opened. Capital movements move the window's base and nothing else. The setters store what they are given. No bound ever exceeds 100%. |
 | `timelock` | A scheduled change is stored as ready after the delay and as expiring 14 days later; it executes only in between. |
-| `vault` | For each function below, how idle capital, deployed AUM, share supply, the fee pool and the pending-request counters change, including the fields that must not change. Exactly: `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `cancel_withdrawal`, `collect_fees` (which leaves NAV unchanged) and the supply and counters everywhere. A deposit mints at par with no shares outstanding and floor(a·S/NAV after the settled fee) otherwise. A redemption, instant or queued, takes floor(s·NAV/S) out of the NAV. Neither lowers the price for the other holders. A management-fee accrual adds at most the NAV to the fee pool, and an instant redemption does not lower it. A performance-fee charge takes at most the performance fee out of idle capital, and the fee a deposit settles is at most the performance fee, when the recipients' list is empty or its shares add up to 100%; that every fee state has such a list is proven in `upshift_vault_specs`. |
+| `vault` | For each function below, how idle capital, deployed AUM, share supply, the fee pool and the pending-request counters change, including the fields that must not change. Exactly: `operator_withdraw`, `operator_deposit`, `operator_update_aum`, `cancel_withdrawal`, `collect_fees` (which leaves NAV unchanged) and the supply and counters everywhere. A deposit mints at par with no shares outstanding and floor(a·S/NAV after the settled fee) otherwise. A redemption, instant or queued, takes floor(s·NAV/S) out of the NAV. Neither lowers the price for the other holders. A management-fee accrual adds at most the NAV to the fee pool, and an instant redemption does not lower it. A performance-fee charge takes at most the performance fee out of idle capital, and the fee a deposit settles is at most the performance fee, when the recipients' list is empty or its shares add up to 100%; that every fee state has such a list is proven in `specs/calculations`. |
 
 ## What is assumed
 
@@ -37,8 +37,8 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 
 ```sh
 brew install asymptotic-code/sui-prover/sui-prover z3 dotnet@8
-sui-prover --path packages/upshift_vault_specs
-sui-prover --path packages/upshift_vault_ledger_specs
+sui-prover --path specs/calculations
+sui-prover --path specs/ledger
 ```
 
 Each run takes about a minute and ends with `Verification successful`. Do not pass the core package as `--path`: the prover would rewrite its `Move.lock`.
@@ -59,7 +59,7 @@ How these specs are built, so that a new one proves quickly and every time:
 
 What to keep in step:
 
-- The ledger package repeats the specs of the functions its vault specs call through: two `share_math` conversions, `fees::total`, the fee split and the performance fee. Keep them the same as in `upshift_vault_specs`, except where a comment in the ledger package says why they differ.
+- The ledger package repeats the specs of the functions its vault specs call through: two `share_math` conversions, `fees::total`, the fee split and the performance fee. Keep them the same as in `specs/calculations`, except where a comment in the ledger package says why they differ.
 - Loop invariants name variables of the function they belong to, some of them generated by the compiler (`v2` in `pay_from_idle`; `r`, `i` and `stop` inside the standard loop macros). When such a function's body changes, the prover lists the names it now expects.
 - A function added to `fees` or `aum_limits` that returns or changes the state needs a spec, so that the type invariant is checked for it.
 - prettier-move cannot parse the spec attributes. Format these files by hand: four spaces, 100 columns.

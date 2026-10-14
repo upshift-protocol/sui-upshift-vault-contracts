@@ -3,4 +3,4 @@ name = "upshift_vault_ledger_specs"
 edition = "2024"
 
 [dependencies]
-upshift_vault = { local = "../upshift_vault" }
+upshift_vault = { local = "../../packages/upshift_vault" }
