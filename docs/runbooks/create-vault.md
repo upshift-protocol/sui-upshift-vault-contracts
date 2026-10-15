@@ -61,11 +61,10 @@ mkdir -p "deployments/${NETWORK}/vaults"
 mkdir "${VAULT_RECORDS}" && cp -R packages/upshift_share_template "${SHARE_DIR}"
 ```
 
-Set the constants in `${SHARE_DIR}/sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`), then build and test it:
+Set the constants in `${SHARE_DIR}/sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`). The template's tests check its own values, so do not run them on the copy. Build it:
 
 ```sh
 sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK"
-sui move --warnings-are-errors test --path "${SHARE_DIR}" --build-env "$NETWORK"
 ```
 
 ## 2. Publish it immutable — MPC `CREATOR`
