@@ -1,11 +1,11 @@
 #[test_only]
 module upshift_vault::registry_tests;
 
-use std::unit_test::assert_eq;
+use std::{type_name, unit_test::assert_eq};
 use sui::{event, test_scenario::{Self as ts, Scenario}};
 use upshift_vault::{
     auth,
-    events::{RoleGranted, RoleRevoked, MinVersionRaised},
+    events::{Self, RoleGranted, RoleRevoked, MinVersionRaised},
     registry::{Self, Registry},
     roles::{Self, ProtocolAdminRole, VaultCreatorRole, OwnerRole, OperatorRole},
     versioning
@@ -27,9 +27,19 @@ fun retire_current_version(registry: &mut Registry) {
 fun publication_grants_only_protocol_admin_and_shares_registry() {
     let mut scenario = ts::begin(@0xA);
     registry::init_for_testing(scenario.ctx());
-    assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
+    let granted = event::events_by_type<RoleGranted>();
     scenario.next_tx(@0xA);
     let registry = scenario.take_shared<Registry>();
+    assert_eq!(
+        granted,
+        vector[
+            events::role_granted_for_testing(
+                object::id(&registry),
+                type_name::with_original_ids<ProtocolAdminRole>(),
+                @0xA,
+            ),
+        ],
+    );
     assert!(registry.roles().has_role<ProtocolAdminRole>(@0xA));
     assert!(!registry.roles().has_role<VaultCreatorRole>(@0xA));
     assert!(!registry.roles().has_role<OwnerRole>(@0xA));
