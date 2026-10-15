@@ -4,42 +4,44 @@ Each vault has its own share currency, published from the [share template](../..
 
 ## Decide first
 
+The last column of each table says what can change after creation. The Owner makes each change with the vault call named there; only `accept_owner` comes from another address, the nominee.
+
 **The currencies.**
 
-| Item | Rule |
-|---|---|
-| Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. |
-| Share decimals | The asset's decimals, at most 18. Fixed. |
-| Share symbol | Fixed. |
-| Share name, description, icon URL | The Owner can change them later with `update_metadata` ([step 2](#2-publish-it-immutable--mpc-creator)). |
+| Item | Rule | After creation |
+|---|---|---|
+| Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed. |
+| Share decimals | The asset's decimals, at most 18. | Fixed. |
+| Share symbol | | Fixed. |
+| Share name, description, icon URL | | `update_metadata` ([step 2](#2-publish-it-immutable--mpc-creator)). |
 
 **`vault_params::new`**, in argument order. Amounts are in asset base units.
 
-| # | Argument | Rule |
-|---|---|---|
-| 1 | `owner` | `OWNER`. Not the vault's or the Registry's address. |
-| 2 | `operators` | Addresses granted OperatorRole. May be empty. |
-| 3 | `min_deposit` | |
-| 4 | `deposit_cap` | Across the vault. |
-| 5 | `max_deposit_amount` | Per call. At least 1. |
-| 6 | `max_withdrawal_amount` | Per call, gross. At least 1. |
-| 7 | `aum_increase_limit_bps` | Per report. At most 10,000. |
-| 8 | `aum_decrease_limit_bps` | Per report. At most 10,000. |
-| 9 | `cooldown_ms` | At most 30 days. `0` means no wait. |
-| 10 | `fulfillment_window_ms` | At most 90 days. `0` means no expiry. |
-| 11 | `timelock_delay_ms` | For management-fee changes. At most 30 days. Fixed for the vault's life. |
-| 12 | `fees` | From `fees::new_params`, below. |
+| # | Argument | Rule | After creation |
+|---|---|---|---|
+| 1 | `owner` | `OWNER`. Not the vault's or the Registry's address. | `nominate_owner`, then the nominee's `accept_owner` within 24 hours. |
+| 2 | `operators` | Addresses granted OperatorRole. May be empty. | `grant_operator`, `revoke_operator`. |
+| 3 | `min_deposit` | | `set_min_deposit`. |
+| 4 | `deposit_cap` | Across the vault. | `update_limits`. |
+| 5 | `max_deposit_amount` | Per call. At least 1. | `update_limits`. |
+| 6 | `max_withdrawal_amount` | Per call, gross. At least 1. | `update_limits`. Pending requests use the new value. |
+| 7 | `aum_increase_limit_bps` | Per report. At most 10,000. | `set_aum_limits`. |
+| 8 | `aum_decrease_limit_bps` | Per report. At most 10,000. | `set_aum_limits`. |
+| 9 | `cooldown_ms` | At most 30 days. `0` means no wait. | `set_cooldown`, for requests made afterwards. |
+| 10 | `fulfillment_window_ms` | At most 90 days. `0` means no expiry. | `set_fulfillment_window`, for requests made afterwards. |
+| 11 | `timelock_delay_ms` | For management-fee changes. At most 30 days. | Fixed. |
+| 12 | `fees` | From `fees::new_params`, below. | By field, below. |
 
 **`fees::new_params`**, in argument order.
 
-| # | Argument | Rule |
-|---|---|---|
-| 1 | `management_fee_bps` | Annual. At most 10,000. Changes later go through the timelock. |
-| 2 | `performance_fee_rate` | Millionths. At most 1,000,000. Above zero needs a recipient. |
-| 3 | `instant_redemption_fee_bps` | At most 10,000. |
-| 4 | `watermark_window_ms` | At most 365 days. |
-| 5 | `fee_collectors` | `fees::collector(address, share)`, shares in millionths totalling 1,000,000. May be empty until set. |
-| 6 | `performance_fee_recipients` | The same form. |
+| # | Argument | Rule | After creation |
+|---|---|---|---|
+| 1 | `management_fee_bps` | Annual. At most 10,000. | `schedule_management_fee_change`, then `execute_management_fee_change` after `timelock_delay_ms` and within 14 days. `cancel_management_fee_change` drops it. |
+| 2 | `performance_fee_rate` | Millionths. At most 1,000,000. Above zero needs a recipient. | `update_performance_fee`, at once. Gains not yet charged use the new rate. |
+| 3 | `instant_redemption_fee_bps` | At most 10,000. | `update_instant_redemption_fee`, from the next redemption. |
+| 4 | `watermark_window_ms` | At most 365 days. | Fixed. |
+| 5 | `fee_collectors` | `fees::collector(address, share)`, shares in millionths totalling 1,000,000. May be empty until set. | `update_fee_collectors`. The new list cannot be empty. |
+| 6 | `performance_fee_recipients` | The same form. | `update_performance_fee_collectors`. The new list cannot be empty. |
 
 The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them in step 5.
 
