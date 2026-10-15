@@ -426,13 +426,21 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
   await verifySource(corePath);
 
-  // Until retirement both versions run.
+  // Until retirement both versions run. The earlier one keeps its own marker, so it retires nothing.
   await client(...deposit(core, await mint(DEPOSIT)));
-  const retired = await client(
-    "ptb", "--move-call", `${latest}::registry::retire_older_versions`, `@${registryId}`,
+  // `user` holds no Registry role: any address may retire.
+  const retire = (pkg) => client(
+    "ptb", "--move-call", `${pkg}::registry::retire_older_versions`, `@${registryId}`,
     "--gas-budget", GAS_BUDGET, "--json",
   );
-  assert.deepEqual(emitted(retired, core, "MinVersionRaised").map((event) => event.min_version), ["2"]);
+  const minVersion = async () => (await client("object", registryId)).content.versioning.min_version;
+  assert.deepEqual(emitted(await retire(core), core, "MinVersionRaised"), []);
+  assert.equal(await minVersion(), "1");
+  assert.deepEqual(emitted(await retire(latest), core, "MinVersionRaised"), [
+    { registry_id: registryId, previous_min_version: "1", min_version: "2" },
+  ]);
+  assert.equal(await minVersion(), "2");
+  assert.deepEqual(emitted(await retire(latest), core, "MinVersionRaised"), []);
   assert.equal((await client("object", upgradeCap.objectId)).content.version, "2");
   const old = await admin.dryRun(
     "ptb", "--move-call", `${core}::registry::assert_valid_version`, `@${registryId}`,
