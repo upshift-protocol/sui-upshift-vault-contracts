@@ -3,7 +3,7 @@
 // publish or upgrade, on transactions shaped as `sui client execute-signed-tx --json` prints them.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT, quote, runbookFunctions } from "./lib/sui_localnet.mjs";
@@ -110,11 +110,13 @@ refused(upgrade(UPGRADED, 2), {
 }, /the entry is for chain 99887766/);
 console.log("PASS refusals: a failed or non-publishing transaction, a wrong chain, version or UpgradeCap");
 
-// Stands in for the client: the chain and version that record_publication asks for.
+// Stands in for the client: the chain and version that record_publication asks for, and an
+// execution that counts itself and prints the transaction in $STUB_EXECUTED.
 const SUI_STUB = `#!/bin/sh
 case "$*" in
   "--version") echo "${SUI}" ;;
   "client chain-identifier --format hex") echo "${TESTNET}" ;;
+  "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   *) echo "unexpected sui $*" >&2; exit 1 ;;
 esac
 `;
@@ -153,9 +155,9 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
       record("publish", publish), record("upgrade", upgrade(UPGRADED, 2)),
       record("create-share", shareCreated), record("create-vault", vaultCreated),
     ];
-    const run = (command) => spawnSync(shell, ["-c", `${functions}\nNETWORK=testnet\n${command}`], {
-      cwd: ROOT, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
-    });
+    const run = (command, { cwd = ROOT, env = {} } = {}) => spawnSync(shell, [
+      "-c", `${functions}\nNETWORK=testnet\n${command}`,
+    ], { cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } });
     const output = (command) => {
       const { status, stdout, stderr } = run(command);
       assert.equal(status, 0, stderr);
@@ -182,8 +184,43 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /version 1 does not follow version 2/);
     assert.equal(readFileSync(toml, "utf8"), current);
+
+    // execute_and_record runs where tx.b64 is, as the signing steps do.
+    const calls = join(directory, "calls");
+    writeFileSync(join(directory, "tx.b64"), "AAAA");
+    const execute = (path, result = publish) => {
+      const executed = join(directory, "executed.json");
+      writeFileSync(executed, JSON.stringify(result));
+      return run(`execute_and_record ${quote(path)} SIG`, {
+        cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls },
+      });
+    };
+    const executions = () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").length - 1 : 0);
+    const kept = join(directory, "deployments/testnet/core/publish.json");
+    const saved = execute(kept);
+    assert.equal(saved.status, 0, saved.stderr);
+    assert.equal(saved.stdout.trim(), "true");
+    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), publish);
+    // No name, or a name left from a step that succeeded, stops before the transaction executes.
+    for (const [path, message] of [["", /name the record/], [kept, /already holds a successful transaction/]]) {
+      const stopped = execute(path, upgrade(UPGRADED, 2));
+      assert.notEqual(stopped.status, 0);
+      assert.match(stopped.stderr, message);
+    }
+    assert.equal(executions(), 1);
+    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), publish);
+    // A failed transaction is kept and its rerun replaces it; a scratch file is always replaced.
+    const failure = { ...publish, effects: { status: { status: "failure" } } };
+    const grant = join(directory, "deployments/testnet/core/grant-vault-creator.json");
+    assert.notEqual(execute(grant, failure).status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(grant, "utf8")), failure);
+    assert.equal(execute(grant).stdout.trim(), "true");
+    const scratch = join(directory, "result.json");
+    assert.equal(execute(scratch).stdout.trim(), "true");
+    assert.equal(execute(scratch).stdout.trim(), "true");
+    assert.equal(executions(), 5);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-  console.log(`PASS ${shell}: the runbooks' functions read records; a refused record leaves Published.toml as it was`);
+  console.log(`PASS ${shell}: the runbooks' functions read and keep records; a refused record leaves its file as it was`);
 }

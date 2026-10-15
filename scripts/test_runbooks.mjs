@@ -3,7 +3,7 @@
 // to an MPC wallet is serialized by the client, signed by a key the client does not hold and then
 // executed, so the commands are the ones an operator runs against Testnet or Mainnet.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   ROOT, command, copyPackage, created, emitted, otherAddress, publishedPackage, quote, runCommand,
@@ -19,12 +19,11 @@ const DEPLOYED = 600_000_000n;
 // The vault's per-report AUM bounds, which the AUM correction widens and then restores.
 const AUM_INCREASE_BPS = "1000";
 const AUM_DECREASE_BPS = "500";
-// The check after each signed transaction in docs/runbooks/README.md.
-const SUCCEEDED = '.effects.status.status == "success"';
 
 // A wallet whose key lives in its own keystore, as an MPC wallet's does: the operator's client
 // builds the transaction, the wallet signs it and the client executes the signed bytes.
-async function mpcWallet(directory, clientArgs) {
+// `recordSigned(path, bytes, signature)` executes and records them as the runbooks do.
+async function mpcWallet(directory, clientArgs, recordSigned) {
   await mkdir(directory);
   const keystore = join(directory, "sui.keystore");
   const config = join(directory, "client.yaml");
@@ -60,14 +59,10 @@ async function mpcWallet(directory, clientArgs) {
     address,
     dryRun: (...args) => runCommand([...clientArgs, ...args, ...sender(args), "--dry-run"]),
     run: async (...args) => JSON.parse(await execute(...args)),
-    // The client's output goes to the record unchanged, as `tee` writes it, and the record passes
-    // the runbooks' check.
     async record(path, ...args) {
-      const output = await execute(...args);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, output);
-      assert.equal((await command(["jq", "-e", SUCCEEDED, path])).trim(), "true");
-      return JSON.parse(output);
+      const bytes = await serialize(...args);
+      await recordSigned(path, bytes, await sign(bytes));
+      return JSON.parse(await readFile(path, "utf8"));
     },
   };
 }
@@ -104,6 +99,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     emitted: (type, field, record) => shell(`emitted ${type} ${field} ${quote(record)}`),
   };
   const recordPublication = (path, record) => shell(`record_publication ${quote(path)} ${quote(record)}`);
+  // The runbooks' execute_and_record, run where the signed bytes are kept as tx.b64.
+  const recordSigned = async (path, bytes, signature) => {
+    const work = await mkdtemp(join(temporary, "signing-"));
+    await writeFile(join(work, "tx.b64"), bytes);
+    assert.equal(await shell(`cd ${quote(work)}\nexecute_and_record ${quote(path)} ${quote(signature)}`), "true");
+  };
   const user = await client("active-address");
   const subaccount = await otherAddress(client, user);
   const fund = (address) => client(
@@ -111,7 +112,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--transfer-objects", "[coin]", `@${address}`, "--gas-budget", GAS_BUDGET, "--json",
   );
   const wallet = async (label) => {
-    const mpc = await mpcWallet(join(temporary, label), clientArgs);
+    const mpc = await mpcWallet(join(temporary, label), clientArgs, recordSigned);
     await fund(mpc.address);
     return mpc;
   };

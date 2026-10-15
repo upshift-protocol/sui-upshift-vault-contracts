@@ -74,6 +74,24 @@ record_publication() {
     --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") \
     && printf '%s\n' "$toml" > "$1/Published.toml"
 }
+# Execute the signed tx.b64 with signature $2, keep the client's output in record $1 and check it.
+execute_and_record() {
+  if [ -z "$1" ]; then
+    echo "execute_and_record: name the record" >&2
+    return 1
+  fi
+  case "$1" in
+    *deployments/*)
+      if jq -e '.effects.status.status == "success"' "$1" > /dev/null 2>&1; then
+        echo "execute_and_record: $1 already holds a successful transaction" >&2
+        return 1
+      fi
+      ;;
+  esac
+  mkdir -p "$(dirname "$1")" \
+    && sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json \
+    | tee "$1" | jq -e '.effects.status.status == "success"'
+}
 ```
 
 In a later session, set the IDs from the records:
@@ -101,10 +119,8 @@ sui client ptb <COMMANDS> --sender "@${MPC}" --dry-run
 # 2. Build the unsigned transaction. Only the base64 bytes go to stdout.
 sui client ptb <COMMANDS> --sender "@${MPC}" --serialize-unsigned-transaction > tx.b64
 
-# 3. Sign tx.b64 with the MPC wallet, then execute and record. Expect "true".
-mkdir -p "$(dirname "${RECORD}")"
-sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures <SIGNATURE> --json \
-  | tee "${RECORD}" | jq -e '.effects.status.status == "success"'
+# 3. Sign tx.b64 with the MPC wallet, then execute it and keep the output in RECORD. Expect "true".
+execute_and_record "${RECORD}" <SIGNATURE>
 ```
 
 - `sui client publish` and `sui client upgrade` take the sender without `@`: `--sender "${MPC}"`.
@@ -112,7 +128,7 @@ sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures <SIGNATURE>
 - Step 2 builds the bytes even for a transaction that would abort. Run step 1 first, every time.
 - A dry run reports an abort by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
 - The bytes fix the gas coin and the versions of the address's owned objects. If the MPC address sends another transaction before step 3, build the bytes again.
-- `RECORD` is the file the step names, or `result.json` for a step that names none. `tee` writes it before the check, so a failed transaction is kept too; after fixing the inputs, the step's rerun replaces it.
+- `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` stops before executing when `RECORD` is empty, or when it names a record under `deployments/` that already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it.
 - Check the events each step lists: `jq '.events[]? | {type, parsedJson}' "${RECORD}"`.
 
 Before a session, check `sui client active-env` and define the [functions](#records).
