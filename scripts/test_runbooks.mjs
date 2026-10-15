@@ -16,6 +16,9 @@ const COIN_REGISTRY = "@0xc";
 const U64_MAX = String(2n ** 64n - 1n);
 const DEPOSIT = 1_000_000_000n;
 const DEPLOYED = 600_000_000n;
+// The gain the Operator reports on deployed capital, and the shares then queued for withdrawal.
+const GAIN = 30_000_000n;
+const REQUESTED = 400_000_000n;
 // The vault's per-report AUM bounds, which the AUM correction widens and then restores.
 const AUM_INCREASE_BPS = "1000";
 const AUM_DECREASE_BPS = "500";
@@ -81,6 +84,39 @@ async function replaceIn(path, from, to) {
   const source = await readFile(path, "utf8");
   assert(source.includes(from), `${path} does not contain ${from}`);
   await writeFile(path, source.replace(from, to));
+}
+
+// A vault's ledger from its money events, oldest first, as an indexer adds them up. Every money
+// event also carries the total assets and share supply after it, which the sums must match.
+const LEDGER_CHANGES = {
+  Deposited: (l, e) => { l.idle += e.assets; l.supply += e.shares; },
+  Redeemed: (l, e) => { l.idle -= e.net_assets; l.fees += e.fee; l.supply -= e.shares; },
+  WithdrawalRequested: (l, e) => { l.pending += e.shares; },
+  WithdrawalCancelled: (l, e) => { l.pending -= e.shares; },
+  WithdrawalFinalized: (l, e) => { l.idle -= e.assets; l.pending -= e.shares; l.supply -= e.shares; },
+  OperatorWithdrew: (l, e) => { l.idle -= e.assets; l.deployed += e.assets; },
+  OperatorDeposited: (l, e) => { l.idle += e.assets; l.deployed -= e.assets; },
+  AumUpdated: (l, e) => { l.deployed = e.new_deployed_aum; },
+  ManagementFeeCharged: (l, e) => { l.fees += e.fee; },
+  PerformanceFeeCharged: (l, e) => { l.idle -= e.fee; },
+  FeesCollected: (l, e) => { l.idle -= e.paid; l.fees -= e.paid; },
+};
+function foldLedger(transactions, packageAddress, vaultId) {
+  const ledger = { idle: 0n, deployed: 0n, fees: 0n, supply: 0n, pending: 0n };
+  const prefix = `${packageAddress}::events::`;
+  for (const { type, parsedJson } of transactions.flatMap((transaction) => transaction.events ?? [])) {
+    const change = LEDGER_CHANGES[type.slice(prefix.length).split("<")[0]];
+    if (!type.startsWith(prefix) || !change || parsedJson.vault_id !== vaultId) continue;
+    const event = Object.fromEntries(Object.entries(parsedJson)
+      .map(([key, value]) => [key, /^\d+$/.test(value) ? BigInt(value) : value]));
+    change(ledger, event);
+    const assets = ledger.idle + ledger.deployed - ledger.fees;
+    assert.equal(event.total_assets, assets > 0n ? assets : 0n, type);
+    assert.equal(event.total_supply, ledger.supply, type);
+    if ("deployed_aum" in event) assert.equal(event.deployed_aum, ledger.deployed, type);
+    if ("remaining" in event) assert.equal(event.remaining, ledger.fees, type);
+  }
+  return ledger;
 }
 
 async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
@@ -215,9 +251,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   const assetTreasury = created(assetCreated, `0x2::coin::TreasuryCap<${assetType}>`).objectId;
   const assetCurrency = created(assetCreated, `0x2::coin_registry::Currency<${assetType}>`).objectId;
-  const mint = async (amount) => created(await client(
+  const mint = async (amount, to = user) => created(await client(
     "call", "--package", "0x2", "--module", "coin", "--function", "mint_and_transfer",
-    "--type-args", assetType, "--args", assetTreasury, String(amount), user,
+    "--type-args", assetType, "--args", assetTreasury, String(amount), to,
     "--gas-budget", GAS_BUDGET,
   ), `0x2::coin::Coin<${assetType}>`).objectId;
 
@@ -267,13 +303,16 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     return share;
   };
   // Step 4's commands before the creation call: the fee and vault inputs and the authorization.
-  const creationInputs = (vaultOwner) => [
+  // A performance fee rate turns that fee on, paid to the same collector and with no watermark window.
+  const creationInputs = (vaultOwner, performanceFeeRate = "0") => [
     "--move-call", `${core}::fees::collector`, `@${owner.address}`, "1000000",
     "--assign", "collector",
     "--make-move-vec", `<${core}::fees::Collector>`, "[collector]", "--assign", "fee_collectors",
-    "--make-move-vec", `<${core}::fees::Collector>`, "[]", "--assign", "performance_recipients",
+    "--make-move-vec", `<${core}::fees::Collector>`, performanceFeeRate === "0" ? "[]" : "[collector]",
+    "--assign", "performance_recipients",
     "--move-call", `${core}::fees::new_params`,
-    "100", "0", "50", "86400000", "fee_collectors", "performance_recipients",
+    "100", performanceFeeRate, "50", performanceFeeRate === "0" ? "86400000" : "0",
+    "fee_collectors", "performance_recipients",
     "--assign", "fee_params",
     "--move-call", `${core}::vault_params::new`,
     `@${vaultOwner}`, `vector[@${operator.address}]`,
@@ -333,7 +372,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const combinedShare = await shareCurrency("UPV2", "Upshift Vault 2");
   const combinedTypes = `<${assetType},${combinedShare.type}>`;
   const combinedCreation = [
-    "ptb", ...creationInputs(admin.address),
+    "ptb", ...creationInputs(admin.address, "100000"),
     "--move-call", `${core}::coin_entry::create_vault${combinedTypes}`,
     ...creationArguments(combinedShare), "--assign", "vault",
     "--move-call",
@@ -366,6 +405,118 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(renamed.icon_url, "https://example.com/v2.png");
   assert.equal(renamed.symbol, "UPV2");
   console.log("PASS create-vault: steps 4 and 5 in one transaction; the immutable share's metadata changes");
+
+  // === operations.md ===
+  // The routine on the vault created in one transaction, which has a queue and a performance fee.
+  // Every transaction that changes its ledger is kept, so that its events can be added up as an
+  // indexer would.
+  const routine = { id: combinedId, share: combinedShare.type, types: combinedTypes };
+  const changes = [];
+  const kept = async (transaction) => {
+    const output = await transaction;
+    changes.push(output);
+    return output;
+  };
+  const routineAuth = (role) => [
+    "--move-call", `${core}::vault::auth<${assetType},${routine.share},${core}::roles::${role}>`,
+    `@${routine.id}`, `@${registryId}`, "--assign", role === "OwnerRole" ? "owner_auth" : "operator_auth",
+  ];
+  const routineCall = (name, ...args) => [
+    "--move-call", `${core}::vault::${name}${routine.types}`, `@${routine.id}`, `@${registryId}`, ...args,
+  ];
+  const anyone = (...args) => client("ptb", ...args, "--gas-budget", GAS_BUDGET, "--json");
+  const operatorRuns = (name, ...args) => kept(operator.run(
+    "ptb", ...routineAuth("OperatorRole"), ...routineCall(name, "operator_auth", ...args),
+  ));
+  const holderDeposits = async (amount) => kept(anyone(
+    "--move-call", `${core}::coin_entry::deposit${routine.types}`,
+    `@${routine.id}`, `@${registryId}`, `@${await mint(amount)}`, CLOCK, "--assign", "shares",
+    "--transfer-objects", "[shares]", `@${user}`,
+  ));
+  const shareCoin = (transaction) => created(transaction, `0x2::coin::Coin<${routine.share}>`).objectId;
+  // A one-day cooldown, so that a request can be brought forward.
+  await admin.run("ptb", ...routineAuth("OwnerRole"), ...routineCall("set_cooldown", "owner_auth", "86400000"));
+  const held = shareCoin(await holderDeposits(DEPOSIT));
+
+  const sent = await operatorRuns("operator_withdraw", `@${subaccount}`, String(DEPLOYED));
+  assert.equal(emitted(sent, core, "OperatorWithdrew")[0].deployed_aum, String(DEPLOYED));
+  const reported = await operatorRuns("operator_update_aum", String(DEPLOYED + GAIN), CLOCK);
+  const [aum] = emitted(reported, core, "AumUpdated");
+  assert.equal(aum.total_assets, String(DEPOSIT + GAIN));
+  assert.equal(aum.total_supply, String(DEPOSIT));
+  // A deposit after the gain settles the performance fee first, 10% of the gain, in its own
+  // transaction: the fee's event comes before the deposit's.
+  const settled = await holderDeposits(DEPOSIT / 10n);
+  assert.deepEqual(settled.events.map(({ type }) => type.split("<")[0]),
+    [`${core}::events::PerformanceFeeCharged`, `${core}::events::Deposited`]);
+  assert.equal(emitted(settled, core, "PerformanceFeeCharged")[0].fee, String(GAIN / 10n));
+  // A further gain, which anyone then charges.
+  await operatorRuns("operator_update_aum", String(DEPLOYED + 2n * GAIN), CLOCK);
+  const charged = await kept(anyone(...routineCall("charge_performance_fees", CLOCK)));
+  assert(BigInt(emitted(charged, core, "PerformanceFeeCharged")[0].fee) > 0n);
+
+  const payout = `0x${"0".repeat(61)}b0b`;
+  const request = async (requestId, amount) => emitted(await kept(anyone(
+    "--split-coins", `@${held}`, `[${amount}]`, "--assign", "part",
+    "--move-call", `${core}::coin_entry::request_withdrawal${routine.types}`,
+    `@${routine.id}`, `@${registryId}`, "part", String(requestId), `@${payout}`, "none", CLOCK,
+    "--assign", "request",
+    "--move-call", `${core}::withdrawal::share<${routine.share}>`, "request",
+  )), core, "WithdrawalRequested")[0].request_id;
+  const first = await request(1, REQUESTED);
+  const second = await request(2, DEPOSIT / 10n);
+  const finalize = ["ptb", ...routineCall("finalize_withdrawal", `@${first}`, CLOCK),
+    "--sender", `@${subaccount}`, "--gas-budget", GAS_BUDGET, "--json"];
+  await reject("vault::ENotEligibleYet", ...finalize);
+  const expedited = await operatorRuns("operator_expedite_withdrawal", `@${first}`, CLOCK);
+  assert.equal(emitted(expedited, core, "WithdrawalExpedited").length, 1);
+  const cancelled = await kept(anyone(
+    "--move-call", `${core}::coin_entry::cancel_withdrawal${routine.types}`,
+    `@${routine.id}`, `@${registryId}`, `@${second}`, "--assign", "returned",
+    "--transfer-objects", "[returned]", `@${user}`,
+  ));
+
+  // The subaccount sends the capital back to the Operator as a Coin; here it is minted.
+  const capital = await mint(DEPLOYED + 2n * GAIN, operator.address);
+  const returned = await kept(operator.run("ptb",
+    "--split-coins", `@${capital}`, `[${DEPLOYED + 2n * GAIN}]`, "--assign", "payment",
+    ...routineAuth("OperatorRole"), ...routineCall("operator_deposit", "payment", "operator_auth")));
+  assert.equal(emitted(returned, core, "OperatorDeposited")[0].deployed_aum, "0");
+
+  // An address with no role finalizes; the payout is the shares' value after the gains and fees.
+  const finalized = await kept(client(...finalize));
+  const [{ assets: paid }] = emitted(finalized, core, "WithdrawalFinalized");
+  assert(BigInt(paid) > REQUESTED, paid);
+  assert.deepEqual(finalized.balanceChanges
+    .filter((change) => change.coinType === assetType && change.owner.AddressOwner === payout)
+    .map((change) => change.amount), [paid]);
+
+  // Without a queue a holder redeems at once, and the fee joins the collectable fees.
+  await admin.run("ptb", ...routineAuth("OwnerRole"), ...routineCall("detach_withdrawal_queue", "owner_auth"));
+  const redeemed = await kept(anyone(
+    "--move-call", `${core}::coin_entry::redeem${routine.types}`,
+    `@${routine.id}`, `@${registryId}`, `@${shareCoin(cancelled)}`, "--assign", "assets",
+    "--transfer-objects", "[assets]", `@${user}`,
+  ));
+  const [{ fee: redemptionFee }] = emitted(redeemed, core, "Redeemed");
+  const fees = await kept(anyone(...routineCall("charge_management_fee", CLOCK), ...routineCall("collect_fees")));
+  const [{ fee: managementFee }] = emitted(fees, core, "ManagementFeeCharged");
+  assert.deepEqual(emitted(fees, core, "FeesCollected").map(({ paid, remaining }) => [paid, remaining]),
+    [[String(BigInt(managementFee) + BigInt(redemptionFee)), "0"]]);
+
+  // The events add up to the vault's ledger, and the share balance changes to the shares held.
+  const ledger = foldLedger(changes, core, routine.id);
+  const state = (await client("object", routine.id)).content;
+  const supply = (await client("object", combinedShare.treasuryCap)).content.total_supply.value;
+  assert.deepEqual(ledger, {
+    idle: BigInt(state.idle), deployed: BigInt(state.deployed_aum),
+    fees: BigInt(state.total_collectable_fees), supply: BigInt(supply), pending: BigInt(state.pending_shares),
+  });
+  const shares = changes.flatMap((transaction) => transaction.balanceChanges ?? [])
+    .filter((change) => change.coinType === routine.share)
+    .reduce((sum, change) => sum + BigInt(change.amount), 0n);
+  assert.equal(shares, ledger.supply - ledger.pending);
+  console.log("PASS operations: capital out, gains reported and charged, a request brought forward and finalized after the capital returned, fees collected; the events add up to the ledger");
 
   const deposit = (pkg, payment) => [
     "ptb", "--move-call", `${pkg}::coin_entry::deposit${types}`,

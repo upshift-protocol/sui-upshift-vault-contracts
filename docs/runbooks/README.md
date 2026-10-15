@@ -7,6 +7,7 @@ Procedures for the people who operate the Upshift vault contracts on Sui and sig
 | [Initial publish](initial-publish.md) | Once per network: publish the core package and set up the protocol roles. |
 | [Create a vault](create-vault.md) | For each vault: publish its share currency, create the vault and configure it. |
 | [Upgrade](upgrade.md) | For each upgrade of the core package, and to retire earlier versions. |
+| [Routine operations](operations.md) | For each vault, as capital moves: send and return capital, report AUM, bring requests forward, finalize them and collect fees. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
 
 [scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs as an MPC wallet would. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
