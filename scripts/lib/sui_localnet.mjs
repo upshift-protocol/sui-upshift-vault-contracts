@@ -98,7 +98,7 @@ export async function otherAddress(client, sender) {
 // The functions the runbooks define once per session, as docs/runbooks/README.md gives them.
 export async function runbookFunctions() {
   const readme = await readFile(join(ROOT, "docs/runbooks/README.md"), "utf8");
-  const block = readme.match(/Define these functions[^\n]*\n\n```sh\n([\s\S]*?)\n```/);
+  const block = readme.match(/Define the functions[^\n]*\n\n```sh\n([\s\S]*?)\n```/);
   assert(block, "docs/runbooks/README.md has no block of functions");
   return block[1];
 }

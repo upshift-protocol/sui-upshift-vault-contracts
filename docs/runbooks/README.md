@@ -41,6 +41,7 @@ Every transaction of the initial publish, vault creation and upgrade is kept as 
 deployments/<network>/
   core/
     publish.json
+    handover.json           after a publish from a deployer key
     grant-vault-creator.json
     grant-protocol-admin.json
     upgrade-<version>.json
@@ -54,27 +55,32 @@ deployments/<network>/
 ```
 
 - IDs are read from these files, not copied by hand.
-- [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
+- [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a network that is neither mainnet, testnet nor in the package's `Move.toml`, and a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
 - Public full nodes prune old transactions, so these files are the lasting record. Current state, such as the latest `CORE` or a vault's Owner, is read from the objects.
 
-Define these functions once per session, in the repository root:
+Five shell functions read and keep the records:
+
+| Function | Does |
+|---|---|
+| `published <record>` | Prints the package the transaction published. |
+| `created <type> <record>` | Prints the object it created whose type contains `<type>`. |
+| `emitted <type> <field> <record>` | Prints that field of the event whose type contains `<type>`. |
+| `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain. |
+| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` and keeps the output in the record ([signing](#signing-with-the-mpc-wallet)). |
+
+The first three fail unless exactly one object or event matches. Define the functions once per session, in the repository root:
 
 ```sh
-# The package a recorded transaction published.
-published() { jq -r '.objectChanges[] | select(.type == "published") | .packageId' "$1"; }
-# The object a recorded transaction created whose type contains $1.
-created() { jq -r --arg type "$1" '.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId' "$2"; }
-# Field $2 of the events a recorded transaction emitted whose type contains $1.
-emitted() { jq -r --arg type "$1" --arg field "$2" '.events[]? | select(.type | contains($type)) | .parsedJson[$field]' "$3"; }
-# Rewrite the Published.toml in package directory $1 from the publish or upgrade recorded in $2.
+published() { jq -r '[.objectChanges[] | select(.type == "published") | .packageId] | if length == 1 then .[0] else error("\(length) published packages") end' "$1"; }
+created() { jq -r --arg type "$1" '[.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId] | if length == 1 then .[0] else error("\(length) created objects of type \($type)") end' "$2"; }
+emitted() { jq -r --arg type "$1" --arg field "$2" '[.events[]? | select(.type | contains($type)) | .parsedJson[$field]] | if length == 1 then .[0] else error("\(length) events of type \($type)") end' "$3"; }
 record_publication() {
   local toml
   toml=$(jq -r -f scripts/published_toml.jq "$2" --arg network "$NETWORK" \
-    --arg current "$(cat "$1/Published.toml" 2>/dev/null)" \
+    --arg current "$(cat "$1/Published.toml" 2>/dev/null)" --arg manifest "$(cat "$1/Move.toml")" \
     --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") \
     && printf '%s\n' "$toml" > "$1/Published.toml"
 }
-# Execute the signed tx.b64 with signature $2, keep the client's output in record $1 and check it.
 execute_and_record() {
   if [ -z "$1" ]; then
     echo "execute_and_record: name the record" >&2

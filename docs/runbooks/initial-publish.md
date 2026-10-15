@@ -85,9 +85,10 @@ Commit `packages/upshift_vault/Published.toml` and `deployments/${NETWORK}`.
 If the MPC wallet cannot sign a publish, a temporary deployer key `DEPLOYER` publishes. It is the client's active address for both commands below.
 
 ```sh
+RECORD="deployments/${NETWORK}/core/publish.json"
 mkdir -p "deployments/${NETWORK}/core"
 sui client publish packages/upshift_vault --json \
-  | tee "deployments/${NETWORK}/core/publish.json" | jq -e '.effects.status.status == "success"'
+  | tee "${RECORD}" | jq -e '.effects.status.status == "success"'
 ```
 
 Read `CORE`, `ORIGINAL`, `REGISTRY` and `UPGRADE_CAP` from the record as in step 1. The next transaction hands everything to `ADMIN` at once:

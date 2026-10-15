@@ -5,6 +5,7 @@
 # Input: the JSON that `sui client execute-signed-tx --json` printed for the transaction.
 # $network: the environment name, such as testnet.
 # $current: the file so far, or "" before the package's first publication.
+# $manifest: the package's Move.toml.
 # $chain: the output of `sui client chain-identifier --format hex`.
 # $sui: the output of `sui --version`.
 
@@ -12,6 +13,10 @@ def fail($message): error("Published.toml [published.\($network)]: \($message)")
 
 # The chains the client knows by name; any other environment names its chain in Move.toml.
 def known_chains: { mainnet: "35834a8a", testnet: "4c78adac" };
+
+# The chain that Move.toml's [environments] table gives this network, or null.
+def manifest_chain:
+  first($manifest | capture("(?m)^\\[environments\\](?:\\n(?!\\[)[^\\n]*)*?\\n\($network)\\s*=\\s*\"(?<chain>[^\"]*)\"").chain) // null;
 
 # This network's entry: its table header and the key lines under it.
 def entry_pattern: "(?m)^\\[published\\.\($network)\\](?:\\n[a-z-]+ = [^\\n]*)*";
@@ -25,9 +30,14 @@ def file_header:
   + "# This file SHOULD be committed to source control\n";
 
 (if .effects.status.status == "success" then . else fail("the transaction did not succeed") end)
+| (if $network | test("^[a-z0-9_-]+$") then . else fail("\"\($network)\" is not an environment name") end)
 | (if $chain | test("^[0-9a-f]+$") then . else fail("chain \"\($chain)\" is not a hex chain ID") end)
-| (if (known_chains[$network] // $chain) == $chain then .
-   else fail("the active environment is chain \($chain), not \($network)") end)
+| (known_chains[$network] // manifest_chain) as $expected
+| (if $expected == null then fail("\($network) is neither mainnet, testnet nor in Move.toml's [environments]")
+   elif $expected != $chain then fail("the active environment is chain \($chain), not \($network)")
+   else . end)
+| (first($sui | capture("(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)").version) // fail("no version in \"\($sui)\""))
+  as $toolchain
 | (first($current | match(entry_pattern)).string // null) as $previous
 | [.objectChanges[] | select(.type == "published")] as $published
 | (if ($published | length) == 1 then . else fail("the transaction published \($published | length) packages") end)
@@ -54,7 +64,7 @@ def file_header:
         "published-at = \"\($package.packageId)\"",
         "original-id = \"\(if $previous then field($previous; "original-id") else $package.packageId end)\"",
         "version = \($version)",
-        "toolchain-version = \"\($sui | capture("(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)").version)\"",
+        "toolchain-version = \"\($toolchain)\"",
         # Both packages declare edition 2024 in Move.toml.
         "build-config = { flavor = \"sui\", edition = \"2024\" }",
         ($caps[] | "upgrade-capability = \"\(.)\"")
