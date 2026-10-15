@@ -128,6 +128,7 @@ case "$*" in
   "--version") echo "${SUI}" ;;
   "client chain-identifier --format hex") echo "${TESTNET}" ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
+  "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
   *) echo "unexpected sui $*" >&2; exit 1 ;;
 esac
 `;
@@ -151,6 +152,27 @@ const vaultCreated = {
   ],
 };
 
+// Objects as `sui client object --json` and `sui client dynamic-field --json` print them: a vault
+// with a pending nominee, one whose Operators were all revoked, and one with a second page.
+const BAG = id("b");
+const holder = (role, addr) => ({
+  name: { name: `${CORE}::roles::RoleKey<${CORE}::roles::${role}>` },
+  fieldObject: { json: { name: { pos0: addr } } },
+});
+const withRoles = (owner, pendingOwner, bag) => ({
+  objectId: id("4"), content: { roles: { members: { id: bag, size: "2" }, owner, pending_owner: pendingOwner } },
+});
+const NOMINATED_UNTIL = 1792146001234;
+const OBJECTS = {
+  [id("4")]: withRoles(id("3"), { nominee: id("8"), expires_at_ms: String(NOMINATED_UNTIL) }, BAG),
+  [BAG]: { dynamicFields: [holder("OperatorRole", id("9")), holder("OperatorRole", id("2"))] },
+  [id("5")]: withRoles(id("3"), null, id("6")),
+  [id("6")]: { dynamicFields: null },
+  [id("7")]: withRoles(null, null, id("1")),
+  [id("1")]: { dynamicFields: [holder("ProtocolAdminRole", id("3"))], nextPageToken: "AAAA" },
+  [id("e")]: { objectId: id("e"), content: { balance: "1" } },
+};
+
 const functions = await runbookFunctions();
 for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "true"]).status === 0)) {
   const directory = mkdtempSync(join(tmpdir(), "upshift-published-"));
@@ -162,6 +184,12 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     writeFileSync(join(pkg, "Move.toml"), MANIFEST);
     writeFileSync(join(bin, "sui"), SUI_STUB);
     chmodSync(join(bin, "sui"), 0o755);
+    const objects = join(directory, "objects");
+    const reads = join(directory, "reads");
+    mkdirSync(objects);
+    for (const [objectId, value] of Object.entries(OBJECTS)) {
+      writeFileSync(join(objects, `${objectId}.json`), JSON.stringify(value));
+    }
     const record = (name, value) => {
       const path = join(directory, `${name}.json`);
       writeFileSync(path, JSON.stringify(value, null, 2));
@@ -173,7 +201,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     ];
     const run = (command, { cwd = ROOT, env = {} } = {}) => spawnSync(shell, [
       "-c", `${functions}\nNETWORK=testnet\n${command}`,
-    ], { cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } });
+    ], { cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_OBJECTS: objects, STUB_READS: reads, ...env } });
     const output = (command) => {
       const { status, stdout, stderr } = run(command);
       assert.equal(status, 0, stderr);
@@ -196,6 +224,25 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
       assert.notEqual(failed.status, 0, read);
       assert.match(failed.stderr, message);
     }
+
+    // roles prints the Owner, its pending nominee, then the other holders in order.
+    const deadline = new Date(Math.floor(NOMINATED_UNTIL / 1000) * 1000).toISOString().replace(".000Z", "Z");
+    assert.equal(output(`roles ${id("4")}`), [
+      `OwnerRole\t${id("3")}`, `OwnerRole\t${id("8")}\tnominated until ${deadline}`,
+      `OperatorRole\t${id("2")}`, `OperatorRole\t${id("9")}`,
+    ].join("\n"));
+    assert.equal(output(`roles ${id("5")}`), `OwnerRole\t${id("3")}`);
+    for (const [object, message] of [
+      [id("7"), /more than 50 role holders/], [id("e"), /the object holds no roles/], [id("0"), /No such file/],
+    ]) {
+      const failed = run(`roles ${object}`);
+      assert.notEqual(failed.status, 0, object);
+      assert.match(failed.stderr, message);
+    }
+    // When the object cannot be read, roles stops there instead of printing no holders.
+    rmSync(reads);
+    assert.equal(run(`roles ${id("0")}`).stdout, "");
+    assert.equal(readFileSync(reads, "utf8"), "object\n");
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
@@ -247,17 +294,17 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-  console.log(`PASS ${shell}: the runbooks' functions read and keep records; a refused record leaves its file as it was`);
+  console.log(`PASS ${shell}: the runbooks' functions read and keep records and read the roles; a refused record leaves its file as it was`);
 }
 
 // Pasted into an interactive zsh, where `#` starts no comment by default, the block defines the
 // functions without errors.
 if (spawnSync("zsh", ["-c", "true"]).status === 0) {
   const pasted = spawnSync("zsh", ["-f", "-i"], {
-    input: `${functions}\nwhence -w published created emitted record_publication execute_and_record\nexit\n`,
+    input: `${functions}\nwhence -w published created emitted record_publication execute_and_record roles\nexit\n`,
     encoding: "utf8",
   });
   assert.doesNotMatch(pasted.stderr, /command not found|parse error/, pasted.stderr);
-  assert.equal(pasted.stdout.match(/: function/g)?.length, 5, pasted.stdout);
+  assert.equal(pasted.stdout.match(/: function/g)?.length, 6, pasted.stdout);
   console.log("PASS zsh: the functions paste into an interactive shell without errors");
 }

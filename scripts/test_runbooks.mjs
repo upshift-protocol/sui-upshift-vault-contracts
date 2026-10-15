@@ -97,6 +97,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     published: (record) => shell(`published ${quote(record)}`),
     created: (type, record) => shell(`created ${type} ${quote(record)}`),
     emitted: (type, field, record) => shell(`emitted ${type} ${field} ${quote(record)}`),
+    roles: async (object) => (await shell(`roles ${quote(object)}`)).split("\n").map((line) => line.split("\t")),
   };
   const recordPublication = (path, record) => shell(`record_publication ${quote(path)} ${quote(record)}`);
   // The runbooks' execute_and_record, run where the signed bytes are kept as tx.b64.
@@ -119,6 +120,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const admin = await wallet("admin-mpc");
   const owner = await wallet("owner-mpc");
   const successor = await wallet("successor-mpc");
+  const operator = await wallet("operator-mpc");
   const verifySource = async (path) => assert.match(
     await command([...clientArgs, "verify-source", path]), /Source verification succeeded/,
   );
@@ -154,6 +156,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const cap = (await client("object", upgradeCap.objectId)).content;
   assert.equal(Number(cap.policy), 0);
   assert.equal(cap.version, "1");
+  assert.deepEqual(await read.roles(registryId), [
+    ["ProtocolAdminRole", admin.address], ["VaultCreatorRole", admin.address],
+  ]);
+  // An object that does not exist fails instead of listing no one.
+  await assert.rejects(read.roles(`0x${"e".repeat(64)}`));
   console.log("PASS initial-publish: the MPC publishes, holds ProtocolAdmin, VaultCreator and the UpgradeCap; the records give the IDs and Published.toml");
 
   // The fallback for a wallet that cannot sign a publish: a deployer key publishes and hands
@@ -269,7 +276,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "100", "0", "50", "86400000", "fee_collectors", "performance_recipients",
     "--assign", "fee_params",
     "--move-call", `${core}::vault_params::new`,
-    `@${vaultOwner}`, `vector[@${user}]`,
+    `@${vaultOwner}`, `vector[@${operator.address}]`,
     "1000", U64_MAX, U64_MAX, U64_MAX, AUM_INCREASE_BPS, AUM_DECREASE_BPS,
     "0", "604800000", "86400000", "fee_params",
     "--assign", "params",
@@ -316,6 +323,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(configuredVault.subaccount_count, "1");
   assert.equal(configuredVault.deposit_cap, "100000000000");
   assert.equal(configuredVault.paused, false);
+  assert.deepEqual(await read.roles(vaultId), [
+    ["OwnerRole", owner.address], ["OperatorRole", operator.address],
+  ]);
   console.log("PASS create-vault: immutable share package, currency and vault created by the MPC, set up by the Owner");
 
   // When CREATOR is also OWNER, steps 4 and 5 are one transaction: the vault is shared after the
@@ -368,9 +378,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--move-call", `${pkg}::vault::auth<${assetType},${shareType},${core}::roles::OperatorRole>`,
     `@${vaultId}`, `@${registryId}`, "--assign", "operator_auth",
     "--move-call", `${pkg}::vault::${name}${types}`, `@${vaultId}`, `@${registryId}`,
-    "operator_auth", ...args, "--gas-budget", GAS_BUDGET, "--json",
+    "operator_auth", ...args,
   ];
-  await client(...operatorCall(core, "operator_withdraw", `@${subaccount}`, String(DEPLOYED)));
+  await operator.run(...operatorCall(core, "operator_withdraw", `@${subaccount}`, String(DEPLOYED)));
 
   // === upgrade.md ===
   // The upgrade does what the PAS release will: it adds a dependency, a module and a dynamic
@@ -461,17 +471,18 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
 
   // === incident-response.md ===
   // A compromised Operator under-reports deployed AUM; the Owner pauses and revokes it.
-  await client(...operatorCall(latest, "operator_update_aum", String(DEPLOYED * 96n / 100n), CLOCK));
+  await operator.run(...operatorCall(latest, "operator_update_aum", String(DEPLOYED * 96n / 100n), CLOCK));
   const contained = await owner.run(
     "ptb", ...ownerAuth(latest),
     ...ownerCall(latest, "pause"),
-    ...ownerCall(latest, "revoke_operator", `@${user}`),
+    ...ownerCall(latest, "revoke_operator", `@${operator.address}`),
   );
   assert.equal(emitted(contained, core, "Paused").length, 1);
   assert.equal(emitted(contained, core, "RoleRevoked").length, 1);
   const blocked = await mint(DEPOSIT);
   await reject("vault::EPaused", ...deposit(latest, blocked));
-  await reject("auth::ENotAuthorized", ...operatorCall(latest, "operator_update_aum", String(DEPLOYED), CLOCK));
+  const revoked = await operator.dryRun(...operatorCall(latest, "operator_update_aum", String(DEPLOYED), CLOCK));
+  assert.match(revoked.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
 
   // While paused no report may raise AUM, so the Owner corrects it and reopens in one transaction.
   const corrected = await owner.run(
@@ -500,11 +511,17 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
 
   // The Owner hands the vault to a new MPC address, which accepts within 24 hours.
   await owner.run("ptb", ...ownerAuth(latest), ...ownerCall(latest, "nominate_owner", `@${successor.address}`, CLOCK));
+  const [ownerLine, nomineeLine, ...others] = await read.roles(vaultId);
+  assert.deepEqual(ownerLine, ["OwnerRole", owner.address]);
+  assert.equal(nomineeLine[1], successor.address);
+  assert.match(nomineeLine[2], /^nominated until \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.deepEqual(others, []);
   await successor.run(
     "ptb", "--move-call", `${latest}::vault::accept_owner${types}`,
     `@${vaultId}`, `@${registryId}`, CLOCK,
   );
   assert.equal((await vault()).roles.owner, successor.address);
+  assert.deepEqual(await read.roles(vaultId), [["OwnerRole", successor.address]]);
   // A dry run names the aborting module and function; auth::new aborts only for a missing role.
   const stale = await owner.dryRun("ptb", ...ownerAuth(latest));
   assert.match(stale.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
