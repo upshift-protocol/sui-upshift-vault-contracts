@@ -30,7 +30,12 @@ jobs:
         with:
           persist-credentials: false
       - run: sui move build --build-env testnet --warnings-are-errors
-      - run: sui move test --build-env testnet --warnings-are-errors
+      - run: sui move test --build-env testnet --warnings-are-errors --coverage
+      # Reported in the job summary; no threshold fails the job.
+      - shell: bash
+        run: |
+          { echo '```'; sui move coverage summary --build-env testnet; echo '```'; } |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
   # Each branch of a stack can hold a different set of scripts.
   list-scripts:
