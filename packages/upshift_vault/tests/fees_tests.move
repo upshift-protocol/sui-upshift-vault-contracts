@@ -464,6 +464,16 @@ fun capped_accrual_clears_the_remainder() {
     destroy(state);
 }
 
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun accrual_whose_carried_remainder_overflows_u128_aborts() {
+    let mut state = new_state();
+    assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
+    state.set_management_fee_bps(1);
+    // One millisecond at 1 bp on u128's maximum fits u128; adding the remainder does not.
+    state.accrue_management_fee(u128::max_value!(), 2_001);
+    abort
+}
+
 #[test]
 fun accrual_every_second_collects_what_one_accrual_would() {
     let mut state = new_state();
