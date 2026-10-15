@@ -579,7 +579,16 @@ fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
         event::events_by_type<VaultCreated<TEST_ASSET, TEST_SHARE>>(),
         vector[events::vault_created_for_testing(vault_id, OWNER)],
     );
-    assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
+    assert_eq!(
+        event::events_by_type<RoleGranted>(),
+        vector[
+            events::role_granted_for_testing(
+                vault_id,
+                type_name::with_original_ids<OperatorRole>(),
+                OPERATOR,
+            ),
+        ],
+    );
 
     env.scenario.next_tx(ALICE);
     let vault = env.scenario.take_shared_by_id<Vault<TEST_ASSET, TEST_SHARE>>(vault_id);
