@@ -1,0 +1,384 @@
+#[test_only]
+module upshift_vault::fees_tests;
+
+use std::{u128, u64, unit_test::{assert_eq, destroy}};
+use upshift_vault::fees::{Self, Collector, FeeState};
+
+const MS_PER_YEAR: u64 = 31_536_000_000;
+const MS_PER_DAY: u64 = 86_400_000;
+/// Par price for a 6-decimal share.
+const PAR: u128 = 1_000_000;
+/// Smallest share offset a vault may choose.
+const OFFSET: u64 = 1_000;
+
+fun two_collectors(): vector<Collector> {
+    vector[fees::collector(@0xA, 333_333), fees::collector(@0xB, 666_667)]
+}
+
+/// 2% management, 20% performance, 0.5% instant, 30-day window, created at t = 1,000.
+fun new_state(): FeeState {
+    let params = fees::new_params(
+        200,
+        200_000,
+        50,
+        30 * MS_PER_DAY,
+        two_collectors(),
+        vector[fees::collector(@0xC, 1_000_000)],
+    );
+    fees::new_state(params, PAR, 1_000)
+}
+
+// === Collectors and creation params ===
+
+#[test]
+fun collector_records_address_and_percentage() {
+    let collector = fees::collector(@0xA, 250_000);
+    assert_eq!(collector.addr(), @0xA);
+    assert_eq!(collector.pct(), 250_000);
+    assert_eq!(fees::collector(@0xA, 1).pct(), 1);
+    assert_eq!(fees::collector(@0xA, 1_000_000).pct(), 1_000_000);
+}
+
+#[test, expected_failure(abort_code = fees::EZeroAddress, location = fees)]
+fun collector_rejects_the_zero_address() {
+    fees::collector(@0x0, 1_000_000);
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentage, location = fees)]
+fun collector_rejects_a_zero_percentage() {
+    fees::collector(@0xA, 0);
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentage, location = fees)]
+fun collector_rejects_a_percentage_above_the_whole() {
+    fees::collector(@0xA, 1_000_001);
+}
+
+#[test]
+fun collector_lists_totalling_the_whole_are_valid() {
+    fees::validate_collectors(&two_collectors());
+    fees::validate_collectors(&vector[fees::collector(@0xA, 1_000_000)]);
+    // The same address may appear more than once.
+    fees::validate_collectors(
+        &vector[fees::collector(@0xA, 500_000), fees::collector(@0xA, 500_000)],
+    );
+}
+
+#[test, expected_failure(abort_code = fees::ENoCollectors, location = fees)]
+fun empty_collector_list_is_not_a_valid_replacement() {
+    fees::validate_collectors(&vector[]);
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun collector_list_below_the_whole_is_rejected() {
+    fees::validate_collectors(
+        &vector[fees::collector(@0xA, 333_333), fees::collector(@0xB, 666_666)],
+    );
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun collector_list_above_the_whole_is_rejected() {
+    fees::validate_collectors(
+        &vector[fees::collector(@0xA, 333_334), fees::collector(@0xB, 666_667)],
+    );
+}
+
+#[test]
+fun state_starts_from_the_params_at_the_creation_time() {
+    let state = new_state();
+    assert_eq!(state.management_fee_bps(), 200);
+    assert_eq!(state.performance_fee_rate(), 200_000);
+    assert_eq!(state.instant_redemption_fee_bps(), 50);
+    assert_eq!(state.watermark_window_ms(), 30 * MS_PER_DAY);
+    assert_eq!(state.fees_timestamp_ms(), 1_000);
+    assert_eq!(state.watermark_updated_ms(), 1_000);
+    assert_eq!(state.high_watermark(), PAR);
+    assert_eq!(*state.fee_collectors(), two_collectors());
+    assert_eq!(*state.performance_fee_recipients(), vector[fees::collector(@0xC, 1_000_000)]);
+    destroy(state);
+}
+
+#[test]
+fun params_accept_empty_lists_and_full_rates() {
+    let params = fees::new_params(10_000, 1_000_000, 10_000, 0, vector[], vector[]);
+    let state = fees::new_state(params, PAR, 0);
+    assert!(state.fee_collectors().is_empty());
+    assert!(state.performance_fee_recipients().is_empty());
+    assert_eq!(state.management_fee_bps(), 10_000);
+    assert_eq!(state.performance_fee_rate(), 1_000_000);
+    assert_eq!(state.instant_redemption_fee_bps(), 10_000);
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun params_reject_a_nonempty_list_below_the_whole() {
+    fees::new_params(0, 0, 0, 0, vector[fees::collector(@0xA, 999_999)], vector[]);
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun params_reject_a_nonempty_recipient_list_below_the_whole() {
+    fees::new_params(0, 0, 0, 0, vector[], vector[fees::collector(@0xA, 999_999)]);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun params_reject_a_management_rate_above_full() {
+    fees::new_params(10_001, 0, 0, 0, vector[], vector[]);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun params_reject_a_performance_rate_above_full() {
+    fees::new_params(0, 1_000_001, 0, 0, vector[], vector[]);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun params_reject_an_instant_rate_above_full() {
+    fees::new_params(0, 0, 10_001, 0, vector[], vector[]);
+}
+
+#[test]
+fun management_rate_validator_accepts_rates_up_to_full() {
+    fees::assert_management_fee_bps(0);
+    fees::assert_management_fee_bps(10_000);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun management_rate_validator_rejects_a_rate_above_full() {
+    fees::assert_management_fee_bps(10_001);
+}
+
+#[test]
+fun params_accept_a_one_year_watermark_window() {
+    let params = fees::new_params(0, 0, 0, MS_PER_YEAR, vector[], vector[]);
+    let state = fees::new_state(params, PAR, 0);
+    assert_eq!(state.watermark_window_ms(), MS_PER_YEAR);
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowTooLong, location = fees)]
+fun params_reject_a_watermark_window_above_one_year() {
+    fees::new_params(0, 0, 0, MS_PER_YEAR + 1, vector[], vector[]);
+}
+
+// === Calculations ===
+
+#[test]
+fun management_fee_is_annualized_and_rounds_down() {
+    let assets = 1_000_000_000_000;
+    assert_eq!(fees::management_fee(assets, 200, MS_PER_YEAR), 20_000_000_000);
+    assert_eq!(fees::management_fee(assets, 200, MS_PER_YEAR / 2), 10_000_000_000);
+    // 1e12 * 200 * 86,400,000 / 3.1536e14 = 54,794,520.54...
+    assert_eq!(fees::management_fee(assets, 200, MS_PER_DAY), 54_794_520);
+    // Less than one base unit accrues in a millisecond.
+    assert_eq!(fees::management_fee(assets, 200, 1), 0);
+    assert_eq!(fees::management_fee(assets, 0, MS_PER_YEAR), 0);
+    assert_eq!(fees::management_fee(0, 200, MS_PER_YEAR), 0);
+    assert_eq!(fees::management_fee(assets, 200, 0), 0);
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun management_fee_above_u64_aborts() {
+    fees::management_fee(u64::max_value!() as u128, 10_000, 2 * MS_PER_YEAR);
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun management_fee_product_above_u128_aborts() {
+    fees::management_fee(u64::max_value!() as u128, u64::max_value!(), u64::max_value!());
+}
+
+#[test]
+fun performance_fee_charges_the_gain_above_the_watermark() {
+    // Watermark value of the supply: 1.0 * 1,000,000 shares = 1,000,000 assets.
+    assert_eq!(fees::performance_fee(1_200_000, 1_000_000, PAR, 6, 200_000), 40_000);
+    assert_eq!(fees::performance_fee(1_200_000, 1_000_000, PAR, 6, 1_000_000), 200_000);
+    assert_eq!(fees::performance_fee(1_200_000, 1_000_000, PAR, 6, 0), 0);
+    // A watermark of 1.5 leaves a gain of 50,000 on 1,550,000 assets.
+    assert_eq!(fees::performance_fee(1_550_000, 1_000_000, 1_500_000, 6, 200_000), 10_000);
+    // The fee rounds down: 3 * 20% = 0.6.
+    assert_eq!(fees::performance_fee(1_000_003, 1_000_000, PAR, 6, 200_000), 0);
+}
+
+#[test]
+fun performance_fee_is_zero_without_a_gain() {
+    assert_eq!(fees::performance_fee(1_000_000, 1_000_000, PAR, 6, 200_000), 0);
+    assert_eq!(fees::performance_fee(900_000, 1_000_000, PAR, 6, 200_000), 0);
+    assert_eq!(fees::performance_fee(0, 0, PAR, 6, 200_000), 0);
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun performance_fee_watermark_value_above_u128_aborts() {
+    fees::performance_fee(1, u64::max_value!(), u128::max_value!(), 6, 1);
+}
+
+#[test]
+fun instant_redemption_fee_rounds_up() {
+    assert_eq!(fees::instant_redemption_fee(1_000_000, 50), 5_000);
+    assert_eq!(fees::instant_redemption_fee(1, 1), 1);
+    assert_eq!(fees::instant_redemption_fee(10_001, 1), 2);
+    assert_eq!(fees::instant_redemption_fee(10_000, 1), 1);
+    assert_eq!(fees::instant_redemption_fee(0, 50), 0);
+    assert_eq!(fees::instant_redemption_fee(1_000_000, 0), 0);
+    // At 100% the fee is the whole gross amount, never more.
+    assert_eq!(fees::instant_redemption_fee(u64::max_value!(), 10_000), u64::max_value!());
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun instant_redemption_fee_above_u64_aborts() {
+    fees::instant_redemption_fee(u64::max_value!(), 10_001);
+}
+
+#[test]
+fun split_rounds_each_payout_down_and_leaves_dust() {
+    assert_eq!(fees::split_fee(100, &two_collectors()), vector[33, 66]);
+    assert_eq!(fees::split_fee(3_000_000, &two_collectors()), vector[999_999, 2_000_001]);
+    assert_eq!(fees::split_fee(0, &two_collectors()), vector[0, 0]);
+    assert_eq!(fees::split_fee(1, &two_collectors()), vector[0, 0]);
+    assert_eq!(fees::split_fee(100, &vector[]), vector[]);
+    assert_eq!(
+        fees::split_fee(u64::max_value!(), &vector[fees::collector(@0xA, 1_000_000)]),
+        vector[u64::max_value!()],
+    );
+}
+
+#[test]
+fun split_never_pays_out_more_than_the_amount() {
+    let amounts = vector[0, 1, 2, 3, 99, 1_000_003, u64::max_value!()];
+    amounts.destroy!(|amount| {
+        let mut paid = 0u128;
+        fees::split_fee(amount, &two_collectors()).destroy!(|payout| {
+            paid = paid + (payout as u128);
+        });
+        assert!(paid <= amount as u128);
+    });
+}
+
+// === Accrual state ===
+
+#[test]
+fun accrual_charges_the_elapsed_time_and_advances_the_timestamp() {
+    let mut state = new_state();
+    let assets = 1_000_000_000_000;
+    assert_eq!(state.accrue_management_fee(assets, 1_000 + MS_PER_YEAR), 20_000_000_000);
+    assert_eq!(state.fees_timestamp_ms(), 1_000 + MS_PER_YEAR);
+    // Nothing accrues twice for the same instant.
+    assert_eq!(state.accrue_management_fee(assets, 1_000 + MS_PER_YEAR), 0);
+    assert_eq!(state.accrue_management_fee(assets, 1_000 + MS_PER_YEAR + MS_PER_DAY), 54_794_520);
+    assert_eq!(state.fees_timestamp_ms(), 1_000 + MS_PER_YEAR + MS_PER_DAY);
+    destroy(state);
+}
+
+#[test]
+fun accrual_before_a_rate_change_uses_the_old_rate() {
+    let mut state = new_state();
+    let assets = 1_000_000_000_000;
+    let at_change = 1_000 + MS_PER_YEAR;
+    // The caller accrues first, then switches the rate (D16).
+    assert_eq!(state.accrue_management_fee(assets, at_change), 20_000_000_000);
+    state.set_management_fee_bps(100);
+    assert_eq!(state.management_fee_bps(), 100);
+    assert_eq!(state.accrue_management_fee(assets, at_change + MS_PER_YEAR), 10_000_000_000);
+    destroy(state);
+}
+
+#[test]
+fun crystallization_charges_the_gain_and_moves_the_watermark_to_the_gross_price() {
+    let mut state = new_state();
+    let at = 1_000 + 30 * MS_PER_DAY;
+    let fee = state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, at);
+    assert_eq!(fee, 40_000);
+    // The offset-based price of the same totals: 1e6 * 1,201,000 / 1,001,000.
+    assert_eq!(state.high_watermark(), 1_199_800);
+    assert_eq!(state.watermark_updated_ms(), at);
+    destroy(state);
+}
+
+#[test]
+fun crystallization_with_a_zero_rate_still_moves_the_watermark() {
+    let mut state = new_state();
+    state.set_performance_fee_rate(0);
+    let at = 1_000 + 30 * MS_PER_DAY;
+    assert_eq!(state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, at), 0);
+    assert_eq!(state.high_watermark(), 1_199_800);
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowNotElapsed, location = fees)]
+fun crystallization_before_the_window_elapses_aborts() {
+    let mut state = new_state();
+    state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, 999 + 30 * MS_PER_DAY);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EWatermarkWindowNotElapsed, location = fees)]
+fun crystallization_restarts_the_window() {
+    let mut state = new_state();
+    let at = 1_000 + 30 * MS_PER_DAY;
+    state.crystallize_performance_fee(1_200_000, 1_000_000, OFFSET, 6, at);
+    state.crystallize_performance_fee(1_500_000, 1_000_000, OFFSET, 6, at + 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoSharesOutstanding, location = fees)]
+fun crystallization_without_outstanding_shares_aborts() {
+    let mut state = new_state();
+    // What the last holder left behind is priced above par by the offset alone.
+    state.crystallize_performance_fee(1_000, 0, OFFSET, 6, 1_000 + 30 * MS_PER_DAY);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
+fun crystallization_at_the_watermark_aborts() {
+    let mut state = new_state();
+    state.crystallize_performance_fee(1_000_000, 1_000_000, OFFSET, 6, 1_000 + 30 * MS_PER_DAY);
+    abort
+}
+
+#[test]
+fun setters_replace_rates_and_recipient_lists() {
+    let mut state = new_state();
+    state.set_management_fee_bps(10_000);
+    state.set_performance_fee_rate(1_000_000);
+    state.set_instant_redemption_fee_bps(10_000);
+    state.set_fee_collectors(vector[fees::collector(@0xD, 1_000_000)]);
+    state.set_performance_fee_recipients(two_collectors());
+    assert_eq!(state.management_fee_bps(), 10_000);
+    assert_eq!(state.performance_fee_rate(), 1_000_000);
+    assert_eq!(state.instant_redemption_fee_bps(), 10_000);
+    assert_eq!(*state.fee_collectors(), vector[fees::collector(@0xD, 1_000_000)]);
+    assert_eq!(*state.performance_fee_recipients(), two_collectors());
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun management_rate_cannot_be_set_above_full() {
+    let mut state = new_state();
+    state.set_management_fee_bps(10_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun performance_rate_cannot_be_set_above_full() {
+    let mut state = new_state();
+    state.set_performance_fee_rate(1_000_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ERateAboveFull, location = fees)]
+fun instant_rate_cannot_be_set_above_full() {
+    let mut state = new_state();
+    state.set_instant_redemption_fee_bps(10_001);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::ENoCollectors, location = fees)]
+fun fee_collectors_cannot_be_replaced_with_an_empty_list() {
+    let mut state = new_state();
+    state.set_fee_collectors(vector[]);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EInvalidPercentageTotal, location = fees)]
+fun performance_recipients_must_total_the_whole() {
+    let mut state = new_state();
+    state.set_performance_fee_recipients(vector[fees::collector(@0xA, 1)]);
+    abort
+}

@@ -2,17 +2,17 @@
 module upshift_vault::registry_tests;
 
 use std::unit_test::assert_eq;
-use sui::{event, test_scenario::{Self, Scenario}};
+use sui::{event, test_scenario::{Self as ts, Scenario}};
 use upshift_vault::{
     auth,
     events::{RoleGranted, RoleRevoked, MinVersionRaised},
     registry::{Self, Registry},
     roles::{Self, ProtocolAdminRole, VaultCreatorRole, OwnerRole, OperatorRole},
-    versioning,
+    versioning
 };
 
 fun setup(): Scenario {
-    let mut scenario = test_scenario::begin(@0xA);
+    let mut scenario = ts::begin(@0xA);
     registry::init_for_testing(scenario.ctx());
     scenario.next_tx(@0xA);
     scenario
@@ -25,7 +25,7 @@ fun retire_current_version(registry: &mut Registry) {
 
 #[test]
 fun publication_grants_only_protocol_admin_and_shares_registry() {
-    let mut scenario = test_scenario::begin(@0xA);
+    let mut scenario = ts::begin(@0xA);
     registry::init_for_testing(scenario.ctx());
     assert_eq!(event::events_by_type<RoleGranted>().length(), 1);
     scenario.next_tx(@0xA);
@@ -38,7 +38,7 @@ fun publication_grants_only_protocol_admin_and_shares_registry() {
     assert_eq!(registry.protocol_admin_count(), 1);
     assert_eq!(registry.min_version(), versioning::breaking_version!());
     assert_eq!(registry.auth<ProtocolAdminRole>(scenario.ctx()).addr(), @0xA);
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.end();
 }
 
@@ -65,7 +65,7 @@ fun typed_roles_and_admin_count_change_only_on_membership_changes() {
     assert!(!registry.roles().has_role<ProtocolAdminRole>(@0xB));
     assert!(!registry.roles().has_role<VaultCreatorRole>(@0xB));
     assert_eq!(event::events_by_type<RoleRevoked>().length(), 2);
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.end();
 }
 
@@ -80,13 +80,13 @@ fun revoked_admin_authorization_keeps_its_transaction_snapshot() {
     registry.grant_vault_creator(&authorization, @0xC);
     assert!(registry.roles().has_role<VaultCreatorRole>(@0xC));
     assert_eq!(registry.protocol_admin_count(), 1);
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.next_tx(@0xB);
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
     registry.grant_protocol_admin(&authorization, @0xC);
     assert_eq!(registry.protocol_admin_count(), 2);
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.end();
 }
 
@@ -104,7 +104,7 @@ fun anyone_can_retire_older_versions_without_duplicate_events() {
     assert_eq!(event::events_by_type<MinVersionRaised>().length(), 1);
     assert_eq!(registry.protocol_admin_count(), 1);
     assert!(!registry.roles().has_role<ProtocolAdminRole>(@0xB));
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.end();
 }
 
@@ -115,7 +115,7 @@ fun retiring_at_the_current_minimum_changes_nothing() {
     registry.retire_older_versions();
     assert_eq!(registry.min_version(), versioning::breaking_version!());
     assert_eq!(event::events_by_type<MinVersionRaised>().length(), 0);
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.end();
 }
 
@@ -127,7 +127,7 @@ fun retired_version_keeps_reads_available() {
     assert_eq!(registry.min_version(), versioning::breaking_version!() + 1);
     assert_eq!(registry.protocol_admin_count(), 1);
     assert!(registry.roles().has_role<ProtocolAdminRole>(@0xA));
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.end();
 }
 
@@ -152,7 +152,7 @@ fun vault_creation_permission_does_not_imply_protocol_admin() {
     let mut registry = scenario.take_shared<Registry>();
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
     registry.grant_vault_creator(&authorization, @0xB);
-    test_scenario::return_shared(registry);
+    ts::return_shared(registry);
     scenario.next_tx(@0xB);
     scenario.take_shared<Registry>().auth<ProtocolAdminRole>(scenario.ctx());
     abort

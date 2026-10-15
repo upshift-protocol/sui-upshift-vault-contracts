@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Check authorization visibility and abilities using external Move packages.
+// Check authorization and creation-input visibility and abilities using external Move packages.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,8 +9,10 @@ import { ROOT, runCommand } from "./lib/sui_localnet.mjs";
 const imports = `module auth_type_checks::checks;
 use upshift_vault::{
     auth::{Self, Auth},
+    fees::{Self, FeeParams},
     registry::{Self, Registry},
     roles::{Roles, OwnerRole, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
+    vault_params::{Self, VaultParams},
 };
 public struct ScopeA has drop {}
 public struct ScopeB has drop {}
@@ -57,6 +59,17 @@ public fun use_owner(proof: &Auth<ScopeA, OwnerRole>) { use_operator(proof) }
 }
 `, "EC05001"],
   ["cannot_store", `public struct StoredAuth has store { proof: Auth<ScopeA, OperatorRole> }
+`, "EC05001"],
+  ["params_can_be_built_and_returned", `public fun build(): VaultParams {
+    let fee_params = fees::new_params(0, 0, 0, 0, vector[], vector[]);
+    vault_params::new(@0xA, vector[], 1_000, 0, 0, 0, 0, 0, 0, false, vector[], 0, 0, 0, fee_params)
+}
+`, null],
+  ["vault_params_cannot_be_stored", `#[allow(unused_field)]
+public struct StoredParams has store { params: VaultParams }
+`, "EC05001"],
+  ["fee_params_cannot_be_stored", `#[allow(unused_field)]
+public struct StoredParams has store { params: FeeParams }
 `, "EC05001"],
 ];
 

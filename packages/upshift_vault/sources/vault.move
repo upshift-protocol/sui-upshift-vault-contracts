@@ -18,7 +18,7 @@ use upshift_vault::{
     fees::{Collector, FeeState},
     registry::Registry,
     roles::{Roles, OwnerRole, OperatorRole, VaultCreatorRole},
-    vault_config::VaultConfig,
+    vault_params::VaultParams,
     withdrawal::WithdrawalRequest
 };
 
@@ -88,7 +88,7 @@ public(package) fun new_coin<Asset, Share>(
     _asset_currency: &Currency<Asset>,
     _share_currency: &Currency<Share>,
     _auth: &Auth<Registry, VaultCreatorRole>,
-    _config: VaultConfig,
+    _params: VaultParams,
     _clock: &Clock,
     _ctx: &mut TxContext,
 ): Vault<Asset, Share> {
@@ -107,7 +107,7 @@ public(package) fun new_pas<Asset, Share>(
     _share_currency: &Currency<Share>,
     _policy_cap: PolicyCap<Balance<Share>>,
     _auth: &Auth<Registry, VaultCreatorRole>,
-    _config: VaultConfig,
+    _params: VaultParams,
     _clock: &Clock,
     _ctx: &mut TxContext,
 ): Vault<Asset, Share> {

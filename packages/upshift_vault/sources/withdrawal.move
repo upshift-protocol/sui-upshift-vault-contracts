@@ -1,10 +1,18 @@
 /// Defines derived withdrawal requests with escrowed share balances.
 /// Records immutable payout, finalizer and timing for each request.
-
-#[allow(unused_field)]
+///
+/// A request's object ID is derived from the Vault ID and (owner, request_id).
+/// The key is claimed once and stays claimed after the request is destroyed,
+/// so an owner can never reuse a request ID within a vault.
+///
+/// The vault authorizes creation, finalization and cancellation, and checks
+/// amounts, addresses and limits; this module only stamps and stores them.
 module upshift_vault::withdrawal;
 
-use sui::{balance::Balance, clock::Clock};
+use sui::{balance::Balance, clock::Clock, derived_object};
+
+#[error(code = 0)]
+const ETimingOverflow: vector<u8> = b"Request eligibility or expiry time overflows";
 
 /// Vault derivation key combining the request owner and owner-selected numeric ID.
 public struct RequestKey(address, u64) has copy, drop, store;
@@ -30,71 +38,97 @@ public struct WithdrawalRequest<phantom Share> has key {
 }
 
 /// Derive a unique request ID and escrow shares without changing supply.
-/// Stamp immutable eligibility and expiry using the settings at creation.
+/// Stamp immutable eligibility and expiry using the settings at creation;
+/// a zero fulfillment window means the request never expires.
 /// Aborts if the owner/request-ID key has ever been claimed, even by a completed request.
 public(package) fun new<Share>(
-    _vault_uid: &mut UID,
-    _shares: Balance<Share>,
-    _owner: address,
-    _request_id: u64,
-    _payout: address,
-    _finalizer: Option<address>,
-    _cooldown_ms: u64,
-    _fulfillment_window_ms: u64,
-    _clock: &Clock,
+    vault_uid: &mut UID,
+    shares: Balance<Share>,
+    owner: address,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    cooldown_ms: u64,
+    fulfillment_window_ms: u64,
+    clock: &Clock,
 ): WithdrawalRequest<Share> {
-    abort
+    let requested_at_ms = clock.timestamp_ms();
+    let eligible_at_ms = requested_at_ms
+        .checked_add(cooldown_ms)
+        .destroy_or!(abort ETimingOverflow);
+    let expires_at_ms = if (fulfillment_window_ms == 0) {
+        option::none()
+    } else {
+        option::some(eligible_at_ms
+            .checked_add(fulfillment_window_ms)
+            .destroy_or!(abort ETimingOverflow))
+    };
+    let vault_id = vault_uid.to_inner();
+    WithdrawalRequest {
+        id: derived_object::claim(vault_uid, RequestKey(owner, request_id)),
+        vault_id,
+        owner,
+        request_id,
+        shares,
+        payout,
+        finalizer,
+        requested_at_ms,
+        eligible_at_ms,
+        expires_at_ms,
+    }
 }
 
 /// Share a newly created request in the same PTB as escrow creation.
-public fun share<Share>(_request: WithdrawalRequest<Share>) {
-    abort
+public fun share<Share>(request: WithdrawalRequest<Share>) {
+    transfer::share_object(request);
 }
 
 /// Derive the request address from Vault ID, owner and numeric request ID.
-public fun derive_address(_vault_id: ID, _owner: address, _request_id: u64): address {
-    abort
+public fun derive_address(vault_id: ID, owner: address, request_id: u64): address {
+    derived_object::derive_address(vault_id, RequestKey(owner, request_id))
 }
 
 /// Delete the request UID and return escrow without burning; callers update vault counters.
-public(package) fun destroy<Share>(_request: WithdrawalRequest<Share>): Balance<Share> {
-    abort
+public(package) fun destroy<Share>(request: WithdrawalRequest<Share>): Balance<Share> {
+    let WithdrawalRequest { id, shares, .. } = request;
+    id.delete();
+    shares
 }
 
-public fun vault_id<Share>(_request: &WithdrawalRequest<Share>): ID {
-    abort
+public fun vault_id<Share>(request: &WithdrawalRequest<Share>): ID {
+    request.vault_id
 }
 
-public fun owner<Share>(_request: &WithdrawalRequest<Share>): address {
-    abort
+public fun owner<Share>(request: &WithdrawalRequest<Share>): address {
+    request.owner
 }
 
-public fun request_id<Share>(_request: &WithdrawalRequest<Share>): u64 {
-    abort
+public fun request_id<Share>(request: &WithdrawalRequest<Share>): u64 {
+    request.request_id
 }
 
-public fun shares<Share>(_request: &WithdrawalRequest<Share>): u64 {
-    abort
+public fun shares<Share>(request: &WithdrawalRequest<Share>): u64 {
+    request.shares.value()
 }
 
-public fun payout<Share>(_request: &WithdrawalRequest<Share>): address {
-    abort
+public fun payout<Share>(request: &WithdrawalRequest<Share>): address {
+    request.payout
 }
 
 /// Return the fixed finalizer; None permits anyone, while the owner may always finalize.
-public fun finalizer<Share>(_request: &WithdrawalRequest<Share>): Option<address> {
-    abort
+public fun finalizer<Share>(request: &WithdrawalRequest<Share>): Option<address> {
+    request.finalizer
 }
 
-public fun requested_at_ms<Share>(_request: &WithdrawalRequest<Share>): u64 {
-    abort
+public fun requested_at_ms<Share>(request: &WithdrawalRequest<Share>): u64 {
+    request.requested_at_ms
 }
 
-public fun eligible_at_ms<Share>(_request: &WithdrawalRequest<Share>): u64 {
-    abort
+public fun eligible_at_ms<Share>(request: &WithdrawalRequest<Share>): u64 {
+    request.eligible_at_ms
 }
 
 /// Return the fixed Unix expiry in milliseconds, or None for an unlimited fulfillment window.
-public fun expires_at_ms<Share>(_request: &WithdrawalRequest<Share>): Option<u64> {
-    abort
+public fun expires_at_ms<Share>(request: &WithdrawalRequest<Share>): Option<u64> {
+    request.expires_at_ms
 }
