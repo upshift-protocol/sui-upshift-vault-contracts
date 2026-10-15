@@ -123,4 +123,5 @@ sui client ptb \
 
 - The first pays the management and instant-redemption fees to the fee collectors' address balances. It fails while idle capital is short of them.
 - The second pays the performance fee on the gain above the high watermark, from idle capital, to its recipients. It fails before the watermark window has passed and without such a gain, so it is a transaction of its own.
+- A charge that accrues less than one unit, and a collection that pays no one, succeed and emit nothing.
 - Check `ManagementFeeCharged`, `FeesCollected` and `PerformanceFeeCharged`.

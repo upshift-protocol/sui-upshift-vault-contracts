@@ -499,8 +499,13 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--transfer-objects", "[assets]", `@${user}`,
   ));
   const [{ fee: redemptionFee }] = emitted(redeemed, core, "Redeemed");
-  const fees = await kept(anyone(...routineCall("charge_management_fee", CLOCK), ...routineCall("collect_fees")));
-  const [{ fee: managementFee }] = emitted(fees, core, "ManagementFeeCharged");
+  // Charged and collected again at once, nothing accrues and no one is paid: both succeed silently.
+  const fees = await kept(anyone(
+    ...routineCall("charge_management_fee", CLOCK), ...routineCall("collect_fees"),
+    ...routineCall("charge_management_fee", CLOCK), ...routineCall("collect_fees"),
+  ));
+  const [{ fee: managementFee }, ...recharged] = emitted(fees, core, "ManagementFeeCharged");
+  assert.deepEqual(recharged, []);
   assert.deepEqual(emitted(fees, core, "FeesCollected").map(({ paid, remaining }) => [paid, remaining]),
     [[String(BigInt(managementFee) + BigInt(redemptionFee)), "0"]]);
 
