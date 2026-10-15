@@ -48,4 +48,4 @@ sui move --warnings-are-errors build --path packages/upshift_share_template --bu
 sui move --warnings-are-errors test --path packages/upshift_share_template --build-env testnet
 ```
 
-[tests/share_tests.move](tests/share_tests.move) contains the Move unit tests. The real local-network publish test verifies two independent currencies, metadata/capability references and mint/burn supply changes; see [scripts/README.md](../../scripts/README.md#test_share_publishmjs).
+[tests/share_tests.move](tests/share_tests.move) contains the Move unit tests. They check the template's own constants.
