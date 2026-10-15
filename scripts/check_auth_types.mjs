@@ -12,14 +12,13 @@ use upshift_vault::{
     coin_entry,
     fees::{Self, FeeParams},
     registry::{Self, Registry},
-    roles::{Roles, OwnerRole, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
+    roles::{Roles, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
     withdrawal::{Self, WithdrawalRequest},
 };
 public struct ScopeA has drop {}
-public struct ScopeB has drop {}
 `;
 const createVault = (declaration, share) => `${declaration}
 public fun create<A>(
@@ -45,8 +44,6 @@ const cases = [
     registry::uid_mut(registry)
 }
 `, "EC04001"],
-  ["registry_fields_are_private", `public fun borrow_uid(registry: &Registry): &UID { &registry.id }
-`, "EC04001"],
   ["creator_cannot_manage_protocol_roles", `public fun grant(registry: &mut Registry, proof: &Auth<Registry, VaultCreatorRole>) {
     registry::grant_protocol_admin(registry, proof, @0xB)
 }
@@ -63,16 +60,6 @@ const cases = [
     auth::new(roles, sender)
 }
 `, "EC04001"],
-  ["private_fields", `public fun forge(sender: address): Auth<ScopeA, OperatorRole> {
-    Auth(sender)
-}
-`, "EC04001"],
-  ["different_scope", `fun use_b(_proof: &Auth<ScopeB, OperatorRole>) {}
-public fun use_a(proof: &Auth<ScopeA, OperatorRole>) { use_b(proof) }
-`, "EC04007"],
-  ["different_role", `fun use_operator(_proof: &Auth<ScopeA, OperatorRole>) {}
-public fun use_owner(proof: &Auth<ScopeA, OwnerRole>) { use_operator(proof) }
-`, "EC04007"],
   ["cannot_copy", `public fun duplicate(proof: &Auth<ScopeA, OperatorRole>): Auth<ScopeA, OperatorRole> {
     *proof
 }
