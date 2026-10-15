@@ -11,6 +11,7 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 ## Before you start
 
 - [ ] The release commit is checked out. `packages/upshift_vault/Published.toml` has this network's current entry: `published-at` is the current `CORE`, `version` is the UpgradeCap's `version`.
+- [ ] `CORE`, `ORIGINAL`, `REGISTRY` and `UPGRADE_CAP` are set from the [records](README.md#records).
 - [ ] The package builds and its tests pass, as in [initial publish](initial-publish.md#before-you-start).
 - [ ] `node scripts/test_runbooks.mjs` passes. For a release that changes state handling, the same upgrade has run on Testnet over a vault with deposits and pending requests.
 - [ ] `sui client object "${UPGRADE_CAP}" --json` shows owner `ADMIN` and `policy` `0`.
@@ -18,23 +19,30 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 ## 1. Upgrade — MPC `ADMIN`
 
 ```sh
+VERSION=$(( $(sui client object "${UPGRADE_CAP}" --json | jq -r '.content.version') + 1 ))
 sui client upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
   --sender "${ADMIN}" --dry-run
 sui client upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
   --sender "${ADMIN}" --serialize-unsigned-transaction > tx.b64
 ```
 
-Sign and execute. The `packageId` of the `published` change is the new `CORE`; keep the previous one as `OLD_CORE`. `ORIGINAL` does not change.
+Sign and execute with `RECORD="deployments/${NETWORK}/core/upgrade-${VERSION}.json"`, then:
+
+```sh
+OLD_CORE="${CORE}"
+CORE=$(published "${RECORD}")
+```
+
+`ORIGINAL` does not change.
 
 ## 2. Record the publication
 
-In this network's entry of `packages/upshift_vault/Published.toml`, set `published-at` to the new `CORE`, add 1 to `version` and update `toolchain-version` if the CLI changed. Keep `original-id`. Then:
-
 ```sh
+record_publication packages/upshift_vault "deployments/${NETWORK}/core/upgrade-${VERSION}.json"
 sui client verify-source packages/upshift_vault
 ```
 
-Expect `Source verification succeeded!`, and commit the file.
+This network's entry gets the new `CORE` as `published-at` and `VERSION` as `version`; `original-id` and `upgrade-capability` stay. Expect `Source verification succeeded!`, and commit the file with the record.
 
 ## 3. Switch callers to the new `CORE`
 
@@ -46,10 +54,11 @@ Both versions run now. Switch every caller before step 4.
 ## 4. Retire earlier versions — any address, only if the marker was raised
 
 ```sh
-sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}"
+sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}" --json \
+  | tee "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" | jq -e '.effects.status.status == "success"'
 ```
 
-It needs no role, so any funded address may send it; the MPC flow is not needed. Through the new package it raises the Registry's minimum to the new marker.
+It needs no role, so any funded address may send it; the MPC flow is not needed. Through the new package it raises the Registry's minimum to the new marker. Commit the record.
 
 - Check `MinVersionRaised` with the previous and the new minimum. A repeated call emits nothing.
 - `sui client object "${REGISTRY}" --json` shows the new `versioning.min_version`.

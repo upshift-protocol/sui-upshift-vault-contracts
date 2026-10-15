@@ -16,7 +16,7 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 | ProtocolAdmin | `revoke_vault_creator`, `revoke_protocol_admin` | Remove protocol roles. The last ProtocolAdmin cannot be revoked. |
 | UpgradeCap holder | upgrade, then anyone retires | Replace the code and stop earlier versions for every vault ([upgrade](upgrade.md)). |
 
-Only a vault's Owner can pause it; no protocol role can. Keep each Owner's signing path ready and a list of every vault with its Owner.
+Only a vault's Owner can pause it; no protocol role can. Keep each Owner's signing path ready. Each vault has a directory under `deployments/<network>/vaults`, and its current Owner is `roles.owner` on the vault object.
 
 ## First steps
 

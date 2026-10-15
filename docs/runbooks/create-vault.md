@@ -45,7 +45,17 @@ The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them 
 
 ## 1. Prepare the share package
 
-Copy `packages/upshift_share_template` to a directory for this vault and keep it with the vault's records. Set the constants in its `sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`), then build and test it:
+Copy the template into the vault's [records](README.md#records). The second `mkdir` fails if the symbol already has a directory on this network.
+
+```sh
+VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
+SHARE_DIR="${VAULT_RECORDS}/share"
+mkdir -p "deployments/${NETWORK}/vaults"
+mkdir "${VAULT_RECORDS}"
+cp -R packages/upshift_share_template "${SHARE_DIR}"
+```
+
+Set the constants in `${SHARE_DIR}/sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`), then build and test it:
 
 ```sh
 sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK"
@@ -73,9 +83,17 @@ This does not freeze the share's metadata. It lives in the `Currency<SHARE>` obj
 
 Of the CoinRegistry calls, only `new_currency` must come from the share's own module, and step 3 makes it once. An immutable package loses nothing else.
 
-From `result.json`, record the share package ID (`SHARE` is `<it>::share::SHARE`) and `CREATOR_CAP`, the created `ShareCreatorCap`, owned by `CREATOR`. No UpgradeCap is created.
+Sign and execute with `RECORD="${VAULT_RECORDS}/publish-share.json"`, then read the IDs and record the publication as in [initial publish, step 2](initial-publish.md#2-record-the-publication):
 
-Add a `Published.toml` to `SHARE_DIR` as in [initial publish, step 2](initial-publish.md#2-record-the-publication), without `upgrade-capability`, and run `sui client verify-source "${SHARE_DIR}"`.
+```sh
+SHARE_PACKAGE=$(published "${RECORD}")
+SHARE="${SHARE_PACKAGE}::share::SHARE"
+CREATOR_CAP=$(created ::share::ShareCreatorCap "${RECORD}")
+record_publication "${SHARE_DIR}" "${RECORD}"
+sui client verify-source "${SHARE_DIR}"
+```
+
+`CREATOR_CAP` is owned by `CREATOR`. No UpgradeCap is created, so `Published.toml` has no `upgrade-capability`. Expect `Source verification succeeded!`.
 
 ## 3. Create the currency — MPC `CREATOR`
 
@@ -88,7 +106,15 @@ sui client ptb \
   --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
 ```
 
-Record the created `TREASURY_CAP` (`0x2::coin::TreasuryCap<SHARE>`), `METADATA_CAP` (`0x2::coin_registry::MetadataCap<SHARE>`) and `SHARE_CURRENCY` (`0x2::coin_registry::Currency<SHARE>`). Look up `ASSET_CURRENCY`, the object ID of `0x2::coin_registry::Currency<ASSET>`, in an explorer.
+Sign and execute with `RECORD="${VAULT_RECORDS}/create-share.json"`, then:
+
+```sh
+TREASURY_CAP=$(created ::coin::TreasuryCap "${RECORD}")
+METADATA_CAP=$(created ::coin_registry::MetadataCap "${RECORD}")
+SHARE_CURRENCY=$(created ::coin_registry::Currency "${RECORD}")
+```
+
+Look up `ASSET_CURRENCY`, the object ID of `0x2::coin_registry::Currency<ASSET>`, in an explorer.
 
 Mint no share before step 4: creation aborts while any share is in circulation.
 
@@ -117,9 +143,9 @@ sui client ptb \
   --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
 ```
 
-Check the events and record `VAULT`:
+Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `VAULT=$(emitted ::events::VaultCreated vault_id "${RECORD}")`. Check the events:
 
-- `VaultCreated`: `vault_id` is `VAULT`, `owner` is `OWNER`.
+- `VaultCreated`: `owner` is `OWNER`.
 - `RoleGranted`: OperatorRole for each operator.
 
 ## 5. Configure the vault — MPC `OWNER`
@@ -139,6 +165,8 @@ sui client ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" \
   --sender "@${OWNER}" --serialize-unsigned-transaction > tx.b64
 ```
+
+Sign and execute with `RECORD="${VAULT_RECORDS}/configure.json"`.
 
 Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. The [settings](../../packages/upshift_vault/README.md#settings) list them all.
 
@@ -177,7 +205,7 @@ sui client ptb \
 ```
 
 - Put `share_vault` last. Without it the dry run fails with `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
-- Record `VAULT` from `VaultCreated` and check the events of both steps.
+- Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, set `VAULT` as in step 4 and check the events of both steps.
 
 Steps 2, 3 and 4 stay separate whoever signs them; the reasons are at steps 3 and 4.
 
@@ -187,4 +215,4 @@ Steps 2, 3 and 4 stay separate whoever signs them; the reasons are at steps 3 an
 sui client object "${VAULT}" --json
 ```
 
-Check `roles.owner`, `paused` (`false`), the limits, `subaccount_count`, `queue_attached` and `fee_state` against what was decided.
+Check `roles.owner`, `paused` (`false`), the limits, `subaccount_count`, `queue_attached` and `fee_state` against what was decided. Commit `${VAULT_RECORDS}`.

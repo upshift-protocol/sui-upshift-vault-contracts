@@ -101,8 +101,10 @@ sui client ptb <COMMANDS> --sender "@${MPC}" --dry-run
 # 2. Build the unsigned transaction. Only the base64 bytes go to stdout.
 sui client ptb <COMMANDS> --sender "@${MPC}" --serialize-unsigned-transaction > tx.b64
 
-# 3. Sign tx.b64 with the MPC wallet, then execute.
-sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures <SIGNATURE> --json > result.json
+# 3. Sign tx.b64 with the MPC wallet, then execute and record. Expect "true".
+mkdir -p "$(dirname "${RECORD}")"
+sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures <SIGNATURE> --json \
+  | tee "${RECORD}" | jq -e '.effects.status.status == "success"'
 ```
 
 - `sui client publish` and `sui client upgrade` take the sender without `@`: `--sender "${MPC}"`.
@@ -110,6 +112,7 @@ sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures <SIGNATURE>
 - Step 2 builds the bytes even for a transaction that would abort. Run step 1 first, every time.
 - A dry run reports an abort by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
 - The bytes fix the gas coin and the versions of the address's owned objects. If the MPC address sends another transaction before step 3, build the bytes again.
-- In `result.json`, check that `effects.status.status` is `success` and that the events each step lists were emitted.
+- `RECORD` is the file the step names, or `result.json` for a step that names none. `tee` writes it before the check, so a failed transaction is kept too; after fixing the inputs, the step's rerun replaces it.
+- Check the events each step lists: `jq '.events[]? | {type, parsedJson}' "${RECORD}"`.
 
-Before a session, check `sui client active-env`.
+Before a session, check `sui client active-env` and define the [functions](#records).

@@ -4,10 +4,10 @@
 // executed, so the commands are the ones an operator runs against Testnet or Mainnet.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
-  ROOT, command, copyPackage, created, emitted, otherAddress, publishedPackage, runCommand,
-  withLocalNetwork,
+  ROOT, command, copyPackage, created, emitted, otherAddress, publishedPackage, quote, runCommand,
+  runbookFunctions, withLocalNetwork,
 } from "./lib/sui_localnet.mjs";
 
 const GAS_BUDGET = "500000000";
@@ -19,6 +19,8 @@ const DEPLOYED = 600_000_000n;
 // The vault's per-report AUM bounds, which the AUM correction widens and then restores.
 const AUM_INCREASE_BPS = "1000";
 const AUM_DECREASE_BPS = "500";
+// The check after each signed transaction in docs/runbooks/README.md.
+const SUCCEEDED = '.effects.status.status == "success"';
 
 // A wallet whose key lives in its own keystore, as an MPC wallet's does: the operator's client
 // builds the transaction, the wallet signs it and the client executes the signed bytes.
@@ -43,34 +45,31 @@ async function mpcWallet(directory, clientArgs) {
   const serialize = async (...args) => (await command([
     ...clientArgs, ...args, ...sender(args), "--serialize-unsigned-transaction",
   ])).trim();
+  // Sign and execute as the runbooks do, returning what the client printed.
+  const execute = async (...args) => {
+    const bytes = await serialize(...args);
+    const output = await command([
+      ...clientArgs, "execute-signed-tx", "--tx-bytes", bytes, "--signatures", await sign(bytes),
+      "--json",
+    ]);
+    const { effects } = JSON.parse(output);
+    assert.equal(effects.status.status, "success", JSON.stringify(effects.status));
+    return output;
+  };
   return {
     address,
     dryRun: (...args) => runCommand([...clientArgs, ...args, ...sender(args), "--dry-run"]),
-    async run(...args) {
-      const bytes = await serialize(...args);
-      const executed = JSON.parse(await command([
-        ...clientArgs, "execute-signed-tx", "--tx-bytes", bytes, "--signatures", await sign(bytes),
-        "--json",
-      ]));
-      assert.equal(executed.effects.status.status, "success", JSON.stringify(executed.effects.status));
-      return executed;
+    run: async (...args) => JSON.parse(await execute(...args)),
+    // The client's output goes to the record unchanged, as `tee` writes it, and the record passes
+    // the runbooks' check.
+    async record(path, ...args) {
+      const output = await execute(...args);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, output);
+      assert.equal((await command(["jq", "-e", SUCCEEDED, path])).trim(), "true");
+      return JSON.parse(output);
     },
   };
-}
-
-// Published.toml as the runbooks write it after a publish or upgrade the CLI did not execute.
-async function writePublication(packagePath, { chainId, packageId, originalId, version, cap }) {
-  const toolchain = (await command(["sui", "--version"])).match(/sui (\d+\.\d+\.\d+)/)[1];
-  await writeFile(join(packagePath, "Published.toml"),
-    `[published.localnet]\n`
-    + `chain-id = "${chainId}"\n`
-    + `published-at = "${packageId}"\n`
-    + `original-id = "${originalId}"\n`
-    + `version = ${version}\n`
-    + `toolchain-version = "${toolchain}"\n`
-    + `build-config = { flavor = "sui", edition = "2024" }\n`
-    + (cap ? `upgrade-capability = "${cap}"\n` : ""),
-  );
 }
 
 // The local network stands in for Testnet or Mainnet: the copy names it as an environment, so the
@@ -90,7 +89,21 @@ async function replaceIn(path, from, to) {
 }
 
 async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
-  const chainId = (await command([...clientArgs, "chain-identifier"])).match(/Hex: ([0-9a-f]+)/)[1];
+  const chainId = (await command([...clientArgs, "chain-identifier", "--format", "hex"])).trim();
+  const records = join(temporary, "deployments/localnet");
+  // The runbooks' functions in an operator's shell: in the repository root, with the local network
+  // as the client's active environment.
+  const functions = await runbookFunctions();
+  const clientConfig = dirname(clientArgs[clientArgs.indexOf("--client.config") + 1]);
+  const shell = async (script) => (await command(["bash", "-c",
+    `cd ${quote(ROOT)}\nexport SUI_CONFIG_DIR=${quote(clientConfig)} NETWORK=localnet\n${functions}\n${script}`,
+  ])).trim();
+  const read = {
+    published: (record) => shell(`published ${quote(record)}`),
+    created: (type, record) => shell(`created ${type} ${quote(record)}`),
+    emitted: (type, field, record) => shell(`emitted ${type} ${field} ${quote(record)}`),
+  };
+  const recordPublication = (path, record) => shell(`record_publication ${quote(path)} ${quote(record)}`);
   const user = await client("active-address");
   const subaccount = await otherAddress(client, user);
   const fund = (address) => client(
@@ -115,17 +128,19 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const dryRun = await admin.dryRun("publish", corePath);
   assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
   assert.match(dryRun.stdout, /execution status: success/i);
-  const published = await admin.run("publish", corePath);
-  const core = publishedPackage(published, "registry");
-  const registryId = created(published, `${core}::registry::Registry`).objectId;
+  const publishRecord = join(records, "core/publish.json");
+  const published = await admin.record(publishRecord, "publish", corePath);
+  const core = await read.published(publishRecord);
+  assert.equal(core, publishedPackage(published, "registry"));
+  const registryId = await read.created("::registry::Registry", publishRecord);
+  assert.equal(registryId, created(published, `${core}::registry::Registry`).objectId);
   const upgradeCap = created(published, "0x2::package::UpgradeCap");
+  assert.equal(await read.created("::package::UpgradeCap", publishRecord), upgradeCap.objectId);
   assert.equal(upgradeCap.owner.AddressOwner, admin.address);
   assert.deepEqual(emitted(published, core, "RoleGranted").map((event) => event.addr), [admin.address]);
-  await writePublication(corePath, {
-    chainId, packageId: core, originalId: core, version: 1, cap: upgradeCap.objectId,
-  });
+  await recordPublication(corePath, publishRecord);
   await verifySource(corePath);
-  const granted = await admin.run(
+  const granted = await admin.record(join(records, "core/grant-vault-creator.json"),
     "ptb", "--move-call", `${core}::registry::auth<${core}::roles::ProtocolAdminRole>`,
     `@${registryId}`, "--assign", "admin_auth",
     "--move-call", `${core}::registry::grant_vault_creator`,
@@ -138,7 +153,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const cap = (await client("object", upgradeCap.objectId)).content;
   assert.equal(Number(cap.policy), 0);
   assert.equal(cap.version, "1");
-  console.log("PASS initial-publish: the MPC publishes, holds ProtocolAdmin, VaultCreator and the UpgradeCap");
+  console.log("PASS initial-publish: the MPC publishes, holds ProtocolAdmin, VaultCreator and the UpgradeCap; the records give the IDs and Published.toml");
 
   // The fallback for a wallet that cannot sign a publish: a deployer key publishes and hands
   // everything over in one transaction.
@@ -148,6 +163,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const fallback = publishedPackage(deployed, "registry");
   const fallbackRegistry = created(deployed, `${fallback}::registry::Registry`).objectId;
   const fallbackCap = created(deployed, "0x2::package::UpgradeCap").objectId;
+  // The client wrote Published.toml itself; record_publication leaves it as it is.
+  const fallbackRecord = join(temporary, "fallback-publish.json");
+  await writeFile(fallbackRecord, JSON.stringify(deployed));
+  const written = await readFile(join(fallbackPath, "Published.toml"), "utf8");
+  await recordPublication(fallbackPath, fallbackRecord);
+  assert.equal(await readFile(join(fallbackPath, "Published.toml"), "utf8"), written);
   const handover = await client(
     "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
     `@${fallbackRegistry}`, "--assign", "admin_auth",
@@ -165,7 +186,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
     `@${fallbackRegistry}`, "--gas-budget", GAS_BUDGET,
   );
-  console.log("PASS initial-publish fallback: a deployer key hands the Registry and the UpgradeCap over at once");
+  console.log("PASS initial-publish fallback: a deployer key hands the Registry and the UpgradeCap over at once; the client's Published.toml stays");
 
   // === create-vault.md ===
   // The deposit asset: another currency from the template, minted to the user.
@@ -192,40 +213,50 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--gas-budget", GAS_BUDGET,
   ), `0x2::coin::Coin<${assetType}>`).objectId;
 
-  // A vault's share package: the template with the vault's constants, published immutable, and
-  // its currency.
-  const shareCurrency = async (label, symbol, name) => {
-    const path = join(temporary, label);
+  // A vault's share package: the template with the vault's constants in the vault's records,
+  // published immutable, and its currency.
+  const shareCurrency = async (symbol, name) => {
+    const vaultRecords = join(records, "vaults", symbol);
+    const path = join(vaultRecords, "share");
+    await mkdir(vaultRecords, { recursive: true });
     await packageCopy(join(ROOT, "packages/upshift_share_template"), path, chainId);
     const source = join(path, "sources/share.move");
     await replaceIn(source, 'b"UPSHARE"', `b"${symbol}"`);
     await replaceIn(source, 'b"Upshift Share"', `b"${name}"`);
-    const published = await admin.run(
+    const publishRecord = join(vaultRecords, "publish-share.json");
+    const published = await admin.record(publishRecord,
       "ptb", "--publish", path, "--assign", "upgrade_cap",
       "--move-call", "0x2::package::make_immutable", "upgrade_cap",
     );
-    const sharePackage = publishedPackage(published, "share");
+    const sharePackage = await read.published(publishRecord);
+    assert.equal(sharePackage, publishedPackage(published, "share"));
     const type = `${sharePackage}::share::SHARE`;
     assert(!published.objectChanges.some(
       (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
     ), JSON.stringify(published.objectChanges));
     const creatorCap = created(published, `${sharePackage}::share::ShareCreatorCap`);
+    assert.equal(await read.created("::share::ShareCreatorCap", publishRecord), creatorCap.objectId);
     assert.equal(creatorCap.owner.AddressOwner, admin.address);
-    await writePublication(path, {
-      chainId, packageId: sharePackage, originalId: sharePackage, version: 1,
-    });
+    await recordPublication(path, publishRecord);
+    assert.doesNotMatch(await readFile(join(path, "Published.toml"), "utf8"), /upgrade-capability/);
     await verifySource(path);
-    const registered = await admin.run(
+    const createRecord = join(vaultRecords, "create-share.json");
+    const registered = await admin.record(createRecord,
       "ptb", "--move-call", `${sharePackage}::share::create_share`,
       `@${creatorCap.objectId}`, COIN_REGISTRY, "--assign", "caps",
       "--transfer-objects", "[caps.0, caps.1]", `@${admin.address}`,
     );
-    return {
+    const share = {
       type,
-      treasuryCap: created(registered, `0x2::coin::TreasuryCap<${type}>`).objectId,
-      metadataCap: created(registered, `0x2::coin_registry::MetadataCap<${type}>`).objectId,
-      currency: created(registered, `0x2::coin_registry::Currency<${type}>`).objectId,
+      records: vaultRecords,
+      treasuryCap: await read.created("::coin::TreasuryCap", createRecord),
+      metadataCap: await read.created("::coin_registry::MetadataCap", createRecord),
+      currency: await read.created("::coin_registry::Currency", createRecord),
     };
+    assert.equal(share.treasuryCap, created(registered, `0x2::coin::TreasuryCap<${type}>`).objectId);
+    assert.equal(share.metadataCap, created(registered, `0x2::coin_registry::MetadataCap<${type}>`).objectId);
+    assert.equal(share.currency, created(registered, `0x2::coin_registry::Currency<${type}>`).objectId);
+    return share;
   };
   // Step 4's commands before the creation call: the fee and vault inputs and the authorization.
   const creationInputs = (vaultOwner) => [
@@ -249,14 +280,17 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     `@${share.currency}`, "creator_auth", "params", CLOCK,
   ];
 
-  const share = await shareCurrency("share-vault1", "UPV1", "Upshift Vault 1");
+  const share = await shareCurrency("UPV1", "Upshift Vault 1");
   const shareType = share.type;
   const types = `<${assetType},${shareType}>`;
-  const vaultCreated = await admin.run(
+  const vaultRecord = join(share.records, "create-vault.json");
+  const vaultCreated = await admin.record(vaultRecord,
     "ptb", ...creationInputs(owner.address),
     "--move-call", `${core}::coin_entry::create_vault_and_share${types}`, ...creationArguments(share),
   );
-  const [{ vault_id: vaultId, owner: vaultOwner }] = emitted(vaultCreated, core, "VaultCreated");
+  const vaultId = await read.emitted("::events::VaultCreated", "vault_id", vaultRecord);
+  const [{ vault_id: createdId, owner: vaultOwner }] = emitted(vaultCreated, core, "VaultCreated");
+  assert.equal(vaultId, createdId);
   assert.equal(vaultOwner, owner.address);
 
   // The Owner sets the vault up in one transaction.
@@ -268,7 +302,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--move-call", `${pkg}::vault::${name}${types}`, `@${vaultId}`, `@${registryId}`,
     "owner_auth", ...args,
   ];
-  const configured = await owner.run(
+  const configured = await owner.record(join(share.records, "configure.json"),
     "ptb", ...ownerAuth(core),
     ...ownerCall(core, "register_subaccount", `@${subaccount}`),
     ...ownerCall(core, "set_aum_cumulative_limits", "1000", "500"),
@@ -285,7 +319,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
 
   // When CREATOR is also OWNER, steps 4 and 5 are one transaction: the vault is shared after the
   // Owner's calls. The share package is immutable, yet its name, description and icon change.
-  const combinedShare = await shareCurrency("share-vault2", "UPV2", "Upshift Vault 2");
+  const combinedShare = await shareCurrency("UPV2", "Upshift Vault 2");
   const combinedTypes = `<${assetType},${combinedShare.type}>`;
   const combinedCreation = [
     "ptb", ...creationInputs(admin.address),
@@ -305,11 +339,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // A vault cannot be dropped, so the transaction fails unless it ends by sharing the vault.
   const unshared = await admin.dryRun(...combinedCreation);
   assert.match(unshared.stdout, /failure due to UnusedValueWithoutDrop/);
-  const combined = await admin.run(
+  const combinedRecord = join(combinedShare.records, "create-vault.json");
+  await admin.record(combinedRecord,
     ...combinedCreation,
     "--move-call", `${core}::coin_entry::share_vault${combinedTypes}`, "vault", `@${registryId}`,
   );
-  const [{ vault_id: combinedId }] = emitted(combined, core, "VaultCreated");
+  const combinedId = await read.emitted("::events::VaultCreated", "vault_id", combinedRecord);
   const combinedVault = await client("object", combinedId);
   assert("Shared" in combinedVault.owner, JSON.stringify(combinedVault.owner));
   assert.equal(combinedVault.content.roles.owner, admin.address);
@@ -376,11 +411,18 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   const upgradeDryRun = await admin.dryRun("upgrade", corePath, "--upgrade-capability", upgradeCap.objectId);
   assert.equal(upgradeDryRun.status, 0, upgradeDryRun.stdout + upgradeDryRun.stderr);
-  const upgraded = await admin.run("upgrade", corePath, "--upgrade-capability", upgradeCap.objectId);
-  const latest = publishedPackage(upgraded, "extension");
-  await writePublication(corePath, {
-    chainId, packageId: latest, originalId: core, version: 2, cap: upgradeCap.objectId,
-  });
+  const upgradeRecord = join(records, "core/upgrade-2.json");
+  const upgraded = await admin.record(upgradeRecord,
+    "upgrade", corePath, "--upgrade-capability", upgradeCap.objectId,
+  );
+  const latest = await read.published(upgradeRecord);
+  assert.equal(latest, publishedPackage(upgraded, "extension"));
+  // The runbooks read the latest CORE from the UpgradeCap.
+  assert.equal((await client("object", upgradeCap.objectId)).content.package, latest);
+  await recordPublication(corePath, upgradeRecord);
+  const publication = await readFile(join(corePath, "Published.toml"), "utf8");
+  assert(publication.includes(`published-at = "${latest}"\noriginal-id = "${core}"\nversion = 2\n`), publication);
+  assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
   await verifySource(corePath);
 
   // Until retirement both versions run.

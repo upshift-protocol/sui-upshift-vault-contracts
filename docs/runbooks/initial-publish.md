@@ -13,7 +13,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 
 - [ ] The release commit is checked out and `git status` is clean.
 - [ ] `sui client switch --env "$NETWORK"`, and `sui client active-env` prints it.
-- [ ] `packages/upshift_vault/Published.toml` has no `[published.<network>]` entry for this network.
+- [ ] `packages/upshift_vault/Published.toml` has no `[published.<network>]` entry for this network, and `deployments/${NETWORK}` does not exist.
 - [ ] The package builds and its tests pass:
 
   ```sh
@@ -30,38 +30,27 @@ sui client publish packages/upshift_vault --sender "${ADMIN}" --dry-run
 sui client publish packages/upshift_vault --sender "${ADMIN}" --serialize-unsigned-transaction > tx.b64
 ```
 
-Sign and execute. From `result.json`, record:
+Sign and execute with `RECORD="deployments/${NETWORK}/core/publish.json"`, then read the IDs:
 
-| Variable | Where |
-|---|---|
-| `CORE`, `ORIGINAL` | `packageId` of the `published` change. |
-| `REGISTRY` | `objectId` of the created `<package>::registry::Registry`. |
-| `UPGRADE_CAP` | `objectId` of the created `0x2::package::UpgradeCap`. Its owner is `ADMIN`. |
+```sh
+CORE=$(published "${RECORD}")
+ORIGINAL="${CORE}"
+REGISTRY=$(created ::registry::Registry "${RECORD}")
+UPGRADE_CAP=$(created ::package::UpgradeCap "${RECORD}")
+```
 
-Check one `RoleGranted` event: ProtocolAdminRole for `ADMIN`.
+Check one `RoleGranted` event: ProtocolAdminRole for `ADMIN`. The UpgradeCap's owner is `ADMIN`.
 
 ## 2. Record the publication
 
-The CLI writes `Published.toml` only for a transaction it executes itself. Add this entry to `packages/upshift_vault/Published.toml`:
-
-```toml
-[published.mainnet]                     # the network's name
-chain-id = "35834a8a"                   # Hex line of `sui client chain-identifier`
-published-at = "<CORE>"
-original-id = "<ORIGINAL>"
-version = 1
-toolchain-version = "1.81.1"            # `sui --version` that built the package
-build-config = { flavor = "sui", edition = "2024" }
-upgrade-capability = "<UPGRADE_CAP>"
-```
-
-Check the published bytecode against the source, then commit the file. Upgrades read it.
+The client writes `Published.toml` only for a transaction it executes itself, so write it from the record. Then check the published bytecode against the source:
 
 ```sh
+record_publication packages/upshift_vault "deployments/${NETWORK}/core/publish.json"
 sui client verify-source packages/upshift_vault
 ```
 
-Expect `Source verification succeeded!`.
+Expect `Source verification succeeded!`. Upgrades read the file.
 
 ## 3. Grant VaultCreatorRole — MPC `ADMIN`
 
@@ -73,11 +62,11 @@ sui client ptb \
   --sender "@${ADMIN}" --serialize-unsigned-transaction > tx.b64
 ```
 
-Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
+Sign and execute with `RECORD="deployments/${NETWORK}/core/grant-vault-creator.json"`. Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
 
 ## 4. Grant a second ProtocolAdmin — MPC `ADMIN`, if decided
 
-The same transaction as step 3 with `grant_protocol_admin` and the second address. Check `RoleGranted` with ProtocolAdminRole.
+The same transaction as step 3 with `grant_protocol_admin` and the second address, recorded in `grant-protocol-admin.json`. Check `RoleGranted` with ProtocolAdminRole.
 
 ## 5. Check
 
@@ -89,20 +78,30 @@ sui client object "${UPGRADE_CAP}" --json
 - Registry: `protocol_admin_count` is the number of admins, `versioning.min_version` is `1`.
 - UpgradeCap: owner `ADMIN`, `policy` `0` (compatible), `version` `1`.
 
+Commit `packages/upshift_vault/Published.toml` and `deployments/${NETWORK}`.
+
 ## Fallback: publish from a deployer key
 
-If the MPC wallet cannot sign a publish, a temporary deployer key `DEPLOYER` publishes. Its next transaction hands everything to `ADMIN` at once:
+If the MPC wallet cannot sign a publish, a temporary deployer key `DEPLOYER` publishes. It is the client's active address for both commands below.
 
 ```sh
-sui client publish packages/upshift_vault        # signed by DEPLOYER
+mkdir -p "deployments/${NETWORK}/core"
+sui client publish packages/upshift_vault --json \
+  | tee "deployments/${NETWORK}/core/publish.json" | jq -e '.effects.status.status == "success"'
+```
+
+Read `CORE`, `ORIGINAL`, `REGISTRY` and `UPGRADE_CAP` from the record as in step 1. The next transaction hands everything to `ADMIN` at once:
+
+```sh
 sui client ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_protocol_admin" "@${REGISTRY}" admin_auth "@${ADMIN}" \
   --move-call "${CORE}::registry::revoke_protocol_admin" "@${REGISTRY}" admin_auth "@${DEPLOYER}" \
-  --transfer-objects "[@${UPGRADE_CAP}]" "@${ADMIN}"
+  --transfer-objects "[@${UPGRADE_CAP}]" "@${ADMIN}" \
+  --json | tee "deployments/${NETWORK}/core/handover.json" | jq -e '.effects.status.status == "success"'
 ```
 
 - The authorization taken at the start stays usable after the revocation in the same transaction, and the revocation passes because `ADMIN` was granted first.
 - Check `RoleGranted` for `ADMIN`, `RoleRevoked` for `DEPLOYER` and the UpgradeCap's owner.
-- The CLI executed this publish, so it wrote `Published.toml` itself. Commit it and continue with `verify-source` in step 2, then step 3.
+- The client executed this publish, so it wrote `Published.toml` itself; `record_publication` would leave it unchanged. Continue with `verify-source` in step 2, then step 3.
