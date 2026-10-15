@@ -12,7 +12,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Both Sui jobs use the Sui CLI the runbooks are verified with.
+# Every Sui job uses the Sui CLI the runbooks are verified with.
 jobs:
   move:
     name: Move ${{ matrix.package }}
@@ -30,10 +30,46 @@ jobs:
         with:
           persist-credentials: false
       - run: sui move build --build-env testnet --warnings-are-errors
-      - run: sui move test --build-env testnet --warnings-are-errors --coverage
-      # Reported in the job summary; no threshold fails the job.
-      - shell: bash
+      - run: sui move test --build-env testnet --warnings-are-errors
+
+  # The image's CLI is built without the tracing feature that --coverage needs, so this job
+  # takes the same version from the release archive. No threshold fails the job.
+  coverage:
+    name: Coverage ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    env:
+      SUI_VERSION: 1.81.1
+      SUI_SHA256: d921910fdedf5ae2bc3f08a7236c57819a457ce53a8cc60c85f3653c7831b5d4
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [upshift_vault, upshift_share_template]
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.sui-cli
+          key: sui-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.SUI_VERSION }}
+      - if: steps.cache.outputs.cache-hit != 'true'
         run: |
+          archive="$RUNNER_TEMP/sui.tgz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/MystenLabs/sui/releases/download/testnet-v$SUI_VERSION/sui-testnet-v$SUI_VERSION-ubuntu-x86_64.tgz"
+          echo "$SUI_SHA256  $archive" | sha256sum --check
+          mkdir -p ~/.sui-cli
+          # The archive also holds several gigabytes of other binaries.
+          tar -xzf "$archive" -C ~/.sui-cli ./sui
+          rm "$archive"
+      - run: echo "$HOME/.sui-cli" >> "$GITHUB_PATH"
+      - run: sui move test --build-env testnet --coverage
+      - run: |
           { echo '```'; sui move coverage summary --build-env testnet; echo '```'; } |
             tee -a "$GITHUB_STEP_SUMMARY"
 
