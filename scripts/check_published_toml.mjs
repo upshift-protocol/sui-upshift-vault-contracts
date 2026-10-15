@@ -316,9 +316,10 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
 }
 
 // Pasted into an interactive zsh, where `#` starts no comment by default, the block defines the
-// functions without errors.
+// functions without errors. Run from a terminal, the line editor would read the terminal instead
+// of this input, so +Z turns it off; +o promptsp keeps the prompt's padding off the terminal too.
 if (spawnSync("zsh", ["-c", "true"]).status === 0) {
-  const pasted = spawnSync("zsh", ["-f", "-i"], {
+  const pasted = spawnSync("zsh", ["-f", "-i", "+Z", "+o", "promptsp"], {
     input: `${functions}\nwhence -w published created emitted record_publication run_and_record execute_and_record roles\nexit\n`,
     encoding: "utf8",
   });
