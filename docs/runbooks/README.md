@@ -9,7 +9,7 @@ Procedures for the people who operate the Upshift vault contracts on Sui and sig
 | [Upgrade](upgrade.md) | For each upgrade of the core package, and to retire earlier versions. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
 
-[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs as an MPC wallet would. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1.
+[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs as an MPC wallet would. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 
 ## Shell variables
 
@@ -27,10 +27,68 @@ The commands read these variables. One MPC address may hold several roles.
 | `REGISTRY` | The shared Registry. |
 | `UPGRADE_CAP` | The core package's UpgradeCap. |
 | `ASSET` | The deposit asset's coin type. |
+| `SYMBOL` | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`. |
 | `SHARE` | A vault's share type, `<share package ID>::share::SHARE`. |
 | `VAULT` | A shared Vault. |
 
-`@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
+The IDs come from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
+
+## Records
+
+Every transaction of the initial publish, vault creation and upgrade is kept as the client printed it, and committed:
+
+```text
+deployments/<network>/
+  core/
+    publish.json
+    grant-vault-creator.json
+    grant-protocol-admin.json
+    upgrade-<version>.json
+    upgrade-<version>-retire.json
+  vaults/<symbol>/
+    share/                  the vault's share package and its Published.toml
+    publish-share.json
+    create-share.json
+    create-vault.json
+    configure.json
+```
+
+- IDs are read from these files, not copied by hand.
+- [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
+- Public full nodes prune old transactions, so these files are the lasting record. Current state, such as the latest `CORE` or a vault's Owner, is read from the objects.
+
+Define these functions once per session, in the repository root:
+
+```sh
+# The package a recorded transaction published.
+published() { jq -r '.objectChanges[] | select(.type == "published") | .packageId' "$1"; }
+# The object a recorded transaction created whose type contains $1.
+created() { jq -r --arg type "$1" '.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId' "$2"; }
+# Field $2 of the events a recorded transaction emitted whose type contains $1.
+emitted() { jq -r --arg type "$1" --arg field "$2" '.events[]? | select(.type | contains($type)) | .parsedJson[$field]' "$3"; }
+# Rewrite the Published.toml in package directory $1 from the publish or upgrade recorded in $2.
+record_publication() {
+  local toml
+  toml=$(jq -r -f scripts/published_toml.jq "$2" --arg network "$NETWORK" \
+    --arg current "$(cat "$1/Published.toml" 2>/dev/null)" \
+    --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") \
+    && printf '%s\n' "$toml" > "$1/Published.toml"
+}
+```
+
+In a later session, set the IDs from the records:
+
+```sh
+CORE_RECORDS="deployments/${NETWORK}/core"
+ORIGINAL=$(published "${CORE_RECORDS}/publish.json")
+REGISTRY=$(created ::registry::Registry "${CORE_RECORDS}/publish.json")
+UPGRADE_CAP=$(created ::package::UpgradeCap "${CORE_RECORDS}/publish.json")
+CORE=$(sui client object "${UPGRADE_CAP}" --json | jq -r '.content.package')
+
+VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
+SHARE="$(published "${VAULT_RECORDS}/publish-share.json")::share::SHARE"
+VAULT=$(emitted ::events::VaultCreated vault_id "${VAULT_RECORDS}/create-vault.json")
+```
 
 ## Signing with the MPC wallet
 
