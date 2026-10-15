@@ -45,14 +45,18 @@ The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them 
 
 ## 1. Prepare the share package
 
-Copy the template into the vault's [records](README.md#records). The second `mkdir` fails if the symbol already has a directory on this network.
+The vault's [records](README.md#records) and share package go here. A new session that resumes this vault sets only these two lines.
 
 ```sh
 VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
 SHARE_DIR="${VAULT_RECORDS}/share"
+```
+
+Copy the template. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
+
+```sh
 mkdir -p "deployments/${NETWORK}/vaults"
-mkdir "${VAULT_RECORDS}"
-cp -R packages/upshift_share_template "${SHARE_DIR}"
+mkdir "${VAULT_RECORDS}" && cp -R packages/upshift_share_template "${SHARE_DIR}"
 ```
 
 Set the constants in `${SHARE_DIR}/sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`), then build and test it:

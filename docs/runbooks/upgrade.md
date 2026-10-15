@@ -19,7 +19,7 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 ## 1. Upgrade — MPC `ADMIN`
 
 ```sh
-VERSION=$(( $(sui client object "${UPGRADE_CAP}" --json | jq -r '.content.version') + 1 ))
+VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber + 1')
 sui client upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
   --sender "${ADMIN}" --dry-run
 sui client upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
@@ -53,7 +53,12 @@ Both versions run now. Switch every caller before step 4.
 
 ## 4. Retire earlier versions — any address, only if the marker was raised
 
+Step 3 can take days, so this step sets `VERSION` and `OLD_CORE` again, from the UpgradeCap and the records. Set the other IDs from the [records](README.md#records) first.
+
 ```sh
+VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')
+if [ "${VERSION}" = 2 ]; then PREVIOUS=publish; else PREVIOUS="upgrade-$((VERSION - 1))"; fi
+OLD_CORE=$(published "deployments/${NETWORK}/core/${PREVIOUS}.json")
 sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}" --json \
   | tee "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" | jq -e '.effects.status.status == "success"'
 ```
