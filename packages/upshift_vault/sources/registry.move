@@ -1,96 +1,163 @@
-/// Defines the shared protocol registry with embedded compatibility-version state.
-/// Provides protocol authorization and vault-creation role interfaces.
-#[allow(unused_field)]
+/// Shared protocol registry owning role assignments and compatibility-version state.
+/// Created only at publication; the publisher initially holds ProtocolAdminRole alone.
 module upshift_vault::registry;
 
-use sui::{package::UpgradeCap, vec_set::VecSet};
-use upshift_vault::{auth::Auth, roles::{Roles, ProtocolAdminRole}, versioning::Versioning};
+use std::type_name;
+use upshift_vault::{
+    auth::{Self, Auth},
+    events,
+    roles::{Self, Roles, ProtocolAdminRole, VaultCreatorRole},
+    versioning::{Self, Versioning}
+};
 
-/// Shared singleton owning protocol roles and globally blocked package versions.
+#[error(code = 0)]
+const ELastProtocolAdmin: vector<u8> = b"Cannot revoke the last protocol administrator";
+
+/// Singleton shared across vaults; protocol roles have no vault Owner.
 public struct Registry has key {
     id: UID,
     versioning: Versioning,
     roles: Roles,
+    protocol_admin_count: u64,
 }
 
-/// Create and share the protocol registry.
-/// Pending: bootstrap authority and initial protocol role assignments.
-fun init(_ctx: &mut TxContext) {
-    abort
+/// Create the singleton and grant only ProtocolAdminRole to the publisher.
+fun init(ctx: &mut TxContext) {
+    let mut roles = roles::new(option::none(), ctx);
+    roles.grant<ProtocolAdminRole>(ctx.sender());
+    let registry = Registry {
+        id: object::new(ctx),
+        versioning: versioning::new(),
+        roles,
+        protocol_admin_count: 1,
+    };
+    events::emit_role_granted(
+        object::id(&registry),
+        type_name::with_original_ids<ProtocolAdminRole>(),
+        ctx.sender(),
+    );
+    transfer::share_object(registry);
 }
 
-/// Issue a scoped witness; aborts for a blocked version or missing sender role.
-/// Pending: protocol role-management authority.
-public fun auth<Role: drop>(_registry: &Registry, _ctx: &TxContext): Auth<Registry, Role> {
-    abort
+/// Issue authorization for ctx.sender() after checking the current version.
+/// Call this function to get the Auth struct for further restricted calls.
+///
+/// Example:
+/// ```move
+/// let auth = registry.auth<ProtocolAdminRole>(ctx);
+/// registry.grant_protocol_admin(&auth, addr);
+/// ```
+///
+/// Revocation prevents new Auth values; existing values last for this transaction.
+public fun auth<Role: drop>(registry: &Registry, ctx: &TxContext): Auth<Registry, Role> {
+    registry.assert_valid_version();
+    auth::new(&registry.roles, ctx.sender())
 }
 
-/// Aborts if the current package compatibility version is blocked.
-public fun assert_valid_version(_registry: &Registry) {
-    abort
+/// Aborts if this package's compatibility version has been retired.
+public fun assert_valid_version(registry: &Registry) {
+    registry.versioning.assert_valid_version();
 }
 
-public fun blocked_versions(_registry: &Registry): &VecSet<u64> {
-    abort
+/// Reads remain available after this package's version has been retired.
+public fun min_version(registry: &Registry): u64 {
+    registry.versioning.min_version()
 }
 
-public fun roles(_registry: &Registry): &Roles {
-    abort
+public fun roles(registry: &Registry): &Roles {
+    &registry.roles
 }
 
-/// Block a compatibility version; aborts unless the UpgradeCap belongs to this package.
-/// Pending: package upgrade authority and UpgradeCap custody.
-public fun block_version(_registry: &mut Registry, _cap: &UpgradeCap, _version: u64) {
-    abort
+public fun protocol_admin_count(registry: &Registry): u64 {
+    registry.protocol_admin_count
 }
 
-/// Unblock a compatibility version; require this package's UpgradeCap.
-/// Pending: package upgrade authority and UpgradeCap custody.
-public fun unblock_version(_registry: &mut Registry, _cap: &UpgradeCap, _version: u64) {
-    abort
+/// Retire every version older than the package being called. Anyone may call:
+/// publishing a higher version is the authorization. No-op calls emit no event.
+public fun retire_older_versions(registry: &mut Registry) {
+    registry.assert_valid_version();
+    let previous = registry.versioning.min_version();
+    if (registry.versioning.retire_older_versions()) {
+        events::emit_min_version_raised(
+            object::id(registry),
+            previous,
+            registry.versioning.min_version(),
+        );
+    };
 }
 
-/// Grant protocol administration using the proposed ProtocolAdmin authorization.
-/// Pending: protocol role-management authority and its relationship to vault ownership.
+/// Grant protocol administration using transaction-scoped ProtocolAdmin authorization.
 public fun grant_protocol_admin(
-    _registry: &mut Registry,
+    registry: &mut Registry,
     _auth: &Auth<Registry, ProtocolAdminRole>,
-    _addr: address,
+    addr: address,
 ) {
-    abort
+    if (registry.grant_role<ProtocolAdminRole>(addr)) {
+        registry.protocol_admin_count = registry.protocol_admin_count + 1;
+    };
 }
 
-/// Revoke protocol administration using the proposed ProtocolAdmin authorization.
-/// Pending: protocol role-management authority and its relationship to vault ownership.
+/// Revoke protocol administration while preserving at least one administrator.
 public fun revoke_protocol_admin(
-    _registry: &mut Registry,
+    registry: &mut Registry,
     _auth: &Auth<Registry, ProtocolAdminRole>,
-    _addr: address,
+    addr: address,
 ) {
-    abort
+    if (registry.revoke_role<ProtocolAdminRole>(addr)) {
+        assert!(registry.protocol_admin_count > 1, ELastProtocolAdmin);
+        registry.protocol_admin_count = registry.protocol_admin_count - 1;
+    };
 }
 
-/// Grant vault creation permission under the proposed protocol role model.
-/// Pending: creation and protocol role-management authority.
+/// Vault creation is an explicit role, independent of protocol administration.
 public fun grant_vault_creator(
-    _registry: &mut Registry,
+    registry: &mut Registry,
     _auth: &Auth<Registry, ProtocolAdminRole>,
-    _addr: address,
+    addr: address,
 ) {
-    abort
+    registry.grant_role<VaultCreatorRole>(addr);
 }
 
-/// Revoke vault creation permission under the proposed protocol role model.
-/// Pending: creation and protocol role-management authority.
 public fun revoke_vault_creator(
-    _registry: &mut Registry,
+    registry: &mut Registry,
     _auth: &Auth<Registry, ProtocolAdminRole>,
-    _addr: address,
+    addr: address,
 ) {
-    abort
+    registry.revoke_role<VaultCreatorRole>(addr);
 }
 
-/// Borrow the Registry UID for package-only derived vault creation.
-public(package) fun uid_mut(_registry: &mut Registry): &mut UID {
-    abort
+/// Borrow the UID for package-only derived vault creation after checking the version.
+public(package) fun uid_mut(registry: &mut Registry): &mut UID {
+    registry.assert_valid_version();
+    &mut registry.id
+}
+
+/// Check the version, grant membership and emit only when membership changed.
+fun grant_role<Role: drop>(registry: &mut Registry, addr: address): bool {
+    registry.assert_valid_version();
+    let granted = registry.roles.grant<Role>(addr);
+    if (granted) {
+        events::emit_role_granted(object::id(registry), type_name::with_original_ids<Role>(), addr);
+    };
+    granted
+}
+
+/// Check the version, revoke membership and emit only when membership changed.
+fun revoke_role<Role: drop>(registry: &mut Registry, addr: address): bool {
+    registry.assert_valid_version();
+    let revoked = registry.roles.revoke<Role>(addr);
+    if (revoked) {
+        events::emit_role_revoked(object::id(registry), type_name::with_original_ids<Role>(), addr);
+    };
+    revoked
+}
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx);
+}
+
+#[test_only]
+public fun set_min_version_for_testing(registry: &mut Registry, min_version: u64) {
+    registry.versioning.set_min_version_for_testing(min_version);
 }

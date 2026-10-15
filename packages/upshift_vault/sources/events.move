@@ -147,6 +147,11 @@ public struct OwnerNominated<phantom Asset, phantom Share> has copy, drop {
     expires_at_ms: u64,
 }
 
+public struct OwnerNominationCancelled<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    nominee: address,
+}
+
 public struct OwnerAccepted<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     previous_owner: address,
@@ -196,14 +201,10 @@ public struct RoleRevoked has copy, drop {
     addr: address,
 }
 
-public struct VersionBlocked has copy, drop {
+public struct MinVersionRaised has copy, drop {
     registry_id: ID,
-    version: u64,
-}
-
-public struct VersionUnblocked has copy, drop {
-    registry_id: ID,
-    version: u64,
+    previous_min_version: u64,
+    min_version: u64,
 }
 
 public(package) fun emit_deposited<Asset, Share>(
@@ -373,6 +374,10 @@ public(package) fun emit_owner_nominated<Asset, Share>(
     abort
 }
 
+public(package) fun emit_owner_nomination_cancelled<Asset, Share>(_vault_id: ID, _nominee: address) {
+    abort
+}
+
 public(package) fun emit_owner_accepted<Asset, Share>(
     _vault_id: ID,
     _previous_owner: address,
@@ -414,18 +419,18 @@ public(package) fun emit_change_cancelled<Asset, Share>(_vault_id: ID, _action: 
     abort
 }
 
-public(package) fun emit_role_granted(_scope_id: ID, _role: TypeName, _addr: address) {
-    abort
+public(package) fun emit_role_granted(scope_id: ID, role: TypeName, addr: address) {
+    sui::event::emit(RoleGranted { scope_id, role, addr });
 }
 
-public(package) fun emit_role_revoked(_scope_id: ID, _role: TypeName, _addr: address) {
-    abort
+public(package) fun emit_role_revoked(scope_id: ID, role: TypeName, addr: address) {
+    sui::event::emit(RoleRevoked { scope_id, role, addr });
 }
 
-public(package) fun emit_version_blocked(_registry_id: ID, _version: u64) {
-    abort
-}
-
-public(package) fun emit_version_unblocked(_registry_id: ID, _version: u64) {
-    abort
+public(package) fun emit_min_version_raised(
+    registry_id: ID,
+    previous_min_version: u64,
+    min_version: u64,
+) {
+    sui::event::emit(MinVersionRaised { registry_id, previous_min_version, min_version });
 }
