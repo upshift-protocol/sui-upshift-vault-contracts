@@ -430,7 +430,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   ));
   const holderDeposits = async (amount) => kept(anyone(
     "--move-call", `${core}::coin_entry::deposit${routine.types}`,
-    `@${routine.id}`, `@${registryId}`, `@${await mint(amount)}`, CLOCK, "--assign", "shares",
+    `@${routine.id}`, `@${registryId}`, `@${await mint(amount)}`, "--assign", "shares",
     "--transfer-objects", "[shares]", `@${user}`,
   ));
   const shareCoin = (transaction) => created(transaction, `0x2::coin::Coin<${routine.share}>`).objectId;
@@ -444,13 +444,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const [aum] = emitted(reported, core, "AumUpdated");
   assert.equal(aum.total_assets, String(DEPOSIT + GAIN));
   assert.equal(aum.total_supply, String(DEPOSIT));
-  // A deposit after the gain settles the performance fee first, 10% of the gain, in its own
-  // transaction: the fee's event comes before the deposit's.
-  const settled = await holderDeposits(DEPOSIT / 10n);
-  assert.deepEqual(settled.events.map(({ type }) => type.split("<")[0]),
-    [`${core}::events::PerformanceFeeCharged`, `${core}::events::Deposited`]);
-  assert.equal(emitted(settled, core, "PerformanceFeeCharged")[0].fee, String(GAIN / 10n));
-  // A further gain, which anyone then charges.
+  // A deposit after the gain charges no fee: its transaction emits the deposit's event alone.
+  const entered = await holderDeposits(DEPOSIT / 10n);
+  assert.deepEqual(entered.events.map(({ type }) => type.split("<")[0]),
+    [`${core}::events::Deposited`]);
+  // A further gain; anyone then charges the fee on both.
   await operatorRuns("operator_update_aum", String(DEPLOYED + 2n * GAIN), CLOCK);
   const charged = await kept(anyone(...routineCall("charge_performance_fees", CLOCK)));
   assert(BigInt(emitted(charged, core, "PerformanceFeeCharged")[0].fee) > 0n);
@@ -525,7 +523,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
 
   const deposit = (pkg, payment) => [
     "ptb", "--move-call", `${pkg}::coin_entry::deposit${types}`,
-    `@${vaultId}`, `@${registryId}`, `@${payment}`, CLOCK, "--assign", "shares",
+    `@${vaultId}`, `@${registryId}`, `@${payment}`, "--assign", "shares",
     "--transfer-objects", "[shares]", `@${user}`, "--gas-budget", GAS_BUDGET, "--json",
   ];
   await client(...deposit(core, await mint(DEPOSIT)));
