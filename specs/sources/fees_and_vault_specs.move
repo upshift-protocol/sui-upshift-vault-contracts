@@ -649,82 +649,6 @@ fun crystallize_performance_fee_spec(
     fee
 }
 
-/// What is due to the recipients is nothing unless the price is above the watermark, and at
-/// most the performance fee.
-#[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::fees::performance_fee_due))]
-fun performance_fee_due_spec(
-    state: &FeeState,
-    total_assets: u128,
-    total_supply: u64,
-    decimals: u8,
-): vector<u64> {
-    let payouts = state.performance_fee_due(total_assets, total_supply, decimals);
-    fee_is_not_negative(
-        total_assets,
-        total_supply,
-        state.high_watermark(),
-        decimals,
-        state.performance_fee_rate(),
-    );
-    ensures(
-        payouts.is_empty() ||
-        price_of(total_assets, total_supply, decimals).gt(state.high_watermark().to_int()),
-    );
-    ensures(total_supply != 0 || payouts.is_empty());
-    ensures(
-        !is_whole_or_empty(state.performance_fee_recipients()) ||
-        sum(&payouts)
-            .lte(
-                fee_of(
-                    total_assets,
-                    total_supply,
-                    state.high_watermark(),
-                    decimals,
-                    state.performance_fee_rate(),
-                ),
-            ),
-    );
-    payouts
-}
-
-/// Settling pays nothing unless the price is above the watermark, and at most the performance
-/// fee at the watermark and rate it started from when the recipients' list is empty or adds up
-/// to 100%. It never lowers the watermark, with nothing to pay it leaves the state as it was,
-/// and a valid state stays valid.
-#[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::fees::settle_performance_fee))]
-fun settle_performance_fee_spec(
-    state: &mut FeeState,
-    total_assets: u128,
-    total_supply: u64,
-    decimals: u8,
-    now_ms: u64,
-): vector<u64> {
-    let old_state = clone!(state);
-    let payouts = state.settle_performance_fee(total_assets, total_supply, decimals, now_ms);
-    ensures(state.high_watermark() >= old_state.high_watermark());
-    ensures(!payouts.is_empty() || state == old_state);
-    ensures(total_supply != 0 || payouts.is_empty());
-    ensures(
-        payouts.is_empty() ||
-        price_of(total_assets, total_supply, decimals).gt(old_state.high_watermark().to_int()),
-    );
-    ensures(
-        !is_whole_or_empty(old_state.performance_fee_recipients()) ||
-        sum(&payouts)
-            .lte(
-                fee_of(
-                    total_assets,
-                    total_supply,
-                    old_state.high_watermark(),
-                    decimals,
-                    old_state.performance_fee_rate(),
-                ),
-            ),
-    );
-    ensures(!is_valid_fee_state(old_state) || is_valid_fee_state(state));
-    payouts
-}
-
 // === The vault ledger ===
 
 /// A deployment moves the amount from idle to deployed AUM and changes nothing else.
@@ -796,11 +720,9 @@ fun operator_update_aum_spec<Asset, Share>(
     ensures(vault.pending_shares() == old_shares);
 }
 
-/// A deposit raises idle by the payment less the performance fee it settles, which is at most
-/// the NAV before the deposit. It raises the supply by the shares it returns and changes
+/// A deposit raises idle by the payment and the supply by the shares it returns, and changes
 /// nothing else. With no shares outstanding it mints at par; otherwise it mints
-/// floor(assets * supply / NAV after the fee), so the price after the fee does not fall for
-/// the holders already in.
+/// floor(assets * supply / NAV), so the price does not fall for the holders already in.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::vault::deposit))]
 fun deposit_spec<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
@@ -809,7 +731,6 @@ fun deposit_spec<Asset, Share>(
     payer: address,
     receiver: address,
     min_shares_out: u64,
-    clock: &Clock,
 ): Balance<Share> {
     requires(vault.has_treasury_cap());
     let assets = payment.value();
@@ -817,54 +738,36 @@ fun deposit_spec<Asset, Share>(
     let (old_supply, old_fees) = (vault.total_supply(), vault.total_collectable_fees());
     let (old_requests, old_shares) = (vault.pending_requests(), vault.pending_shares());
     let old_nav = old_idle.to_int().add(old_deployed.to_int()).sub(old_fees.to_int());
-    let nav = share_math::total_assets(old_idle, old_deployed, old_fees);
-    let (old_watermark, old_rate) = (
-        vault.fee_state().high_watermark(),
-        vault.fee_state().performance_fee_rate(),
-    );
-    let whole = is_whole_or_empty(vault.fee_state().performance_fee_recipients());
-    let decimals = vault.decimals();
-    let minted = vault.deposit(registry, payment, payer, receiver, min_shares_out, clock);
-    let fee_paid = old_idle.to_int().add(assets.to_int()).sub(vault.idle_assets().to_int());
+    let minted = vault.deposit(registry, payment, payer, receiver, min_shares_out);
     ensures(vault.has_treasury_cap());
-    ensures(fee_paid.gte(0u64.to_int()));
-    // A NAV below zero counts as zero.
-    ensures(fee_paid == 0u64.to_int() || fee_paid.lte(old_nav));
+    ensures(vault.idle_assets().to_int() == old_idle.to_int().add(assets.to_int()));
     ensures(vault.deployed_aum() == old_deployed);
     ensures(vault.total_supply().to_int() == old_supply.to_int().add(minted.value().to_int()));
     ensures(vault.total_collectable_fees() == old_fees);
     ensures(vault.pending_requests() == old_requests);
     ensures(vault.pending_shares() == old_shares);
-    // The fee settled: none with no shares outstanding, and at most the performance fee when
-    // the recipients' shares add up to 100%.
-    ensures(old_supply != 0 || fee_paid == 0u64.to_int());
-    ensures(
-        old_supply == 0 || !whole ||
-        fee_paid.lte(fee_of(nav, old_supply, old_watermark, decimals, old_rate)),
-    );
     ensures(old_supply != 0 || minted.value() == assets);
-    // With shares outstanding, the shares minted are floor(assets * supply / NAV after the fee).
+    // With shares outstanding, the shares minted are floor(assets * supply / NAV).
     ensures(
         old_supply == 0 ||
-        minted.value().to_int() ==
-        assets.to_int().mul(old_supply.to_int()).div(old_nav.sub(fee_paid)),
+        minted.value().to_int() == assets.to_int().mul(old_supply.to_int()).div(old_nav),
     );
-    // So the price, taken after the settled fee, does not fall for the holders already in.
+    // So the price does not fall for the holders already in.
     let new_nav = vault
         .idle_assets()
         .to_int()
         .add(vault.deployed_aum().to_int())
         .sub(vault.total_collectable_fees().to_int());
-    let (priced_at, supply) = (old_nav.sub(fee_paid), vault.total_supply().to_int());
+    let supply = vault.total_supply().to_int();
     exact_mint_keeps_price(
         assets.to_int(),
         old_supply.to_int(),
-        priced_at,
+        old_nav,
         minted.value().to_int(),
         new_nav,
         supply,
     );
-    ensures(old_supply == 0 || new_nav.mul(old_supply.to_int()).gte(priced_at.mul(supply)));
+    ensures(old_supply == 0 || new_nav.mul(old_supply.to_int()).gte(old_nav.mul(supply)));
     minted
 }
 
