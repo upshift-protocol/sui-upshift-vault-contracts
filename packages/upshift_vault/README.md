@@ -52,7 +52,6 @@ flowchart TB
 | `charge_performance_fees` | anyone | − fee | | | falls by the fee |
 | `collect_fees` | anyone | − collected | | − collected | unchanged |
 
-- A deposit made while the price is above the high watermark first settles the performance fee, as `charge_performance_fees` does.
 - Conversions round in the vault's favor, so "unchanged" means never lower for the other holders.
 - A request and a cancellation move shares only.
 - Collectable fees are not set aside inside idle capital. Fee payouts, redemptions and finalizations draw on the same idle capital, in the order they are called.
@@ -121,7 +120,7 @@ Creation aborts for shares already minted, a regulated share currency and more t
 
 - Limits: `min_deposit`, `max_deposit_amount` and `deposit_cap` on deposits, `max_withdrawal_amount` on gross withdrawals. The two maximums bound one call, not a transaction.
 - Shares are priced pro-rata, at par while none are outstanding. The `_checked` variants abort below the caller's minimum output.
-- While the price is above the high watermark, a deposit first settles the performance fee from idle capital. It aborts if idle capital, the deposit included, cannot pay it.
+- A deposit does not charge the performance fee, so a depositor above the high watermark shares the next charge.
 - A deposit into a vault with no shares puts the watermark back at par. It aborts while collectable fees exceed the vault's assets.
 - Redemptions and finalizations are paid from idle capital only.
 

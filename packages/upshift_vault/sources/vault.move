@@ -703,8 +703,7 @@ public fun charge_management_fee<Asset, Share>(
 /// Aborts before the watermark window elapses, with no shares outstanding, without a
 /// price above the watermark, when a fee leaves a recipient's payout at zero or with
 /// insufficient idle capital. With a fee of zero, nothing is paid and the watermark still
-/// moves. The window limits this call only: a deposit settles the fee whenever one is owed.
-/// Management fees are not accrued here. Available while paused.
+/// moves. Management fees are not accrued here. Available while paused.
 public fun charge_performance_fees<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -980,12 +979,10 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     );
 }
 
-/// Mint shares for a Balance using current NAV and supply.
-/// The performance fee on the gains of the current holders is settled first, whatever the
-/// watermark window, and paid from idle capital: the new shares are priced after it.
-/// Aborts for pause, deposit-limit or minimum-output failure,
-/// with no shares outstanding while collectable fees exceed the vault's assets, and when
-/// idle capital, this deposit included, cannot pay the settled fee.
+/// Mint shares for a Balance using current NAV and supply. The performance fee is left to
+/// charge_performance_fees, so a depositor above the watermark shares it.
+/// Aborts for pause, deposit-limit or minimum-output failure, and
+/// with no shares outstanding while collectable fees exceed the vault's assets.
 public(package) fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -993,7 +990,6 @@ public(package) fun deposit<Asset, Share>(
     payer: address,
     receiver: address,
     min_shares_out: u64,
-    clock: &Clock,
 ): Balance<Share> {
     registry.assert_valid_version();
     assert!(!vault.paused, EPaused);
@@ -1004,8 +1000,8 @@ public(package) fun deposit<Asset, Share>(
         vault.net_assets() + (assets as u128) <= (vault.deposit_cap as u128),
         EDepositCapExceeded,
     );
-    let (nav, supply, now_ms) = (vault.net_assets(), vault.total_supply(), clock.timestamp_ms());
-    if (supply == 0) {
+    let shares = vault.shares_for(assets);
+    if (vault.total_supply() == 0) {
         // The first shares are priced at par, as if every unpaid fee were covered. Fees the
         // assets do not cover would be paid out of this deposit.
         assert!(vault.covers_collectable_fees(), EFeePoolExceedsAssets);
@@ -1020,30 +1016,11 @@ public(package) fun deposit<Asset, Share>(
             events::emit_high_watermark_reset<Asset, Share>(vault.id.to_inner(), previous, par);
         };
     };
-    // Holders settle the fee on their gains so far; the depositor buys in after it.
-    let payouts = vault.fee_state.settle_performance_fee(nav, supply, vault.decimals, now_ms);
-    let paid = payouts.fold!(0, |sum, payout| sum + payout);
-    let nav_after_fee = nav - (paid as u128);
-    let shares = share_math::shares_for_deposit(assets, supply, nav_after_fee);
     // A caller who set a minimum sees the slippage error, including for a zero mint.
     assert!(shares >= min_shares_out, ESlippageExceeded);
     assert!(shares > 0, EZeroShares);
 
     vault.idle.join(payment);
-    if (paid > 0) {
-        assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
-        let recipients = *vault.fee_state.performance_fee_recipients();
-        vault.pay_from_idle(recipients, payouts);
-        // Reported as it stood after the fee and before the new shares.
-        events::emit_performance_fee_charged<Asset, Share>(
-            vault.id.to_inner(),
-            paid,
-            vault.fee_state.high_watermark(),
-            now_ms,
-            nav_after_fee,
-            supply,
-        );
-    };
     let minted = vault.borrow_treasury_cap_mut().mint_balance(shares);
     events::emit_deposited<Asset, Share>(
         vault.id.to_inner(),
@@ -1307,8 +1284,7 @@ public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: addres
     vault.subaccounts.contains(addr)
 }
 
-/// Preview shares minted for an asset amount using the current ledger, after the
-/// performance fee that the deposit would settle. Limits and idle capital are not checked.
+/// Preview shares minted for an asset amount using the current ledger. Limits are not checked.
 /// Aborts through a retired version.
 /// Pending: the final frontend/keeper query API.
 public fun preview_deposit<Asset, Share>(
@@ -1317,10 +1293,7 @@ public fun preview_deposit<Asset, Share>(
     assets: u64,
 ): u64 {
     registry.assert_valid_version();
-    let (nav, supply) = (vault.net_assets(), vault.total_supply());
-    let payouts = vault.fee_state.performance_fee_due(nav, supply, vault.decimals);
-    let paid = payouts.fold!(0, |sum, payout| sum + payout);
-    share_math::shares_for_deposit(assets, supply, nav - (paid as u128))
+    vault.shares_for(assets)
 }
 
 /// Return current gross and net asset estimates; queued gross equals net.
@@ -1402,6 +1375,11 @@ fun assert_own_request<Asset, Share>(
 /// max(0, idle + deployed AUM - collectable fees), for use inside the package.
 fun net_assets<Asset, Share>(vault: &Vault<Asset, Share>): u128 {
     share_math::total_assets(vault.idle.value(), vault.deployed_aum, vault.total_collectable_fees)
+}
+
+/// Convert assets to shares on the current ledger.
+fun shares_for<Asset, Share>(vault: &Vault<Asset, Share>, assets: u64): u64 {
+    share_math::shares_for_deposit(assets, vault.total_supply(), vault.net_assets())
 }
 
 /// Convert shares to gross assets on the current ledger.

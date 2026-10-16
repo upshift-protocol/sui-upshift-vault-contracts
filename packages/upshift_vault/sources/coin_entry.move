@@ -79,16 +79,14 @@ public fun create_vault_and_share<Asset, Share: key>(
 }
 
 /// Deposit assets and return shares for PTB composition.
-/// The performance fee owed on the current holders' gains is settled first.
 /// Aborts if paused or outside the minimum, the per-call maximum or the vault's deposit cap.
 public fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     payment: Coin<Asset>,
-    clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Share> {
-    vault.deposit_checked(registry, payment, 0, clock, ctx)
+    vault.deposit_checked(registry, payment, 0, ctx)
 }
 
 /// Burn shares for a net asset Coin; only available without an attached queue.
@@ -108,19 +106,11 @@ public fun deposit_checked<Asset, Share>(
     registry: &Registry,
     payment: Coin<Asset>,
     min_shares_out: u64,
-    clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Share> {
     // A Coin deposit is paid by the sender and returns its shares to the same PTB.
     vault
-        .deposit(
-            registry,
-            payment.into_balance(),
-            ctx.sender(),
-            ctx.sender(),
-            min_shares_out,
-            clock,
-        )
+        .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
         .into_coin(ctx)
 }
 

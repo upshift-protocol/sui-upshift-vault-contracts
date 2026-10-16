@@ -288,49 +288,6 @@ public(package) fun crystallize_performance_fee(
     fee
 }
 
-/// Return what settling the performance fee now would pay each recipient, in recipient order.
-/// Empty when there is nothing to settle: no shares outstanding, no price above the
-/// watermark, a fee of zero, or a fee too small to pay every recipient at least one unit.
-/// Unlike crystallize_performance_fee, the watermark window is not consulted.
-public(package) fun performance_fee_due(
-    state: &FeeState,
-    total_assets: u128,
-    total_supply: u64,
-    decimals: u8,
-): vector<u64> {
-    if (total_supply == 0) return vector[];
-    let share_price = share_math::share_price(total_assets, total_supply, decimals);
-    if (share_price <= state.high_watermark) return vector[];
-    let fee = performance_fee(
-        total_assets,
-        total_supply,
-        state.high_watermark,
-        decimals,
-        state.performance_fee_rate,
-    );
-    let payouts = split_fee(fee, &state.performance_fee_recipients);
-    if (fee == 0 || payouts.any!(|payout| *payout == 0)) return vector[];
-    payouts
-}
-
-/// Settle the fee that performance_fee_due reports and advance the watermark to the gross
-/// pre-fee price. Called before new shares are minted, so that a depositor does not pay for
-/// gains made before entering. Returns the payouts; empty when nothing was settled.
-public(package) fun settle_performance_fee(
-    state: &mut FeeState,
-    total_assets: u128,
-    total_supply: u64,
-    decimals: u8,
-    now_ms: u64,
-): vector<u64> {
-    let payouts = state.performance_fee_due(total_assets, total_supply, decimals);
-    if (!payouts.is_empty()) {
-        state.high_watermark = share_math::share_price(total_assets, total_supply, decimals);
-        state.watermark_updated_ms = now_ms;
-    };
-    payouts
-}
-
 /// Start the watermark again from `par` for a vault that has no shares outstanding.
 /// The time of the last crystallization is left as it is.
 public(package) fun reset_high_watermark(state: &mut FeeState, par: u128) {

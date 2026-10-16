@@ -105,8 +105,7 @@ public struct ManagementFeeCharged<phantom Asset, phantom Share> has copy, drop 
     total_supply: u64,
 }
 
-/// Emitted by a charge and by a deposit that settles the fee first. For a deposit, the
-/// totals are those after the fee and before the new shares.
+/// Emitted by charge_performance_fees, with the totals after the fee.
 public struct PerformanceFeeCharged<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     /// Amount paid to the recipients; the remainder of the split stays with the holders.

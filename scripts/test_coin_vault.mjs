@@ -98,7 +98,7 @@ async function verifyCoinVault({ client, temporary }) {
 
   const depositOf = (payment) => [
     "ptb", "--move-call", `${core}::coin_entry::deposit${types}`,
-    `@${vaultId}`, `@${registryId}`, `@${payment}`, CLOCK, "--assign", "shares",
+    `@${vaultId}`, `@${registryId}`, `@${payment}`, "--assign", "shares",
     "--transfer-objects", "[shares]", `@${sender}`,
     "--gas-budget", GAS_BUDGET, "--json",
   ];
