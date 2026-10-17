@@ -29,14 +29,13 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 ## Running
 
 ```sh
-brew install asymptotic-code/sui-prover/sui-prover z3 dotnet@8
-brew reinstall --build-from-source asymptotic-code/sui-prover/sui-prover
+brew install --build-from-source asymptotic-code/sui-prover/sui-prover
 sui-prover --path specs
 ```
 
 The run takes about two minutes and ends with `Verification successful`. Do not pass the core package as `--path`: the prover would rewrite its `Move.lock`.
 
-The prover takes its framework and specification library from the head of their branches. Last verified with sui-prover `949d1441`, its Sui framework fork at `a30b3efc` (Sui 1.81.0) and Z3 5.1.0. The second command builds the prover from source: the published binary can be older than that library, and then the prover reports errors inside its own `sui-specs` package.
+The prover takes its framework and specification library from the head of their branches. Last verified with sui-prover `949d1441`, its Sui framework fork at `a30b3efc` (Sui 1.81.0) and Z3 5.1.0. The first command builds the prover from source: the published binary can be older than that library, and then the prover reports errors inside its own `sui-specs` package.
 
 ## Maintaining
 
