@@ -1,15 +1,19 @@
 /// Defines derived withdrawal requests with escrowed share balances.
-/// Records immutable payout, finalizer and timing for each request.
+/// Records payout, finalizer and timing for each request. Payout, finalizer and expiry
+/// never change; eligibility can only be brought forward.
 ///
 /// A request's object ID is derived from the Vault ID and (owner, request_id).
 /// The key is claimed once and stays claimed after the request is destroyed,
 /// so an owner can never reuse a request ID within a vault.
 ///
-/// The vault authorizes creation, finalization and cancellation, and checks
+/// The vault authorizes creation, expedition, finalization and cancellation, and checks
 /// amounts, addresses and limits; this module only stamps and stores them.
 module upshift_vault::withdrawal;
 
 use sui::{balance::Balance, clock::Clock, derived_object};
+
+use fun derived_object::claim as UID.claim;
+use fun derived_object::derive_address as ID.derive_address;
 
 #[error(code = 0)]
 const ETimingOverflow: vector<u8> = b"Request eligibility or expiry time overflows";
@@ -18,7 +22,7 @@ const ETimingOverflow: vector<u8> = b"Request eligibility or expiry time overflo
 public struct RequestKey(address, u64) has copy, drop, store;
 
 /// Independently shared escrow; only finalization or owner cancellation consumes it.
-/// Payout, finalizer and timing are immutable after creation.
+/// Payout, finalizer and expiry are immutable after creation; eligibility can only move earlier.
 public struct WithdrawalRequest<phantom Share> has key {
     id: UID,
     vault_id: ID,
@@ -28,17 +32,18 @@ public struct WithdrawalRequest<phantom Share> has key {
     /// Escrowed minted shares; creation does not burn them.
     shares: Balance<Share>,
     payout: address,
-    /// None allows anyone; otherwise only the owner or named finalizer may finalize.
+    /// None allows anyone. Otherwise only the owner or the named finalizer may finalize until
+    /// one day after eligibility; from then on anyone may.
     finalizer: Option<address>,
     requested_at_ms: u64,
-    /// Unix time after the stamped cooldown, in milliseconds.
+    /// Unix time after the stamped cooldown, in milliseconds; an expedition moves it earlier.
     eligible_at_ms: u64,
     /// None represents no expiry; otherwise the deadline is stamped at creation.
     expires_at_ms: Option<u64>,
 }
 
 /// Derive a unique request ID and escrow shares without changing supply.
-/// Stamp immutable eligibility and expiry using the settings at creation;
+/// Stamp eligibility and expiry using the settings at creation;
 /// a zero fulfillment window means the request never expires.
 /// Aborts if the owner/request-ID key has ever been claimed, even by a completed request.
 public(package) fun new<Share>(
@@ -65,7 +70,7 @@ public(package) fun new<Share>(
     };
     let vault_id = vault_uid.to_inner();
     WithdrawalRequest {
-        id: derived_object::claim(vault_uid, RequestKey(owner, request_id)),
+        id: vault_uid.claim(RequestKey(owner, request_id)),
         vault_id,
         owner,
         request_id,
@@ -83,9 +88,21 @@ public fun share<Share>(request: WithdrawalRequest<Share>) {
     transfer::share_object(request);
 }
 
+/// Bring eligibility forward to `now_ms` when it still lies in the future; expiry is unchanged.
+/// Returns the previous eligibility time, or none when the request was already eligible.
+public(package) fun expedite<Share>(
+    request: &mut WithdrawalRequest<Share>,
+    now_ms: u64,
+): Option<u64> {
+    if (now_ms >= request.eligible_at_ms) return option::none();
+    let previous_eligible_at_ms = request.eligible_at_ms;
+    request.eligible_at_ms = now_ms;
+    option::some(previous_eligible_at_ms)
+}
+
 /// Derive the request address from Vault ID, owner and numeric request ID.
 public fun derive_address(vault_id: ID, owner: address, request_id: u64): address {
-    derived_object::derive_address(vault_id, RequestKey(owner, request_id))
+    vault_id.derive_address(RequestKey(owner, request_id))
 }
 
 /// Delete the request UID and return escrow without burning; callers update vault counters.
@@ -116,6 +133,7 @@ public fun payout<Share>(request: &WithdrawalRequest<Share>): address {
 }
 
 /// Return the fixed finalizer; None permits anyone, while the owner may always finalize.
+/// The vault opens every request to anyone one day after it became eligible.
 public fun finalizer<Share>(request: &WithdrawalRequest<Share>): Option<address> {
     request.finalizer
 }

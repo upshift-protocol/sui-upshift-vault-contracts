@@ -5,8 +5,10 @@
 /// the performance rate and recipient percentages are millionths (1,000,000 = 100%).
 /// Fees round down, except the instant-redemption fee, which rounds up.
 ///
-/// Recipient lists may be empty only at creation. A replacement list must be
-/// nonempty and total 1,000,000; each Collector is valid by construction.
+/// Recipient lists may be empty only at creation, and the performance list only while the
+/// performance rate is zero: a fee with no one to pay would move the watermark for nothing.
+/// A replacement list must be nonempty and total 1,000,000; each Collector is valid by
+/// construction.
 module upshift_vault::fees;
 
 use upshift_vault::share_math;
@@ -39,6 +41,12 @@ const ENoGainAboveWatermark: vector<u8> = b"Share price is not above the high wa
 const EWatermarkWindowTooLong: vector<u8> = b"Watermark window must not exceed 365 days";
 #[error(code = 9)]
 const ENoSharesOutstanding: vector<u8> = b"No shares are outstanding";
+#[error(code = 10)]
+const EFeeShareTooLow: vector<u8> =
+    b"Each performance-fee recipient must receive at least one unit";
+#[error(code = 11)]
+const ENoPerformanceFeeRecipients: vector<u8> =
+    b"A performance fee above zero needs at least one recipient";
 
 /// Recipient and proportional payout weight; percentages are measured in millionths.
 public struct Collector has copy, drop, store {
@@ -64,6 +72,9 @@ public struct FeeParams has copy, drop {
 public struct FeeState has store {
     management_fee_bps: u64,
     fees_timestamp_ms: u64,
+    /// Management fee accrued and not yet charged because it is below one asset unit.
+    /// Counted in parts of a unit: 10,000 * 365 days in milliseconds make one.
+    management_fee_remainder: u128,
     /// Performance rate in millionths (1,000,000 = 100%).
     performance_fee_rate: u64,
     /// Gross pre-performance-fee price in asset units per 10^decimals shares.
@@ -87,7 +98,8 @@ public fun collector(addr: address, pct: u64): Collector {
 
 /// Construct initial rates, watermark timing and fee recipient lists.
 /// A list may be empty until its first update; a nonempty list must total 1,000,000.
-/// Aborts for any rate above 100% or a watermark window above 365 days.
+/// Aborts for any rate above 100%, a watermark window above 365 days, or a performance rate
+/// above zero with no performance-fee recipients.
 public fun new_params(
     management_fee_bps: u64,
     performance_fee_rate: u64,
@@ -102,6 +114,7 @@ public fun new_params(
     assert!(watermark_window_ms <= MAX_WATERMARK_WINDOW_MS, EWatermarkWindowTooLong);
     if (!fee_collectors.is_empty()) validate_collectors(&fee_collectors);
     if (!performance_fee_recipients.is_empty()) validate_collectors(&performance_fee_recipients);
+    assert_performance_fee_payable(performance_fee_rate, &performance_fee_recipients);
     FeeParams {
         management_fee_bps,
         performance_fee_rate,
@@ -125,6 +138,7 @@ public(package) fun new_state(params: FeeParams, initial_price: u128, now_ms: u6
     FeeState {
         management_fee_bps,
         fees_timestamp_ms: now_ms,
+        management_fee_remainder: 0,
         performance_fee_rate,
         high_watermark: initial_price,
         watermark_updated_ms: now_ms,
@@ -137,7 +151,7 @@ public(package) fun new_state(params: FeeParams, initial_price: u128, now_ms: u6
 
 /// Validate a replacement recipient list: nonempty, with percentages totalling 1,000,000.
 /// Addresses and individual percentages are checked when each Collector is constructed.
-public fun validate_collectors(collectors: &vector<Collector>) {
+public(package) fun validate_collectors(collectors: &vector<Collector>) {
     assert!(!collectors.is_empty(), ENoCollectors);
     let mut total = 0u64;
     collectors.do_ref!(|collector| total = total + collector.pct);
@@ -161,11 +175,16 @@ public fun pct(collector: &Collector): u64 {
     collector.pct
 }
 
+/// Return whether any recipient in the list has this address.
+public(package) fun contains_address(collectors: &vector<Collector>, addr: address): bool {
+    collectors.any!(|collector| collector.addr == addr)
+}
+
 // === Calculations ===
 
 /// Calculate annualized NAV * rate * elapsed / (10,000 * 365 days), rounded down.
 /// Aborts if the asset fee does not fit u64.
-public fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64 {
+public(package) fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64 {
     let annual = mul(total_assets, rate_bps as u128);
     narrow(mul(annual, elapsed_ms as u128) / (MS_PER_YEAR * (BPS_DENOMINATOR as u128)))
 }
@@ -173,7 +192,7 @@ public fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u
 /// Calculate a fee on gains above the gross watermark; the rate is in millionths.
 /// Returns zero when total assets do not exceed the watermark value of the supply.
 /// Aborts if the asset fee does not fit u64.
-public fun performance_fee(
+public(package) fun performance_fee(
     total_assets: u128,
     total_supply: u64,
     high_watermark: u128,
@@ -188,41 +207,65 @@ public fun performance_fee(
 
 /// Calculate gross assets * basis points / 10,000, rounded up.
 /// Aborts if the asset fee does not fit u64.
-public fun instant_redemption_fee(gross_assets: u64, rate_bps: u64): u64 {
+public(package) fun instant_redemption_fee(gross_assets: u64, rate_bps: u64): u64 {
     let product = (gross_assets as u128) * (rate_bps as u128);
     narrow(product.div_ceil(BPS_DENOMINATOR as u128))
 }
 
 /// Return rounded-down payouts in collector order; leave dust in the collectable pool.
-public fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
+public(package) fun split_fee(amount: u64, collectors: &vector<Collector>): vector<u64> {
     collectors.map_ref!(|collector| amount.mul_div(collector.pct, RATE_DENOMINATOR))
+}
+
+/// Split a performance fee like split_fee; the remainder stays with the vault's holders.
+/// A fee of zero pays no one. Aborts if a fee leaves any recipient's payout at zero.
+public(package) fun split_performance_fee(
+    amount: u64,
+    recipients: &vector<Collector>,
+): vector<u64> {
+    let payouts = split_fee(amount, recipients);
+    assert!(amount == 0 || payouts.all!(|payout| *payout > 0), EFeeShareTooLow);
+    payouts
 }
 
 // === State changes ===
 
 /// Return accrued fees and advance the accrual timestamp; the caller updates the pool.
+/// The elapsed time is charged on `total_assets` at the current rate. What that leaves
+/// below one unit is kept as an amount and added to the next charge, so charging often
+/// loses nothing to rounding, and time already charged is never priced again on assets
+/// that arrive later.
+/// The fee is at most the assets it is charged on: a pool larger than the vault's assets
+/// could never be collected, however long the gap since the last charge.
 public(package) fun accrue_management_fee(
     state: &mut FeeState,
     total_assets: u128,
     now_ms: u64,
 ): u64 {
     let elapsed_ms = now_ms - state.fees_timestamp_ms;
-    let fee = management_fee(total_assets, state.management_fee_bps, elapsed_ms);
     state.fees_timestamp_ms = now_ms;
-    fee
+    let unit = MS_PER_YEAR * (BPS_DENOMINATOR as u128);
+    let accrued = mul(mul(total_assets, state.management_fee_bps as u128), elapsed_ms as u128)
+        .checked_add(state.management_fee_remainder)
+        .destroy_or!(abort EFeeOverflow);
+    let fee = accrued / unit;
+    if (fee >= total_assets) {
+        state.management_fee_remainder = 0;
+        return narrow(total_assets)
+    };
+    state.management_fee_remainder = accrued % unit;
+    narrow(fee)
 }
 
 /// Calculate performance fees and advance the watermark to the gross pre-fee price.
 /// The price is derived here from the totals the gain is measured on, so the two cannot disagree.
-/// With no shares outstanding there is no holder whose gain to charge: what the last holder
-/// left behind is priced above par by the offset alone and would otherwise count as gain.
+/// With no shares outstanding there is no holder whose gain to charge.
 /// Aborts before the watermark window elapses, with no shares outstanding, without a price
 /// above the watermark, or where share_math::share_price aborts.
 public(package) fun crystallize_performance_fee(
     state: &mut FeeState,
     total_assets: u128,
     total_supply: u64,
-    share_offset: u64,
     decimals: u8,
     now_ms: u64,
 ): u64 {
@@ -231,7 +274,7 @@ public(package) fun crystallize_performance_fee(
         EWatermarkWindowNotElapsed,
     );
     assert!(total_supply > 0, ENoSharesOutstanding);
-    let share_price = share_math::share_price(total_assets, total_supply, share_offset, decimals);
+    let share_price = share_math::share_price(total_assets, total_supply, decimals);
     assert!(share_price > state.high_watermark, ENoGainAboveWatermark);
     let fee = performance_fee(
         total_assets,
@@ -245,29 +288,51 @@ public(package) fun crystallize_performance_fee(
     fee
 }
 
+/// Start the watermark again from `par` for a vault that has no shares outstanding.
+/// The time of the last crystallization is left as it is.
+public(package) fun reset_high_watermark(state: &mut FeeState, par: u128) {
+    state.high_watermark = par;
+}
+
 public(package) fun set_management_fee_bps(state: &mut FeeState, value: u64) {
     assert_management_fee_bps(value);
     state.management_fee_bps = value;
 }
 
-public(package) fun set_performance_fee_rate(state: &mut FeeState, value: u64) {
+/// Returns whether the rate changed. Aborts for a rate above zero while no recipient is set.
+public(package) fun set_performance_fee_rate(state: &mut FeeState, value: u64): bool {
     assert_performance_fee_rate(value);
+    assert_performance_fee_payable(value, &state.performance_fee_recipients);
+    let changed = state.performance_fee_rate != value;
     state.performance_fee_rate = value;
+    changed
 }
 
-public(package) fun set_instant_redemption_fee_bps(state: &mut FeeState, value: u64) {
+/// Returns whether the rate changed.
+public(package) fun set_instant_redemption_fee_bps(state: &mut FeeState, value: u64): bool {
     assert_instant_redemption_fee_bps(value);
+    let changed = state.instant_redemption_fee_bps != value;
     state.instant_redemption_fee_bps = value;
+    changed
 }
 
-public(package) fun set_fee_collectors(state: &mut FeeState, value: vector<Collector>) {
+/// Returns whether the list changed.
+public(package) fun set_fee_collectors(state: &mut FeeState, value: vector<Collector>): bool {
     validate_collectors(&value);
+    let changed = state.fee_collectors != value;
     state.fee_collectors = value;
+    changed
 }
 
-public(package) fun set_performance_fee_recipients(state: &mut FeeState, value: vector<Collector>) {
+/// Returns whether the list changed.
+public(package) fun set_performance_fee_recipients(
+    state: &mut FeeState,
+    value: vector<Collector>,
+): bool {
     validate_collectors(&value);
+    let changed = state.performance_fee_recipients != value;
     state.performance_fee_recipients = value;
+    changed
 }
 
 // === Reads ===
@@ -278,6 +343,10 @@ public fun management_fee_bps(state: &FeeState): u64 {
 
 public fun fees_timestamp_ms(state: &FeeState): u64 {
     state.fees_timestamp_ms
+}
+
+public fun management_fee_remainder(state: &FeeState): u128 {
+    state.management_fee_remainder
 }
 
 public fun performance_fee_rate(state: &FeeState): u64 {
@@ -313,6 +382,11 @@ public fun performance_fee_recipients(state: &FeeState): &vector<Collector> {
 /// A performance fee above 100% would pay out more than the gain.
 fun assert_performance_fee_rate(rate: u64) {
     assert!(rate <= RATE_DENOMINATOR, ERateAboveFull);
+}
+
+/// A rate above zero with no recipient would let anyone crystallize a fee that pays no one.
+fun assert_performance_fee_payable(rate: u64, recipients: &vector<Collector>) {
+    assert!(rate == 0 || !recipients.is_empty(), ENoPerformanceFeeRecipients);
 }
 
 /// An instant-redemption fee above 100% would exceed the gross amount redeemed.

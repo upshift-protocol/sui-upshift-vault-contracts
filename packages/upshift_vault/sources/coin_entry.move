@@ -7,119 +7,156 @@ use upshift_vault::{
     auth::Auth,
     registry::Registry,
     roles::VaultCreatorRole,
-    vault::Vault,
+    vault::{Self, Vault},
     vault_params::VaultParams,
     withdrawal::WithdrawalRequest
 };
 
+use fun create_vault as Registry.create_vault;
+use fun deposit_checked as Vault.deposit_checked;
+use fun redeem_checked as Vault.redeem_checked;
+use fun share_vault as Vault.share_vault;
+use fun vault::new_coin as Registry.new_coin_vault;
+
 /// Create a Coin vault; share the returned object in the same PTB.
 /// Pending: creation authority and activation prerequisites.
-public fun create_vault<Asset, Share>(
-    _registry: &mut Registry,
-    _treasury_cap: TreasuryCap<Share>,
-    _metadata_cap: MetadataCap<Share>,
-    _asset_currency: &Currency<Asset>,
-    _share_currency: &Currency<Share>,
-    _auth: &Auth<Registry, VaultCreatorRole>,
-    _params: VaultParams,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+public fun create_vault<Asset, Share: key>(
+    registry: &mut Registry,
+    treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): Vault<Asset, Share> {
-    abort
+    registry.new_coin_vault(
+        treasury_cap,
+        metadata_cap,
+        asset_currency,
+        share_currency,
+        auth,
+        params,
+        clock,
+        ctx,
+    )
 }
 
 /// Share a newly created Coin vault in the creation PTB.
-/// Aborts for PAS mode; both capability fields must already be attached.
-public fun share_vault<Asset, Share>(_vault: Vault<Asset, Share>) {
-    abort
+/// Aborts for a retired version, so later code decides what an unshared vault must satisfy.
+public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>, registry: &Registry) {
+    registry.assert_valid_version();
+    vault.share();
 }
 
 /// Create and share a Coin vault atomically; return its object ID.
 /// Pending: creation authority and activation prerequisites.
-public fun create_vault_and_share<Asset, Share>(
-    _registry: &mut Registry,
-    _treasury_cap: TreasuryCap<Share>,
-    _metadata_cap: MetadataCap<Share>,
-    _asset_currency: &Currency<Asset>,
-    _share_currency: &Currency<Share>,
-    _auth: &Auth<Registry, VaultCreatorRole>,
-    _params: VaultParams,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+public fun create_vault_and_share<Asset, Share: key>(
+    registry: &mut Registry,
+    treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
 ): ID {
-    abort
+    let vault = registry.create_vault(
+        treasury_cap,
+        metadata_cap,
+        asset_currency,
+        share_currency,
+        auth,
+        params,
+        clock,
+        ctx,
+    );
+    let vault_id = object::id(&vault);
+    vault.share_vault(registry);
+    vault_id
 }
 
 /// Deposit assets and return shares for PTB composition.
-/// Aborts if paused or outside the minimum, transaction or vault deposit limits.
+/// Aborts if paused or outside the minimum, the per-call maximum or the vault's deposit cap.
 public fun deposit<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _payment: Coin<Asset>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    ctx: &mut TxContext,
 ): Coin<Share> {
-    abort
+    vault.deposit_checked(registry, payment, 0, ctx)
 }
 
 /// Burn shares for a net asset Coin; only available without an attached queue.
 /// Aborts if paused, above the gross withdrawal cap or short of idle liquidity.
 public fun redeem<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Coin<Share>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    ctx: &mut TxContext,
 ): Coin<Asset> {
-    abort
+    vault.redeem_checked(registry, shares, 0, ctx)
 }
 
 /// Deposit with the same limits as deposit; aborts below min_shares_out.
 public fun deposit_checked<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _payment: Coin<Asset>,
-    _min_shares_out: u64,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    min_shares_out: u64,
+    ctx: &mut TxContext,
 ): Coin<Share> {
-    abort
+    // A Coin deposit is paid by the sender and returns its shares to the same PTB.
+    vault
+        .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
+        .into_coin(ctx)
 }
 
 /// Redeem with the same limits as redeem; aborts below min_assets_out after fees.
 public fun redeem_checked<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Coin<Share>,
-    _min_assets_out: u64,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    min_assets_out: u64,
+    ctx: &mut TxContext,
 ): Coin<Asset> {
-    abort
+    vault
+        .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
+        .into_coin(ctx)
 }
 
 /// Escrow shares without burning; share the derived request in the same PTB.
 /// Aborts if paused, no queue is attached or the current gross cap is exceeded.
 public fun request_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _shares: Coin<Share>,
-    _request_id: u64,
-    _payout: address,
-    _finalizer: Option<address>,
-    _clock: &Clock,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    clock: &Clock,
+    ctx: &TxContext,
 ): WithdrawalRequest<Share> {
-    abort
+    vault.request_withdrawal(
+        registry,
+        shares.into_balance(),
+        ctx.sender(),
+        request_id,
+        payout,
+        finalizer,
+        clock,
+    )
 }
 
 /// Cancel a request and return its escrowed share Coin to the sender.
 /// Aborts unless the sender owns the request; cancellation remains available while paused.
 public fun cancel_withdrawal<Asset, Share>(
-    _vault: &mut Vault<Asset, Share>,
-    _registry: &Registry,
-    _request: WithdrawalRequest<Share>,
-    _ctx: &mut TxContext,
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    ctx: &mut TxContext,
 ): Coin<Share> {
-    abort
+    vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
 }

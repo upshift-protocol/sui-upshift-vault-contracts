@@ -3,12 +3,12 @@
 /// Intended Scope and Role combinations:
 /// ├── Share: the vault's unique share type
 /// │   ├── OwnerRole: vault configuration and administration
-/// │   └── OperatorRole: capital movements and deployed-AUM reporting
+/// │   └── OperatorRole: capital movements, deployed-AUM reporting and request expedition
 /// └── Registry: protocol scope
 ///     ├── ProtocolAdminRole: protocol role management
 ///     └── VaultCreatorRole: vault creation
 ///
-/// Issuance flow (the Vault issuer remains an interface stub):
+/// Issuance flow:
 ///   issuer: version check + object's Roles + ctx.sender()
 ///     -> auth::new<Scope, Role>: membership check
 ///     -> Auth<Scope, Role>(sender)

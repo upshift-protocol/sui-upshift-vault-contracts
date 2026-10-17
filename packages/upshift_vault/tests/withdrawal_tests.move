@@ -5,6 +5,8 @@ use std::{u64, unit_test::assert_eq};
 use sui::{balance, clock::{Self, Clock}, derived_object, test_scenario as ts};
 use upshift_vault::withdrawal::{Self, WithdrawalRequest};
 
+use fun withdrawal::derive_address as ID.derive_withdrawal_address;
+
 const OWNER: address = @0xA;
 const PAYOUT: address = @0xB;
 const FINALIZER: address = @0xC;
@@ -101,17 +103,17 @@ fun request_address_is_derived_from_vault_owner_and_request_id() {
     let second = new_request(&mut vault_uid, OWNER, 8, 0, 0, &clock);
     // Another owner may use the same numeric ID.
     let other = new_request(&mut vault_uid, PAYOUT, 7, 0, 0, &clock);
-    assert_eq!(object::id_address(&first), withdrawal::derive_address(vault_id, OWNER, 7));
-    assert_eq!(object::id_address(&second), withdrawal::derive_address(vault_id, OWNER, 8));
-    assert_eq!(object::id_address(&other), withdrawal::derive_address(vault_id, PAYOUT, 7));
+    assert_eq!(object::id_address(&first), vault_id.derive_withdrawal_address(OWNER, 7));
+    assert_eq!(object::id_address(&second), vault_id.derive_withdrawal_address(OWNER, 8));
+    assert_eq!(object::id_address(&other), vault_id.derive_withdrawal_address(PAYOUT, 7));
     assert!(object::id(&first) != object::id(&second));
     assert!(object::id(&first) != object::id(&other));
 
     // The same key under another vault derives another address.
-    let other_vault_id = object::id_from_address(@0xFA11);
+    let other_vault_id = @0xFA11.to_id();
     assert!(
-        withdrawal::derive_address(other_vault_id, OWNER, 7)
-            != withdrawal::derive_address(vault_id, OWNER, 7),
+        other_vault_id.derive_withdrawal_address(OWNER, 7)
+            != vault_id.derive_withdrawal_address(OWNER, 7),
     );
     destroy_request(first);
     destroy_request(second);
@@ -186,6 +188,43 @@ fun timing_at_the_u64_limit_is_accepted() {
     let (mut vault_uid, clock) = setup(1_000);
     let request = new_request(&mut vault_uid, OWNER, 7, 300, u64::max_value!() - 1_300, &clock);
     assert_eq!(request.expires_at_ms(), option::some(u64::max_value!()));
+    destroy_request(request);
+    teardown(vault_uid, clock);
+}
+
+#[test]
+fun expedition_moves_eligibility_to_now_and_returns_the_previous_time() {
+    let (mut vault_uid, clock) = setup(1_000);
+    let mut request = new_request(&mut vault_uid, OWNER, 1, 300, 2_000, &clock);
+    assert_eq!(request.expedite(1_100), option::some(1_300));
+    assert_eq!(request.eligible_at_ms(), 1_100);
+    // Expiry and the request time are as stamped at creation.
+    assert_eq!(request.expires_at_ms(), option::some(3_300));
+    assert_eq!(request.requested_at_ms(), 1_000);
+    destroy_request(request);
+    teardown(vault_uid, clock);
+}
+
+#[test]
+fun expedition_at_or_after_eligibility_changes_nothing() {
+    let (mut vault_uid, clock) = setup(1_000);
+    let mut request = new_request(&mut vault_uid, OWNER, 1, 300, 2_000, &clock);
+    assert_eq!(request.expedite(1_300), option::none());
+    assert_eq!(request.expedite(5_000), option::none());
+    assert_eq!(request.eligible_at_ms(), 1_300);
+    destroy_request(request);
+    teardown(vault_uid, clock);
+}
+
+#[test]
+fun repeated_expedition_only_moves_eligibility_earlier() {
+    let (mut vault_uid, clock) = setup(1_000);
+    let mut request = new_request(&mut vault_uid, OWNER, 1, 300, 2_000, &clock);
+    assert_eq!(request.expedite(1_200), option::some(1_300));
+    assert_eq!(request.expedite(1_250), option::none());
+    assert_eq!(request.eligible_at_ms(), 1_200);
+    assert_eq!(request.expedite(1_100), option::some(1_200));
+    assert_eq!(request.eligible_at_ms(), 1_100);
     destroy_request(request);
     teardown(vault_uid, clock);
 }

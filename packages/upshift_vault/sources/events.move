@@ -1,7 +1,6 @@
 /// Defines vault and protocol events for indexing and reconciliation.
 /// Money events carry post-operation NAV and minted supply, including queued shares.
 /// Amounts use asset/share base units; request_id is the request object ID.
-#[allow(unused_field, unused_type_parameter)]
 module upshift_vault::events;
 
 use std::{string::String, type_name::TypeName};
@@ -32,6 +31,8 @@ public struct Redeemed<phantom Asset, phantom Share> has copy, drop {
 public struct WithdrawalRequested<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     request_id: ID,
+    /// Owner-selected numeric ID; with the owner, it derives the request object ID.
+    owner_request_id: u64,
     owner: address,
     payout: address,
     finalizer: Option<address>,
@@ -51,6 +52,15 @@ public struct WithdrawalFinalized<phantom Asset, phantom Share> has copy, drop {
     assets: u64,
     total_assets: u128,
     total_supply: u64,
+}
+
+public struct WithdrawalExpedited<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    /// Eligibility time the request had before it was brought forward.
+    previous_eligible_at_ms: u64,
+    eligible_at_ms: u64,
 }
 
 public struct WithdrawalCancelled<phantom Asset, phantom Share> has copy, drop {
@@ -73,7 +83,6 @@ public struct OperatorWithdrew<phantom Asset, phantom Share> has copy, drop {
 
 public struct OperatorDeposited<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
-    subaccount: address,
     assets: u64,
     deployed_aum: u64,
     total_assets: u128,
@@ -96,13 +105,22 @@ public struct ManagementFeeCharged<phantom Asset, phantom Share> has copy, drop 
     total_supply: u64,
 }
 
+/// Emitted by charge_performance_fees, with the totals after the fee.
 public struct PerformanceFeeCharged<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
+    /// Amount paid to the recipients; the remainder of the split stays with the holders.
     fee: u64,
     high_watermark: u128,
     charged_at_ms: u64,
     total_assets: u128,
     total_supply: u64,
+}
+
+/// A deposit into a vault with no shares outstanding put the high watermark back at par.
+public struct HighWatermarkReset<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    previous_high_watermark: u128,
+    high_watermark: u128,
 }
 
 public struct FeesCollected<phantom Asset, phantom Share> has copy, drop {
@@ -124,12 +142,6 @@ public struct Paused<phantom Asset, phantom Share> has copy, drop {
 
 public struct Unpaused<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
-}
-
-public struct AllowListUpdated<phantom Asset, phantom Share> has copy, drop {
-    vault_id: ID,
-    addr: address,
-    allowed: bool,
 }
 
 public struct SubaccountRegistered<phantom Asset, phantom Share> has copy, drop {
@@ -163,31 +175,37 @@ public struct QueueAttached<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
-public struct QueueReleased<phantom Asset, phantom Share> has copy, drop {
+public struct QueueDetached<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
 public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     owner: address,
-    is_pas: bool,
-    share_offset: u64,
 }
 
 public struct ChangeScheduled<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     action: String,
+    /// Scheduled value, in the unit of the setting that `action` names.
+    value: u64,
     ready_at_ms: u64,
+    /// The change can be executed from `ready_at_ms` until just before this time.
+    expires_at_ms: u64,
 }
 
 public struct ChangeExecuted<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     action: String,
+    previous: u64,
+    value: u64,
 }
 
 public struct ChangeCancelled<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     action: String,
+    /// Scheduled value that was removed without being applied.
+    value: u64,
 }
 
 public struct RoleGranted has copy, drop {
@@ -209,218 +227,324 @@ public struct MinVersionRaised has copy, drop {
 }
 
 public(package) fun emit_deposited<Asset, Share>(
-    _vault_id: ID,
-    _payer: address,
-    _receiver: address,
-    _assets: u64,
-    _shares: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    payer: address,
+    receiver: address,
+    assets: u64,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(Deposited<Asset, Share> {
+        vault_id,
+        payer,
+        receiver,
+        assets,
+        shares,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_redeemed<Asset, Share>(
-    _vault_id: ID,
-    _holder: address,
-    _recipient: address,
-    _shares: u64,
-    _gross_assets: u64,
-    _net_assets: u64,
-    _fee: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    holder: address,
+    recipient: address,
+    shares: u64,
+    gross_assets: u64,
+    net_assets: u64,
+    fee: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(Redeemed<Asset, Share> {
+        vault_id,
+        holder,
+        recipient,
+        shares,
+        gross_assets,
+        net_assets,
+        fee,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_withdrawal_requested<Asset, Share>(
-    _vault_id: ID,
-    _request_id: ID,
-    _owner: address,
-    _payout: address,
-    _finalizer: Option<address>,
-    _shares: u64,
-    _eligible_at_ms: u64,
-    _expires_at_ms: Option<u64>,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    request_id: ID,
+    owner_request_id: u64,
+    owner: address,
+    payout: address,
+    finalizer: Option<address>,
+    shares: u64,
+    eligible_at_ms: u64,
+    expires_at_ms: Option<u64>,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(WithdrawalRequested<Asset, Share> {
+        vault_id,
+        request_id,
+        owner_request_id,
+        owner,
+        payout,
+        finalizer,
+        shares,
+        eligible_at_ms,
+        expires_at_ms,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_withdrawal_finalized<Asset, Share>(
-    _vault_id: ID,
-    _request_id: ID,
-    _owner: address,
-    _payout: address,
-    _shares: u64,
-    _assets: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    payout: address,
+    shares: u64,
+    assets: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(WithdrawalFinalized<Asset, Share> {
+        vault_id,
+        request_id,
+        owner,
+        payout,
+        shares,
+        assets,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_withdrawal_cancelled<Asset, Share>(
-    _vault_id: ID,
-    _request_id: ID,
-    _owner: address,
-    _shares: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(WithdrawalCancelled<Asset, Share> {
+        vault_id,
+        request_id,
+        owner,
+        shares,
+        total_assets,
+        total_supply,
+    });
+}
+
+public(package) fun emit_withdrawal_expedited<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    previous_eligible_at_ms: u64,
+    eligible_at_ms: u64,
+) {
+    event::emit(WithdrawalExpedited<Asset, Share> {
+        vault_id,
+        request_id,
+        owner,
+        previous_eligible_at_ms,
+        eligible_at_ms,
+    });
 }
 
 public(package) fun emit_operator_withdrew<Asset, Share>(
-    _vault_id: ID,
-    _subaccount: address,
-    _assets: u64,
-    _deployed_aum: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(OperatorWithdrew<Asset, Share> {
+        vault_id,
+        subaccount,
+        assets,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_operator_deposited<Asset, Share>(
-    _vault_id: ID,
-    _subaccount: address,
-    _assets: u64,
-    _deployed_aum: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    assets: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(OperatorDeposited<Asset, Share> {
+        vault_id,
+        assets,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_aum_updated<Asset, Share>(
-    _vault_id: ID,
-    _previous_deployed_aum: u64,
-    _new_deployed_aum: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    previous_deployed_aum: u64,
+    new_deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(AumUpdated<Asset, Share> {
+        vault_id,
+        previous_deployed_aum,
+        new_deployed_aum,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_management_fee_charged<Asset, Share>(
-    _vault_id: ID,
-    _fee: u64,
-    _charged_at_ms: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    fee: u64,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(ManagementFeeCharged<Asset, Share> {
+        vault_id,
+        fee,
+        charged_at_ms,
+        total_assets,
+        total_supply,
+    });
 }
 
 public(package) fun emit_performance_fee_charged<Asset, Share>(
-    _vault_id: ID,
-    _fee: u64,
-    _high_watermark: u128,
-    _charged_at_ms: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    fee: u64,
+    high_watermark: u128,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(PerformanceFeeCharged<Asset, Share> {
+        vault_id,
+        fee,
+        high_watermark,
+        charged_at_ms,
+        total_assets,
+        total_supply,
+    });
+}
+
+public(package) fun emit_high_watermark_reset<Asset, Share>(
+    vault_id: ID,
+    previous_high_watermark: u128,
+    high_watermark: u128,
+) {
+    event::emit(HighWatermarkReset<Asset, Share> {
+        vault_id,
+        previous_high_watermark,
+        high_watermark,
+    });
 }
 
 public(package) fun emit_fees_collected<Asset, Share>(
-    _vault_id: ID,
-    _paid: u64,
-    _remaining: u64,
-    _total_assets: u128,
-    _total_supply: u64,
+    vault_id: ID,
+    paid: u64,
+    remaining: u64,
+    total_assets: u128,
+    total_supply: u64,
 ) {
-    abort
+    event::emit(FeesCollected<Asset, Share> {
+        vault_id,
+        paid,
+        remaining,
+        total_assets,
+        total_supply,
+    });
 }
 
-public(package) fun emit_config_updated<Asset, Share>(_vault_id: ID, _action: String) {
-    abort
+public(package) fun emit_config_updated<Asset, Share>(vault_id: ID, action: String) {
+    event::emit(ConfigUpdated<Asset, Share> { vault_id, action });
 }
 
-public(package) fun emit_paused<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_paused<Asset, Share>(vault_id: ID) {
+    event::emit(Paused<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_unpaused<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_unpaused<Asset, Share>(vault_id: ID) {
+    event::emit(Unpaused<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_allow_list_updated<Asset, Share>(
-    _vault_id: ID,
-    _addr: address,
-    _allowed: bool,
-) {
-    abort
+public(package) fun emit_subaccount_registered<Asset, Share>(vault_id: ID, subaccount: address) {
+    event::emit(SubaccountRegistered<Asset, Share> { vault_id, subaccount });
 }
 
-public(package) fun emit_subaccount_registered<Asset, Share>(_vault_id: ID, _subaccount: address) {
-    abort
-}
-
-public(package) fun emit_subaccount_deregistered<Asset, Share>(
-    _vault_id: ID,
-    _subaccount: address,
-) {
-    abort
+public(package) fun emit_subaccount_deregistered<Asset, Share>(vault_id: ID, subaccount: address) {
+    event::emit(SubaccountDeregistered<Asset, Share> { vault_id, subaccount });
 }
 
 public(package) fun emit_owner_nominated<Asset, Share>(
-    _vault_id: ID,
-    _nominee: address,
-    _expires_at_ms: u64,
+    vault_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
 ) {
-    abort
+    event::emit(OwnerNominated<Asset, Share> { vault_id, nominee, expires_at_ms });
 }
 
-public(package) fun emit_owner_nomination_cancelled<Asset, Share>(
-    _vault_id: ID,
-    _nominee: address,
-) {
-    abort
+public(package) fun emit_owner_nomination_cancelled<Asset, Share>(vault_id: ID, nominee: address) {
+    event::emit(OwnerNominationCancelled<Asset, Share> { vault_id, nominee });
 }
 
 public(package) fun emit_owner_accepted<Asset, Share>(
-    _vault_id: ID,
-    _previous_owner: address,
-    _new_owner: address,
+    vault_id: ID,
+    previous_owner: address,
+    new_owner: address,
 ) {
-    abort
+    event::emit(OwnerAccepted<Asset, Share> { vault_id, previous_owner, new_owner });
 }
 
-public(package) fun emit_queue_attached<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_queue_attached<Asset, Share>(vault_id: ID) {
+    event::emit(QueueAttached<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_queue_released<Asset, Share>(_vault_id: ID) {
-    abort
+public(package) fun emit_queue_detached<Asset, Share>(vault_id: ID) {
+    event::emit(QueueDetached<Asset, Share> { vault_id });
 }
 
-public(package) fun emit_vault_created<Asset, Share>(
-    _vault_id: ID,
-    _owner: address,
-    _is_pas: bool,
-    _share_offset: u64,
-) {
-    abort
+public(package) fun emit_vault_created<Asset, Share>(vault_id: ID, owner: address) {
+    event::emit(VaultCreated<Asset, Share> { vault_id, owner });
 }
 
 public(package) fun emit_change_scheduled<Asset, Share>(
-    _vault_id: ID,
-    _action: String,
-    _ready_at_ms: u64,
+    vault_id: ID,
+    action: String,
+    value: u64,
+    ready_at_ms: u64,
+    expires_at_ms: u64,
 ) {
-    abort
+    event::emit(ChangeScheduled<Asset, Share> {
+        vault_id,
+        action,
+        value,
+        ready_at_ms,
+        expires_at_ms,
+    });
 }
 
-public(package) fun emit_change_executed<Asset, Share>(_vault_id: ID, _action: String) {
-    abort
+public(package) fun emit_change_executed<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    previous: u64,
+    value: u64,
+) {
+    event::emit(ChangeExecuted<Asset, Share> { vault_id, action, previous, value });
 }
 
-public(package) fun emit_change_cancelled<Asset, Share>(_vault_id: ID, _action: String) {
-    abort
+public(package) fun emit_change_cancelled<Asset, Share>(vault_id: ID, action: String, value: u64) {
+    event::emit(ChangeCancelled<Asset, Share> { vault_id, action, value });
 }
 
 public(package) fun emit_role_granted(scope_id: ID, role: TypeName, addr: address) {
@@ -437,4 +561,312 @@ public(package) fun emit_min_version_raised(
     min_version: u64,
 ) {
     event::emit(MinVersionRaised { registry_id, previous_min_version, min_version });
+}
+
+#[test_only]
+public fun role_granted_for_testing(scope_id: ID, role: TypeName, addr: address): RoleGranted {
+    RoleGranted { scope_id, role, addr }
+}
+
+#[test_only]
+public fun role_revoked_for_testing(scope_id: ID, role: TypeName, addr: address): RoleRevoked {
+    RoleRevoked { scope_id, role, addr }
+}
+
+#[test_only]
+public fun owner_nominated_for_testing<Asset, Share>(
+    vault_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+): OwnerNominated<Asset, Share> {
+    OwnerNominated { vault_id, nominee, expires_at_ms }
+}
+
+#[test_only]
+public fun owner_nomination_cancelled_for_testing<Asset, Share>(
+    vault_id: ID,
+    nominee: address,
+): OwnerNominationCancelled<Asset, Share> {
+    OwnerNominationCancelled { vault_id, nominee }
+}
+
+#[test_only]
+public fun owner_accepted_for_testing<Asset, Share>(
+    vault_id: ID,
+    previous_owner: address,
+    new_owner: address,
+): OwnerAccepted<Asset, Share> {
+    OwnerAccepted { vault_id, previous_owner, new_owner }
+}
+
+#[test_only]
+public fun withdrawal_expedited_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    previous_eligible_at_ms: u64,
+    eligible_at_ms: u64,
+): WithdrawalExpedited<Asset, Share> {
+    WithdrawalExpedited { vault_id, request_id, owner, previous_eligible_at_ms, eligible_at_ms }
+}
+
+#[test_only]
+public fun vault_created_for_testing<Asset, Share>(
+    vault_id: ID,
+    owner: address,
+): VaultCreated<Asset, Share> {
+    VaultCreated { vault_id, owner }
+}
+
+#[test_only]
+public fun deposited_for_testing<Asset, Share>(
+    vault_id: ID,
+    payer: address,
+    receiver: address,
+    assets: u64,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
+): Deposited<Asset, Share> {
+    Deposited { vault_id, payer, receiver, assets, shares, total_assets, total_supply }
+}
+
+#[test_only]
+public fun redeemed_for_testing<Asset, Share>(
+    vault_id: ID,
+    holder: address,
+    recipient: address,
+    shares: u64,
+    gross_assets: u64,
+    net_assets: u64,
+    fee: u64,
+    total_assets: u128,
+    total_supply: u64,
+): Redeemed<Asset, Share> {
+    Redeemed {
+        vault_id,
+        holder,
+        recipient,
+        shares,
+        gross_assets,
+        net_assets,
+        fee,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun subaccount_registered_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+): SubaccountRegistered<Asset, Share> {
+    SubaccountRegistered { vault_id, subaccount }
+}
+
+#[test_only]
+public fun subaccount_deregistered_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+): SubaccountDeregistered<Asset, Share> {
+    SubaccountDeregistered { vault_id, subaccount }
+}
+
+#[test_only]
+public fun operator_withdrew_for_testing<Asset, Share>(
+    vault_id: ID,
+    subaccount: address,
+    assets: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+): OperatorWithdrew<Asset, Share> {
+    OperatorWithdrew {
+        vault_id,
+        subaccount,
+        assets,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun operator_deposited_for_testing<Asset, Share>(
+    vault_id: ID,
+    assets: u64,
+    deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+): OperatorDeposited<Asset, Share> {
+    OperatorDeposited {
+        vault_id,
+        assets,
+        deployed_aum,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun aum_updated_for_testing<Asset, Share>(
+    vault_id: ID,
+    previous_deployed_aum: u64,
+    new_deployed_aum: u64,
+    total_assets: u128,
+    total_supply: u64,
+): AumUpdated<Asset, Share> {
+    AumUpdated { vault_id, previous_deployed_aum, new_deployed_aum, total_assets, total_supply }
+}
+
+#[test_only]
+public fun management_fee_charged_for_testing<Asset, Share>(
+    vault_id: ID,
+    fee: u64,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
+): ManagementFeeCharged<Asset, Share> {
+    ManagementFeeCharged { vault_id, fee, charged_at_ms, total_assets, total_supply }
+}
+
+#[test_only]
+public fun high_watermark_reset_for_testing<Asset, Share>(
+    vault_id: ID,
+    previous_high_watermark: u128,
+    high_watermark: u128,
+): HighWatermarkReset<Asset, Share> {
+    HighWatermarkReset { vault_id, previous_high_watermark, high_watermark }
+}
+
+#[test_only]
+public fun performance_fee_charged_for_testing<Asset, Share>(
+    vault_id: ID,
+    fee: u64,
+    high_watermark: u128,
+    charged_at_ms: u64,
+    total_assets: u128,
+    total_supply: u64,
+): PerformanceFeeCharged<Asset, Share> {
+    PerformanceFeeCharged {
+        vault_id,
+        fee,
+        high_watermark,
+        charged_at_ms,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun fees_collected_for_testing<Asset, Share>(
+    vault_id: ID,
+    paid: u64,
+    remaining: u64,
+    total_assets: u128,
+    total_supply: u64,
+): FeesCollected<Asset, Share> {
+    FeesCollected { vault_id, paid, remaining, total_assets, total_supply }
+}
+
+#[test_only]
+public fun change_scheduled_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    value: u64,
+    ready_at_ms: u64,
+    expires_at_ms: u64,
+): ChangeScheduled<Asset, Share> {
+    ChangeScheduled { vault_id, action, value, ready_at_ms, expires_at_ms }
+}
+
+#[test_only]
+public fun change_executed_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    previous: u64,
+    value: u64,
+): ChangeExecuted<Asset, Share> {
+    ChangeExecuted { vault_id, action, previous, value }
+}
+
+#[test_only]
+public fun change_cancelled_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+    value: u64,
+): ChangeCancelled<Asset, Share> {
+    ChangeCancelled { vault_id, action, value }
+}
+
+#[test_only]
+public fun config_updated_for_testing<Asset, Share>(
+    vault_id: ID,
+    action: String,
+): ConfigUpdated<Asset, Share> {
+    ConfigUpdated { vault_id, action }
+}
+
+#[test_only]
+public fun withdrawal_requested_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner_request_id: u64,
+    owner: address,
+    payout: address,
+    finalizer: Option<address>,
+    shares: u64,
+    eligible_at_ms: u64,
+    expires_at_ms: Option<u64>,
+    total_assets: u128,
+    total_supply: u64,
+): WithdrawalRequested<Asset, Share> {
+    WithdrawalRequested {
+        vault_id,
+        request_id,
+        owner_request_id,
+        owner,
+        payout,
+        finalizer,
+        shares,
+        eligible_at_ms,
+        expires_at_ms,
+        total_assets,
+        total_supply,
+    }
+}
+
+#[test_only]
+public fun withdrawal_cancelled_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    shares: u64,
+    total_assets: u128,
+    total_supply: u64,
+): WithdrawalCancelled<Asset, Share> {
+    WithdrawalCancelled { vault_id, request_id, owner, shares, total_assets, total_supply }
+}
+
+#[test_only]
+public fun withdrawal_finalized_for_testing<Asset, Share>(
+    vault_id: ID,
+    request_id: ID,
+    owner: address,
+    payout: address,
+    shares: u64,
+    assets: u64,
+    total_assets: u128,
+    total_supply: u64,
+): WithdrawalFinalized<Asset, Share> {
+    WithdrawalFinalized {
+        vault_id,
+        request_id,
+        owner,
+        payout,
+        shares,
+        assets,
+        total_assets,
+        total_supply,
+    }
 }

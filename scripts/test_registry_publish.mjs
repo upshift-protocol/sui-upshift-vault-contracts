@@ -3,37 +3,13 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ROOT, copyPackage, created, withLocalNetwork } from "./lib/sui_localnet.mjs";
+import {
+  ROOT, copyPackage, created, emitted, otherAddress, publishedPackage, withLocalNetwork,
+} from "./lib/sui_localnet.mjs";
 
 const GAS_BUDGET = "500000000";
 
-function packageId(transaction) {
-  const matches = transaction.objectChanges.filter(
-    (change) => change.type === "published" && change.modules.includes("registry"),
-  );
-  assert.equal(matches.length, 1, JSON.stringify(matches));
-  return matches[0].packageId;
-}
-
-function emitted(transaction, packageAddress, name) {
-  return (transaction.events ?? [])
-    .filter((event) => event.type === `${packageAddress}::events::${name}`)
-    .map((event) => event.parsedJson);
-}
-
-async function upgradeCapId(client, transaction, packageAddress) {
-  const caps = transaction.objectChanges.filter(
-    (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
-  );
-  const matching = [];
-  for (const cap of caps) {
-    if ((await client("object", cap.objectId)).content.package === packageAddress) {
-      matching.push(cap.objectId);
-    }
-  }
-  assert.equal(matching.length, 1, JSON.stringify(matching));
-  return matching[0];
-}
+const packageId = (transaction) => publishedPackage(transaction, "registry");
 
 async function verifyRegistry({ client, reject, temporary }) {
   const packagePath = join(temporary, "core");
@@ -43,13 +19,15 @@ async function verifyRegistry({ client, reject, temporary }) {
     "--build-env", "testnet", "--pubfile-path", join(temporary, "published.toml"),
     "--gas-budget", GAS_BUDGET, "--skip-dependency-verification",
   ];
-  const published = await client("test-publish", packagePath, "--publish-unpublished-deps", ...publishOptions);
+  const published = await client("test-publish", packagePath, ...publishOptions);
   const original = packageId(published);
   const sender = published.transaction.data.sender;
   const registry = created(published, `${original}::registry::Registry`);
   const registryId = registry.objectId;
   assert("Shared" in registry.owner);
-  const capId = await upgradeCapId(client, published, original);
+  // The core package depends on the framework alone, so the publish creates one UpgradeCap.
+  const capId = created(published, "0x2::package::UpgradeCap").objectId;
+  assert.equal((await client("object", capId)).content.package, original);
   const fields = (await client("object", registryId)).content;
   assert.equal(BigInt(fields.protocol_admin_count), 1n);
   assert.equal(fields.roles.owner, null);
@@ -128,9 +106,7 @@ async function verifyRegistry({ client, reject, temporary }) {
   assert.equal(await minVersion(), 1n);
 
   // Any address can retire the original through the later package.
-  const known = JSON.stringify(await client("addresses")).match(/0x[0-9a-f]{64}/g) ?? [];
-  const outsider = known.find((address) => address !== sender);
-  assert(outsider, "Genesis keystore has no second address");
+  const outsider = await otherAddress(client, sender);
   await rejectCall("auth::ENotAuthorized", "auth", { target: latest, typeArgs: [adminType], from: outsider });
   const retired = await call("retire_older_versions", { target: latest, from: outsider });
   assert.equal(retired.transaction.data.sender, outsider);
