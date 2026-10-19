@@ -43,13 +43,15 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      # Keyed on this file, which holds the versions and how the tools are built: changing
+      # either builds them again.
       - id: cache
         uses: actions/cache/restore@v6
         with:
           path: |
             ~/.sui-prover
             ~/.move
-          key: sui-prover-${{ runner.os }}-${{ runner.arch }}-${{ env.PROVER_REV }}-${{ env.SUI_FRAMEWORK_REV }}-${{ env.BOOGIE_REV }}-${{ env.RUST_TOOLCHAIN }}-${{ env.Z3_VERSION }}
+          key: sui-prover-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/prover.yml') }}
       - run: |
           echo "$HOME/.sui-prover/bin" >> "$GITHUB_PATH"
           echo "BOOGIE_EXE=$HOME/.sui-prover/boogie/BoogieDriver" >> "$GITHUB_ENV"
@@ -101,4 +103,8 @@ jobs:
             ~/.sui-prover
             ~/.move
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - run: sui-prover --path specs --ci --skip-fetch-latest-git-deps
+      # The prover clones any library missing from ~/.move at its branch head. Forbidding
+      # https makes that fail the run instead of dropping the pin unnoticed.
+      - env:
+          GIT_ALLOW_PROTOCOL: file
+        run: sui-prover --path specs --ci --skip-fetch-latest-git-deps
