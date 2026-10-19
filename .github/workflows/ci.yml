@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every Sui job uses the Sui CLI the runbooks are verified with.
+jobs:
+  move:
+    name: Move ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    container: mysten/sui-tools:testnet-v1.81.1@sha256:5336a71e37812bd6609a73a07bb99c267b3861c7670b7c49e20a6c9e5d5f1de6
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [upshift_vault, upshift_share_template]
+    defaults:
+      run:
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sui move build --build-env testnet --warnings-are-errors
+      - run: sui move test --build-env testnet --warnings-are-errors
+
+  # The image's CLI is built without the tracing feature that --coverage needs, so this job
+  # takes the same version from the release archive. No threshold fails the job.
+  coverage:
+    name: Coverage ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    env:
+      SUI_VERSION: 1.81.1
+      SUI_SHA256: d921910fdedf5ae2bc3f08a7236c57819a457ce53a8cc60c85f3653c7831b5d4
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [upshift_vault, upshift_share_template]
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.sui-cli
+          key: sui-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.SUI_VERSION }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          archive="$RUNNER_TEMP/sui.tgz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/MystenLabs/sui/releases/download/testnet-v$SUI_VERSION/sui-testnet-v$SUI_VERSION-ubuntu-x86_64.tgz"
+          echo "$SUI_SHA256  $archive" | sha256sum --check
+          mkdir -p ~/.sui-cli
+          # The archive also holds several gigabytes of other binaries.
+          tar -xzf "$archive" -C ~/.sui-cli ./sui
+          rm "$archive"
+      - run: echo "$HOME/.sui-cli" >> "$GITHUB_PATH"
+      - run: sui move test --build-env testnet --coverage
+      - run: |
+          { echo '```'; sui move coverage summary --build-env testnet; echo '```'; } |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Each branch of a stack can hold a different set of scripts.
+  list-scripts:
+    name: List scripts
+    runs-on: ubuntu-latest
+    outputs:
+      scripts: ${{ steps.list.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          shopt -s nullglob
+          echo "scripts=$(jq -nc '$ARGS.positional' --args scripts/*.mjs)" >> "$GITHUB_OUTPUT"
+
+  script:
+    name: ${{ matrix.script }}
+    needs: list-scripts
+    if: needs.list-scripts.outputs.scripts != '[]'
+    runs-on: ubuntu-latest
+    container: mysten/sui-tools:testnet-v1.81.1@sha256:5336a71e37812bd6609a73a07bb99c267b3861c7670b7c49e20a6c9e5d5f1de6
+    timeout-minutes: 20
+    # The jq the runbooks were verified with.
+    env:
+      JQ_VERSION: 1.8.2
+      JQ_SHA256: b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f
+    strategy:
+      fail-fast: false
+      matrix:
+        script: ${{ fromJSON(needs.list-scripts.outputs.scripts) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # The image has neither jq, which the runbooks' shell tooling runs, nor curl to fetch it.
+      - run: apt-get update
+      - run: apt-get install -y --no-install-recommends curl
+      - run: >-
+          curl -sSfL -o /usr/local/bin/jq
+          "https://github.com/jqlang/jq/releases/download/jq-$JQ_VERSION/jq-linux-amd64"
+      - run: echo "$JQ_SHA256  /usr/local/bin/jq" | sha256sum --check
+      - run: chmod +x /usr/local/bin/jq
+      - env:
+          SCRIPT: ${{ matrix.script }}
+        run: node "$SCRIPT"
