@@ -4,17 +4,17 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 
 ## What each role can do
 
-| Who | Call | Effect |
-|---|---|---|
-| Owner | `pause` | Blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, Owner settings, capital movement and reports that do not raise AUM continue. |
-| Owner | `revoke_operator` | Takes OperatorRole away from the next transaction on. |
-| Owner | `deregister_subaccount` | Stops further capital to that address. Capital already there stays in deployed AUM. |
-| Owner | `set_aum_limits`, `set_aum_cumulative_limits` | Narrow or widen the report bounds, at most 10,000 bps each. |
-| Owner | `update_fee_collectors`, `update_performance_fee_collectors` | Replace fee recipients. |
-| Owner | `cancel_management_fee_change` | Drop a scheduled rate. |
-| Owner | `nominate_owner` | Start a handover that the nominee accepts within 24 hours. |
-| ProtocolAdmin | `revoke_vault_creator`, `revoke_protocol_admin` | Remove protocol roles. The last ProtocolAdmin cannot be revoked. |
-| UpgradeCap holder | upgrade, then anyone retires | Replace the code and stop earlier versions for every vault ([upgrade](upgrade.md)). |
+| Who               | Call                                                         | Effect                                                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner             | `pause`                                                      | Blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, Owner settings, capital movement and reports that do not raise AUM continue. |
+| Owner             | `revoke_operator`                                            | Takes OperatorRole away from the next transaction on.                                                                                                                                  |
+| Owner             | `deregister_subaccount`                                      | Stops further capital to that address. Capital already there stays in deployed AUM.                                                                                                    |
+| Owner             | `set_aum_limits`, `set_aum_cumulative_limits`                | Narrow or widen the report bounds, at most 10,000 bps each.                                                                                                                            |
+| Owner             | `update_fee_collectors`, `update_performance_fee_collectors` | Replace fee recipients.                                                                                                                                                                |
+| Owner             | `cancel_management_fee_change`                               | Drop a scheduled rate.                                                                                                                                                                 |
+| Owner             | `nominate_owner`                                             | Start a handover that the nominee accepts within 24 hours.                                                                                                                             |
+| ProtocolAdmin     | `revoke_vault_creator`, `revoke_protocol_admin`              | Remove protocol roles. The last ProtocolAdmin cannot be revoked.                                                                                                                       |
+| UpgradeCap holder | upgrade, then anyone retires                                 | Replace the code and stop earlier versions for every vault ([upgrade](upgrade.md)).                                                                                                    |
 
 Only a vault's Owner can pause it; no protocol role can. Keep each Owner's signing path ready. Each vault has a directory under `deployments/<network>/vaults`, and its current Owner is `roles.owner` on the vault object.
 
