@@ -296,6 +296,18 @@ fun split_never_pays_out_more_than_the_amount() {
 }
 
 #[test]
+fun total_adds_up_the_payouts() {
+    assert_eq!(fees::total(&vector[33, 0, 66]), 99);
+    assert_eq!(fees::total(&vector[u64::max_value!()]), u64::max_value!());
+    assert_eq!(fees::total(&vector[]), 0);
+}
+
+#[test, expected_failure(arithmetic_error, location = fees)]
+fun total_above_u64_aborts() {
+    fees::total(&vector[u64::max_value!(), 1]);
+}
+
+#[test]
 fun performance_split_rounds_each_payout_down() {
     // 333,333 and 666,667 millionths of 10 are 3.33 and 6.67.
     assert_eq!(fees::split_performance_fee(10, &two_collectors()), vector[3, 6]);
