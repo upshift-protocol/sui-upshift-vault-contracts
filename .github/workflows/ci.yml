@@ -14,6 +14,25 @@ concurrency:
 
 # Every Sui job uses the Sui CLI the runbooks are verified with.
 jobs:
+  # The versions the README's formatting commands pin.
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    env:
+      PRETTIER_VERSION: 3.9.9
+      PRETTIER_MOVE_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: >-
+          npx --yes --package "prettier@$PRETTIER_VERSION"
+          --package "@mysten/prettier-plugin-move@$PRETTIER_MOVE_VERSION"
+          -- prettier-move --check .
+
   move:
     name: Move ${{ matrix.package }}
     runs-on: ubuntu-latest

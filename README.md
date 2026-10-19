@@ -13,3 +13,15 @@ Sui Move contracts for Upshift single-asset vaults, with a separately published 
 | `docs/runbooks` | Operating procedures for the MPC signers. | [Runbooks README](docs/runbooks/README.md) — initial publish, vault creation, upgrade, routine operations, incident response and the records kept in `deployments/`. |
 
 Build and test commands are maintained in each component README. Its command examples run from the repository root.
+
+## Formatting
+
+[Prettier](https://prettier.io/) with the [Move plugin](https://www.npmjs.com/package/@mysten/prettier-plugin-move) formats the Move sources, scripts, Markdown and workflow files, as [.prettierrc.json](.prettierrc.json) configures. [.prettierignore](.prettierignore) lists what it skips beyond `.gitignore`: files the Sui CLI writes, the runbooks' records and the prover specifications, whose syntax the plugin cannot parse. CI fails on any file that is not formatted.
+
+Use Node.js 22 or newer. No npm install is needed. Before each commit, run from the repository root:
+
+```sh
+npx --yes --package prettier@3.9.9 --package @mysten/prettier-plugin-move@0.4.0 -- prettier-move --write .
+```
+
+CI runs the same command with `--check` in place of `--write`, at the versions pinned in [ci.yml](.github/workflows/ci.yml).
