@@ -168,23 +168,25 @@ fun set_instant_redemption_fee_bps_spec(state: &mut FeeState, value: u64): bool 
     changed
 }
 
-/// A state that replaces its fee collectors stays valid.
+/// A state that replaces its fee collectors stores the new list and stays valid.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::fees::set_fee_collectors))]
 fun set_fee_collectors_spec(state: &mut FeeState, value: vector<Collector>): bool {
     let held = is_valid_fee_state(state);
-    let changed = state.set_fee_collectors(value);
+    let changed = state.set_fee_collectors(copy value);
+    ensures(state.fee_collectors() == &value);
     ensures(!held || is_valid_fee_state(state));
     changed
 }
 
-/// A state that replaces its performance-fee recipients stays valid.
+/// A state that replaces its performance-fee recipients stores the new list and stays valid.
 #[
     mode(spec),
     ext(spec(prove, ignore_abort, target = upshift_vault::fees::set_performance_fee_recipients)),
 ]
 fun set_performance_fee_recipients_spec(state: &mut FeeState, value: vector<Collector>): bool {
     let held = is_valid_fee_state(state);
-    let changed = state.set_performance_fee_recipients(value);
+    let changed = state.set_performance_fee_recipients(copy value);
+    ensures(state.performance_fee_recipients() == &value);
     ensures(!held || is_valid_fee_state(state));
     changed
 }
@@ -772,9 +774,9 @@ fun deposit_spec<Asset, Share>(
 }
 
 /// A redemption lowers idle by the assets it returns and the supply by the shares burned.
-/// The fee pool does not decrease, and nothing else changes. What leaves the NAV, the payout
-/// plus the fee, is floor(burned * NAV / supply), so the price does not fall for the holders
-/// who stay: NAV after * supply before >= NAV before * supply after.
+/// What leaves the NAV, the payout plus the fee, is floor(burned * NAV / supply), and the fee
+/// pool grows by the instant-redemption fee on it. Nothing else changes. The price does not
+/// fall for the holders who stay: NAV after * supply before >= NAV before * supply after.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::vault::redeem))]
 fun redeem_spec<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
@@ -790,6 +792,7 @@ fun redeem_spec<Asset, Share>(
     let (old_supply, old_fees) = (vault.total_supply(), vault.total_collectable_fees());
     let (old_requests, old_shares) = (vault.pending_requests(), vault.pending_shares());
     let old_nav = old_idle.to_int().add(old_deployed.to_int()).sub(old_fees.to_int());
+    let rate_bps = vault.fee_state().instant_redemption_fee_bps();
     let payout = vault.redeem(registry, shares, holder, recipient, min_assets_out);
     let nav = vault
         .idle_assets()
@@ -800,12 +803,19 @@ fun redeem_spec<Asset, Share>(
     ensures(vault.idle_assets().to_int() == old_idle.to_int().sub(payout.value().to_int()));
     ensures(vault.deployed_aum() == old_deployed);
     ensures(vault.total_supply().to_int() == old_supply.to_int().sub(burned.to_int()));
-    ensures(vault.total_collectable_fees() >= old_fees);
     ensures(vault.pending_requests() == old_requests);
     ensures(vault.pending_shares() == old_shares);
     // What left the NAV, the payout plus the fee, is floor(burned * NAV / supply).
     let (gross, supply) = (old_nav.sub(nav), vault.total_supply().to_int());
     ensures(gross == burned.to_int().mul(old_nav).div(old_supply.to_int()));
+    // The fee pool grows by the instant-redemption fee on it: gross * rate / 10,000 rounded up.
+    let (fee, denominator) = (
+        vault.total_collectable_fees().to_int().sub(old_fees.to_int()),
+        BPS_DENOMINATOR.to_int(),
+    );
+    ensures(
+        fee == gross.mul(rate_bps.to_int()).add(denominator.sub(1u64.to_int())).div(denominator),
+    );
     // So the price does not fall for the holders who stay.
     exact_burn_keeps_price(burned.to_int(), old_supply.to_int(), old_nav, gross, nav, supply);
     ensures(nav.mul(old_supply.to_int()).gte(old_nav.mul(supply)));

@@ -1,5 +1,6 @@
-/// Proves when a scheduled change becomes ready and expires, and that it executes only in
-/// between. Abort conditions are not specified.
+/// Proves when a scheduled change becomes ready and expires, that it executes only in
+/// between, and that executing or cancelling it removes it. Abort conditions are not
+/// specified.
 module upshift_vault_specs::timelock_specs;
 
 use sui::{clock::Clock, dynamic_field as df};
@@ -46,7 +47,8 @@ fun schedule_spec<Key: copy + drop + store, Value: store + drop>(
     (ready_at_ms, replaced)
 }
 
-/// A change executes only from its ready time until just before its expiry.
+/// A change executes only from its ready time until just before its expiry, and is then no
+/// longer pending.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::timelock::execute))]
 fun execute_spec<Key: copy + drop + store, Value: store + drop>(
     parent: &mut UID,
@@ -68,5 +70,14 @@ fun execute_spec<Key: copy + drop + store, Value: store + drop>(
     if (ready.is_some() && expires.is_some()) {
         ensures(*ready.borrow() <= now_ms && now_ms < *expires.borrow());
     };
+    ensures(!df::exists_with_type<Key, PendingChange<Value>>(parent, key));
+    value
+}
+
+/// A cancelled change is no longer pending.
+#[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::timelock::cancel))]
+fun cancel_spec<Key: copy + drop + store, Value: store + drop>(parent: &mut UID, key: Key): Value {
+    let value = timelock::cancel<Key, Value>(parent, key);
+    ensures(!df::exists_with_type<Key, PendingChange<Value>>(parent, key));
     value
 }
