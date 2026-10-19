@@ -1,0 +1,104 @@
+name: Prover
+
+# Runs only when what the specs prove can change.
+on:
+  pull_request:
+    paths:
+      - specs/**
+      - packages/upshift_vault/**
+      - .github/workflows/prover.yml
+  push:
+    branches: [develop]
+    paths:
+      - specs/**
+      - packages/upshift_vault/**
+      - .github/workflows/prover.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prove:
+    name: Prove specs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The versions specs/README.md was last verified with. Left alone, the prover pulls its
+    # libraries from the heads of their branches on every run.
+    env:
+      PROVER_REV: 949d14419515038d341d440e9c01c0737adf2ff0
+      SUI_FRAMEWORK_REV: a30b3efcfaa333241c1864581753128eedc5dbf1
+      BOOGIE_REV: b104805d9070f99a0b494b7760f82a274926c171
+      RUST_TOOLCHAIN: 1.99.0
+      Z3_VERSION: 5.1.0
+      Z3_SHA256: f47be8d27d3230e823bf1eeede2fe0abaca55bb78d0b59974370e6689a92284a
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Boogie runs on .NET 8.
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.sui-prover
+            ~/.move
+          key: sui-prover-${{ runner.os }}-${{ runner.arch }}-${{ env.PROVER_REV }}-${{ env.SUI_FRAMEWORK_REV }}-${{ env.BOOGIE_REV }}-${{ env.RUST_TOOLCHAIN }}-${{ env.Z3_VERSION }}
+      - run: |
+          echo "$HOME/.sui-prover/bin" >> "$GITHUB_PATH"
+          echo "BOOGIE_EXE=$HOME/.sui-prover/boogie/BoogieDriver" >> "$GITHUB_ENV"
+          echo "Z3_EXE=$HOME/.sui-prover/z3/z3" >> "$GITHUB_ENV"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+      # Debug info would only make the build slower and larger.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+        run: >-
+          cargo +"$RUST_TOOLCHAIN" install --locked --root ~/.sui-prover
+          --git https://github.com/asymptotic-code/sui-prover --rev "$PROVER_REV" sui-prover
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git clone https://github.com/asymptotic-code/boogie.git "$RUNNER_TEMP/boogie"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git -C "$RUNNER_TEMP/boogie" checkout --detach "$BOOGIE_REV"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: dotnet build "$RUNNER_TEMP/boogie/Source/Boogie.sln" -c Release
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cp -r "$RUNNER_TEMP/boogie/Source/BoogieDriver/bin/Release/net8.0" ~/.sui-prover/boogie
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          curl -sSfL -o "$RUNNER_TEMP/z3.zip"
+          "https://github.com/Z3Prover/z3/releases/download/z3-$Z3_VERSION/z3-$Z3_VERSION-x64-glibc-2.39.zip"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: echo "$Z3_SHA256  $RUNNER_TEMP/z3.zip" | sha256sum --check
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: unzip -j "$RUNNER_TEMP/z3.zip" "z3-$Z3_VERSION-x64-glibc-2.39/bin/z3" -d ~/.sui-prover/z3
+      # The spec library and the Sui framework fork, cloned where and as the prover clones them.
+      # Finding them there, it uses them as they are; otherwise it clones their branch heads.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          git clone --filter=tree:0 --branch main https://github.com/asymptotic-code/sui-prover.git
+          ~/.move/https___github_com_asymptotic-code_sui-prover_git_main
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git -C ~/.move/https___github_com_asymptotic-code_sui-prover_git_main checkout --detach "$PROVER_REV"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          git clone --filter=tree:0 --branch next https://github.com/asymptotic-code/sui.git
+          ~/.move/https___github_com_asymptotic-code_sui_git_next
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git -C ~/.move/https___github_com_asymptotic-code_sui_git_next checkout --detach "$SUI_FRAMEWORK_REV"
+      # Saved before verifying, so that a failing spec does not mean a cold build every run.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.sui-prover
+            ~/.move
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: sui-prover --path specs --ci --skip-fetch-latest-git-deps
