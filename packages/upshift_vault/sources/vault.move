@@ -32,6 +32,7 @@ use fun dof::add as UID.add;
 use fun dof::borrow as UID.borrow;
 use fun dof::borrow_mut as UID.borrow_mut;
 use fun fees::contains_address as vector.contains_address;
+use fun fees::total as vector.total;
 use fun may_finalize as WithdrawalRequest.may_finalize;
 use fun timelock::cancel as UID.cancel_change;
 use fun timelock::execute as UID.execute_change;
@@ -715,7 +716,7 @@ public fun charge_performance_fees<Asset, Share>(
     let recipients = *vault.fee_state.performance_fee_recipients();
     // The remainder of the split stays in idle, with the vault's holders.
     let payouts = fees::split_performance_fee(fee, &recipients);
-    let paid = payouts.fold!(0, |sum, payout| sum + payout);
+    let paid = payouts.total();
     assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
 
     vault.pay_from_idle(recipients, payouts);
@@ -737,7 +738,7 @@ public fun collect_fees<Asset, Share>(vault: &mut Vault<Asset, Share>, registry:
     let collectors = *vault.fee_state.fee_collectors();
     assert!(!collectors.is_empty(), ENoFeeCollectors);
     let payouts = fees::split_fee(vault.total_collectable_fees, &collectors);
-    let paid = payouts.fold!(0, |sum, payout| sum + payout);
+    let paid = payouts.total();
     if (paid == 0) return;
     assert!(paid <= vault.idle.value(), EInsufficientLiquidity);
 
@@ -1327,6 +1328,13 @@ fun borrow_treasury_cap_mut<Asset, Share>(
 /// Keep MetadataCap authorization internal, including immutable references.
 fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap<Share> {
     vault.id.borrow(MetadataCapKey())
+}
+
+/// Whether the TreasuryCap field is attached, as it is from creation on. The specs take it
+/// as a precondition, because reading the supply aborts without it.
+#[test_only]
+public fun has_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    dof::exists_with_type<TreasuryCapKey, TreasuryCap<Share>>(&vault.id, TreasuryCapKey())
 }
 
 // === Private helpers ===
