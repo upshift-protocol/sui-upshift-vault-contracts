@@ -126,9 +126,16 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // as the client's active environment.
   const functions = await runbookFunctions();
   const clientConfig = dirname(clientArgs[clientArgs.indexOf("--client.config") + 1]);
-  const shell = async (script) => (await command(["bash", "-c",
+  const operatorShell = (script) => ["bash", "-c",
     `cd ${quote(ROOT)}\nexport SUI_CONFIG_DIR=${quote(clientConfig)} NETWORK=localnet\n${functions}\n${script}`,
-  ])).trim();
+  ];
+  const shell = async (script) => (await command(operatorShell(script))).trim();
+  // A runbook step that the functions refuse before anything executes.
+  const refused = async (script, message) => {
+    const { status, stderr } = await runCommand(operatorShell(script));
+    assert.notEqual(status, 0, script);
+    assert.match(stderr, message);
+  };
   const read = {
     published: (record) => shell(`published ${quote(record)}`),
     created: (type, record) => shell(`created ${type} ${quote(record)}`),
@@ -141,6 +148,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     const work = await mkdtemp(join(temporary, "signing-"));
     await writeFile(join(work, "tx.b64"), bytes);
     assert.equal(await shell(`cd ${quote(work)}\nexecute_and_record ${quote(path)} ${quote(signature)}`), "true");
+  };
+  // The runbooks' run_and_record, for a transaction the client executes itself.
+  const runAndRecord = (path, ...args) => `run_and_record ${quote(path)} sui client ${args.map(quote).join(" ")}`;
+  const recordRun = async (path, ...args) => {
+    assert.equal(await shell(runAndRecord(path, ...args)), "true");
+    return JSON.parse(await readFile(path, "utf8"));
   };
   const user = await client("active-address");
   const subaccount = await otherAddress(client, user);
@@ -203,25 +216,31 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // everything over in one transaction.
   const fallbackPath = join(temporary, "core-fallback");
   await packageCopy(join(ROOT, "packages/upshift_vault"), fallbackPath, chainId);
-  const deployed = await client("publish", fallbackPath, "--gas-budget", GAS_BUDGET);
+  // Its records stand apart from those of the MPC's publish.
+  const fallbackRecords = join(temporary, "fallback/deployments/localnet/core");
+  const fallbackRecord = join(fallbackRecords, "publish.json");
+  const publishFallback = runAndRecord(fallbackRecord, "publish", fallbackPath, "--json");
+  // Another network's NETWORK stops before anything is published.
+  await refused(`NETWORK=testnet\n${publishFallback}`, /the active environment is chain [0-9a-f]+, not testnet/);
+  const deployed = await recordRun(fallbackRecord, "publish", fallbackPath, "--json");
+  // Run again, the step publishes nothing and the record stays.
+  await refused(publishFallback, /already holds a successful transaction/);
+  assert.deepEqual(JSON.parse(await readFile(fallbackRecord, "utf8")), deployed);
   const fallback = publishedPackage(deployed, "registry");
   const fallbackRegistry = created(deployed, `${fallback}::registry::Registry`).objectId;
   const fallbackCap = created(deployed, "0x2::package::UpgradeCap").objectId;
   // The client wrote Published.toml itself; record_publication leaves it as it is.
-  const fallbackRecord = join(temporary, "fallback-publish.json");
-  await writeFile(fallbackRecord, JSON.stringify(deployed));
   const written = await readFile(join(fallbackPath, "Published.toml"), "utf8");
   await recordPublication(fallbackPath, fallbackRecord);
   assert.equal(await readFile(join(fallbackPath, "Published.toml"), "utf8"), written);
-  const handover = await client(
+  const handover = await recordRun(join(fallbackRecords, "handover.json"),
     "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
     `@${fallbackRegistry}`, "--assign", "admin_auth",
     "--move-call", `${fallback}::registry::grant_protocol_admin`,
     `@${fallbackRegistry}`, "admin_auth", `@${admin.address}`,
     "--move-call", `${fallback}::registry::revoke_protocol_admin`,
     `@${fallbackRegistry}`, "admin_auth", `@${user}`,
-    "--transfer-objects", `[@${fallbackCap}]`, `@${admin.address}`,
-    "--gas-budget", GAS_BUDGET, "--json",
+    "--transfer-objects", `[@${fallbackCap}]`, `@${admin.address}`, "--json",
   );
   assert.deepEqual(emitted(handover, fallback, "RoleGranted").map((event) => event.addr), [admin.address]);
   assert.deepEqual(emitted(handover, fallback, "RoleRevoked").map((event) => event.addr), [user]);
@@ -230,7 +249,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
     `@${fallbackRegistry}`, "--gas-budget", GAS_BUDGET,
   );
-  console.log("PASS initial-publish fallback: a deployer key hands the Registry and the UpgradeCap over at once; the client's Published.toml stays");
+  console.log("PASS initial-publish fallback: a deployer key hands the Registry and the UpgradeCap over at once; the client's Published.toml stays; a rerun or another network publishes nothing");
 
   // === create-vault.md ===
   // The deposit asset: another currency from the template, minted to the user.
@@ -600,10 +619,16 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const minVersion = async () => (await client("object", registryId)).content.versioning.min_version;
   assert.deepEqual(emitted(await retire(core), core, "MinVersionRaised"), []);
   assert.equal(await minVersion(), "1");
-  assert.deepEqual(emitted(await retire(latest), core, "MinVersionRaised"), [
+  const retireRecord = join(records, "core/upgrade-2-retire.json");
+  const retireStep = ["ptb", "--move-call", `${latest}::registry::retire_older_versions`, `@${registryId}`, "--json"];
+  const retired = await recordRun(retireRecord, ...retireStep);
+  assert.deepEqual(emitted(retired, core, "MinVersionRaised"), [
     { registry_id: registryId, previous_min_version: "1", min_version: "2" },
   ]);
   assert.equal(await minVersion(), "2");
+  // Run again, the step keeps the record of the raise instead of one without the event.
+  await refused(runAndRecord(retireRecord, ...retireStep), /already holds a successful transaction/);
+  assert.deepEqual(JSON.parse(await readFile(retireRecord, "utf8")), retired);
   assert.deepEqual(emitted(await retire(latest), core, "MinVersionRaised"), []);
   assert.equal((await client("object", upgradeCap.objectId)).content.version, "2");
   const old = await admin.dryRun(

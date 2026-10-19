@@ -121,13 +121,14 @@ refused(publish, { network: "localnet", chain: "0f1e2d3d" }, /chain 0f1e2d3d, no
 refused(publish, { sui: "sui" }, /no version in "sui"/);
 console.log("PASS refusals: a failed or non-publishing transaction, a wrong network, chain, version, client or UpgradeCap");
 
-// Stands in for the client: the chain and version that record_publication asks for, and an
-// execution that counts itself and prints the transaction in $STUB_EXECUTED.
+// Stands in for the client: the chain, environment and version that the functions ask for, and
+// executions that count themselves and print the transaction in $STUB_EXECUTED.
 const SUI_STUB = `#!/bin/sh
 case "$*" in
   "--version") echo "${SUI}" ;;
   "client chain-identifier --format hex") echo "${TESTNET}" ;;
-  "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
+  "client active-env") echo localnet ;;
+  "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
   *) echo "unexpected sui $*" >&2; exit 1 ;;
 esac
@@ -260,13 +261,12 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     // execute_and_record runs where tx.b64 is, as the signing steps do.
     const calls = join(directory, "calls");
     writeFileSync(join(directory, "tx.b64"), "AAAA");
-    const execute = (path, result = publish) => {
+    const recorded = (command, result = publish) => {
       const executed = join(directory, "executed.json");
       writeFileSync(executed, JSON.stringify(result));
-      return run(`execute_and_record ${quote(path)} SIG`, {
-        cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls },
-      });
+      return run(command, { cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls } });
     };
+    const execute = (path, result) => recorded(`execute_and_record ${quote(path)} SIG`, result);
     const executions = () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").length - 1 : 0);
     const kept = join(directory, "deployments/testnet/core/publish.json");
     const saved = execute(kept);
@@ -291,20 +291,38 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.equal(execute(scratch).stdout.trim(), "true");
     assert.equal(execute(scratch).stdout.trim(), "true");
     assert.equal(executions(), 5);
+    // A NETWORK that is not the client's stops before the transaction executes: mainnet and testnet
+    // by their chain, any other by the active environment's name.
+    for (const [network, message] of [
+      ["mainnet", /chain 4c78adac, not mainnet/], ["tesnet", /NETWORK is "tesnet"/], ["", /NETWORK is ""/],
+    ]) {
+      const stopped = recorded(`NETWORK=${quote(network)}\nexecute_and_record ${quote(scratch)} SIG`);
+      assert.notEqual(stopped.status, 0, network);
+      assert.match(stopped.stderr, message);
+    }
+    assert.equal(executions(), 5);
+    assert.equal(recorded(`NETWORK=localnet\nexecute_and_record ${quote(scratch)} SIG`).stdout.trim(), "true");
+    // A transaction the client executes itself is kept the same way, and only once.
+    const handover = join(directory, "deployments/testnet/core/handover.json");
+    const runAndRecord = `run_and_record ${quote(handover)} sui client ptb --json`;
+    assert.equal(recorded(runAndRecord).stdout.trim(), "true");
+    assert.match(recorded(runAndRecord, upgrade(UPGRADED, 2)).stderr, /already holds a successful transaction/);
+    assert.deepEqual(JSON.parse(readFileSync(handover, "utf8")), publish);
+    assert.equal(executions(), 7);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-  console.log(`PASS ${shell}: the runbooks' functions read and keep records and read the roles; a refused record leaves its file as it was`);
+  console.log(`PASS ${shell}: the runbooks' functions read and keep records and read the roles; a refused record leaves its file as it was, and another network executes nothing`);
 }
 
 // Pasted into an interactive zsh, where `#` starts no comment by default, the block defines the
 // functions without errors.
 if (spawnSync("zsh", ["-c", "true"]).status === 0) {
   const pasted = spawnSync("zsh", ["-f", "-i"], {
-    input: `${functions}\nwhence -w published created emitted record_publication execute_and_record roles\nexit\n`,
+    input: `${functions}\nwhence -w published created emitted record_publication run_and_record execute_and_record roles\nexit\n`,
     encoding: "utf8",
   });
   assert.doesNotMatch(pasted.stderr, /command not found|parse error/, pasted.stderr);
-  assert.equal(pasted.stdout.match(/: function/g)?.length, 6, pasted.stdout);
+  assert.equal(pasted.stdout.match(/: function/g)?.length, 7, pasted.stdout);
   console.log("PASS zsh: the functions paste into an interactive shell without errors");
 }

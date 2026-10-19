@@ -86,21 +86,18 @@ If the MPC wallet cannot sign a publish, a temporary deployer key `DEPLOYER` pub
 
 ```sh
 RECORD="deployments/${NETWORK}/core/publish.json"
-mkdir -p "deployments/${NETWORK}/core"
-sui client publish packages/upshift_vault --json \
-  | tee "${RECORD}" | jq -e '.effects.status.status == "success"'
+run_and_record "${RECORD}" sui client publish packages/upshift_vault --json
 ```
 
 Read `CORE`, `ORIGINAL`, `REGISTRY` and `UPGRADE_CAP` from the record as in step 1. The next transaction hands everything to `ADMIN` at once:
 
 ```sh
-sui client ptb \
+run_and_record "deployments/${NETWORK}/core/handover.json" sui client ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_protocol_admin" "@${REGISTRY}" admin_auth "@${ADMIN}" \
   --move-call "${CORE}::registry::revoke_protocol_admin" "@${REGISTRY}" admin_auth "@${DEPLOYER}" \
-  --transfer-objects "[@${UPGRADE_CAP}]" "@${ADMIN}" \
-  --json | tee "deployments/${NETWORK}/core/handover.json" | jq -e '.effects.status.status == "success"'
+  --transfer-objects "[@${UPGRADE_CAP}]" "@${ADMIN}" --json
 ```
 
 - The authorization taken at the start stays usable after the revocation in the same transaction, and the revocation passes because `ADMIN` was granted first.

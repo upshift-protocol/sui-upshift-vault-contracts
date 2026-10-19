@@ -59,7 +59,7 @@ deployments/<network>/
 - [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a network that is neither mainnet, testnet nor in the package's `Move.toml`, and a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
 - Public full nodes prune old transactions, so these files are the lasting record. Current state, such as the latest `CORE` or a vault's Owner, is read from the objects.
 
-Six shell functions read and keep the records, and read the roles:
+Seven shell functions read and keep the records, and read the roles:
 
 | Function | Does |
 |---|---|
@@ -67,10 +67,11 @@ Six shell functions read and keep the records, and read the roles:
 | `created <type> <record>` | Prints the object it created whose type contains `<type>`. |
 | `emitted <type> <field> <record>` | Prints that field of the event whose type contains `<type>`. |
 | `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain. |
-| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` and keeps the output in the record ([signing](#signing-with-the-mpc-wallet)). |
+| `run_and_record <record> <command>...` | Runs a client command that executes a transaction and keeps its output in the record. |
+| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing-with-the-mpc-wallet)). |
 | `roles <object>` | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
 
-The first three fail unless exactly one object or event matches. Define the functions once per session, in the repository root:
+The first three fail unless exactly one object or event matches. `run_and_record` stops before executing when the record is empty, when the active environment is not `NETWORK` (mainnet and testnet by their chain ID, any other by the environment's name), or when the record is under `deployments/` and already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it. Define the functions once per session, in the repository root:
 
 ```sh
 published() { jq -r '[.objectChanges[] | select(.type == "published") | .packageId] | if length == 1 then .[0] else error("\(length) published packages") end' "$1"; }
@@ -83,22 +84,40 @@ record_publication() {
     --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") \
     && printf '%s\n' "$toml" > "$1/Published.toml"
 }
-execute_and_record() {
-  if [ -z "$1" ]; then
-    echo "execute_and_record: name the record" >&2
+run_and_record() {
+  local record="$1" chain
+  shift
+  if [ -z "${record}" ]; then
+    echo "run_and_record: name the record" >&2
     return 1
   fi
-  case "$1" in
-    *deployments/*)
-      if jq -e '.effects.status.status == "success"' "$1" > /dev/null 2>&1; then
-        echo "execute_and_record: $1 already holds a successful transaction" >&2
+  chain=$(sui client chain-identifier --format hex) || return 1
+  case "${NETWORK}:${chain}" in
+    mainnet:35834a8a | testnet:4c78adac) ;;
+    mainnet:* | testnet:*)
+      echo "run_and_record: the active environment is chain ${chain}, not ${NETWORK}" >&2
+      return 1
+      ;;
+    *)
+      if [ "$(sui client active-env)" != "${NETWORK}" ]; then
+        echo "run_and_record: NETWORK is \"${NETWORK}\", not the active environment" >&2
         return 1
       fi
       ;;
   esac
-  mkdir -p "$(dirname "$1")" \
-    && sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json \
-    | tee "$1" | jq -e '.effects.status.status == "success"'
+  case "${record}" in
+    *deployments/*)
+      if jq -e '.effects.status.status == "success"' "${record}" > /dev/null 2>&1; then
+        echo "run_and_record: ${record} already holds a successful transaction" >&2
+        return 1
+      fi
+      ;;
+  esac
+  mkdir -p "$(dirname "${record}")" \
+    && "$@" | tee "${record}" | jq -e '.effects.status.status == "success"'
+}
+execute_and_record() {
+  run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
 }
 roles() {
   local object bag fields
@@ -144,7 +163,7 @@ execute_and_record "${RECORD}" <SIGNATURE>
 - Step 2 builds the bytes even for a transaction that would abort. Run step 1 first, every time.
 - A dry run reports an abort by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
 - The bytes fix the gas coin and the versions of the address's owned objects. If the MPC address sends another transaction before step 3, build the bytes again.
-- `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` stops before executing when `RECORD` is empty, or when it names a record under `deployments/` that already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it.
+- `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` refuses it as [`run_and_record`](#records) does.
 - Check the events each step lists: `jq '.events[]? | {type, parsedJson}' "${RECORD}"`.
 
-Before a session, check `sui client active-env` and define the [functions](#records).
+Before a session, run `sui client switch --env "${NETWORK}"` and define the [functions](#records).

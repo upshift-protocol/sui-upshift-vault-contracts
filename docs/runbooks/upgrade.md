@@ -59,8 +59,8 @@ Step 3 can take days, so this step sets `VERSION` and `OLD_CORE` again, from the
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')
 if [ "${VERSION}" = 2 ]; then PREVIOUS=publish; else PREVIOUS="upgrade-$((VERSION - 1))"; fi
 OLD_CORE=$(published "deployments/${NETWORK}/core/${PREVIOUS}.json")
-sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}" --json \
-  | tee "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" | jq -e '.effects.status.status == "success"'
+run_and_record "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" \
+  sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}" --json
 ```
 
 It needs no role, so any funded address may send it; the MPC flow is not needed. Through the new package it raises the Registry's minimum to the new marker. Commit the record.
