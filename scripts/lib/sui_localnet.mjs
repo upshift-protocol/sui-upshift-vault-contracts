@@ -95,6 +95,17 @@ export async function otherAddress(client, sender) {
   return other;
 }
 
+// The functions the runbooks define once per session, as docs/runbooks/README.md gives them.
+export async function runbookFunctions() {
+  const readme = await readFile(join(ROOT, "docs/runbooks/README.md"), "utf8");
+  const block = readme.match(/Define the functions[^\n]*\n\n```sh\n([\s\S]*?)\n```/);
+  assert(block, "docs/runbooks/README.md has no block of functions");
+  return block[1];
+}
+
+// A word for `sh -c`: the value in single quotes.
+export const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+
 export function copyPackage(source, destination) {
   return cp(source, destination, {
     recursive: true,
@@ -235,7 +246,8 @@ export async function withLocalNetwork(prefix, verify) {
       node.once("error", rejectSpawn);
     });
     await waitForNode(url, node, base);
-    await verify({ client, reject, temporary });
+    // Without --json, for commands whose output is not JSON, such as serialized transactions.
+    await verify({ client, reject, temporary, clientArgs: base.slice(0, -1) });
   } finally {
     process.removeListener("SIGINT", onInterrupt);
     process.removeListener("SIGTERM", onTerminate);
