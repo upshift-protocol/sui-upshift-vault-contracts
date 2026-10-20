@@ -1,6 +1,6 @@
 # Incident response
 
-The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner, and code is fixed by an upgrade.
+The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner, and code is fixed by an upgrade. Only a vault's Owner can pause it; no protocol role can.
 
 ## Before you start
 
@@ -17,55 +17,59 @@ load_ids "${SYMBOL}"              # sets and prints the IDs its records hold
 OWNER=0x...                       # roles "${VAULT}" prints the current Owner
 ```
 
-## What each role can do
+## 1. Pause (`OWNER`)
 
-| Who | Call | Effect |
-|---|---|---|
-| Owner | `pause` | Blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, Owner settings, capital movement and reports that do not raise AUM continue. |
-| Owner | `revoke_operator` | Takes OperatorRole away from the next transaction on. |
-| Owner | `deregister_subaccount` | Stops further capital to that address. Capital already there stays in deployed AUM. |
-| Owner | `set_aum_limits`, `set_aum_cumulative_limits` | Narrow or widen the report bounds, at most 10,000 bps each. |
-| Owner | `update_fee_collectors`, `update_performance_fee_collectors` | Replace fee recipients. |
-| Owner | `cancel_management_fee_change` | Drop a scheduled rate. |
-| Owner | `nominate_owner` | Start a handover that the nominee accepts within 24 hours. |
-| ProtocolAdmin | `revoke_vault_creator`, `revoke_protocol_admin` | Remove protocol roles. The last ProtocolAdmin cannot be revoked. |
-| UpgradeCap holder | upgrade, then anyone retires | Replace the code and stop earlier versions for every vault ([upgrade](upgrade.md)). |
+Do this first, for each affected vault.
 
-The commands are in [settings and roles](settings.md). Only a vault's Owner can pause it; no protocol role can.
+```sh
+build_tx "${OWNER}" ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth
+SIGNATURE=$(sign_tx "${OWNER}")
+execute_and_record result.json "${SIGNATURE}"
+```
 
-## First steps
+Check `Paused`. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue.
 
-1. Find what changed: `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `OperatorWithdrew`, `SubaccountRegistered`, `ConfigUpdated`, `ChangeScheduled` and `MinVersionRaised` events, and any upgrade of the package.
-2. Contain: pause each affected vault, in the same transaction as any revocation.
-3. Fix, then reopen.
+## 2. Find what changed
 
-## An Operator key is compromised (`OWNER`)
+Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `OperatorWithdrew`, `SubaccountRegistered`, `ConfigUpdated`, `ChangeScheduled` and `MinVersionRaised` events, and any upgrade of the package.
 
-An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward. It cannot pay itself.
+## 3. Fix the cause
 
-1. Pause and revoke:
+**An Operator key is compromised.** An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward; it cannot pay itself. Revoke it, signed by `OWNER`:
 
-   ```sh
-   COMPROMISED=0x...                 # the Operator's address
-   build_tx "${OWNER}" ptb \
-     --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
-       "@${VAULT}" "@${REGISTRY}" \
-     --assign owner_auth \
-     --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth \
-     --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
-       "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
-   SIGNATURE=$(sign_tx "${OWNER}")
-   execute_and_record result.json "${SIGNATURE}"
-   ```
+```sh
+COMPROMISED=0x...                 # the Operator's address
+build_tx "${OWNER}" ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
+SIGNATURE=$(sign_tx "${OWNER}")
+execute_and_record result.json "${SIGNATURE}"
+```
 
-   Check `Paused` and `RoleRevoked`.
+Check `RoleRevoked`. Review its `AumUpdated` and `OperatorWithdrew` events since the compromise; if deployed AUM is wrong, [correct it](#4-correct-deployed-aum-owner). Grant a new Operator with `grant_operator` ([settings](settings.md#change-settings-owner)).
 
-2. Review the `AumUpdated` and `OperatorWithdrew` events since the compromise. If deployed AUM is wrong, [correct it](#deployed-aum-is-wrong-owner).
-3. Grant a new Operator with `grant_operator`, then `unpause`.
+**A subaccount is compromised or capital is lost.** `deregister_subaccount` the address ([settings](settings.md#change-settings-owner)); capital already there stays in deployed AUM. Then [correct deployed AUM](#4-correct-deployed-aum-owner) for the loss.
 
-## Deployed AUM is wrong (`OWNER`)
+**A fee recipient is compromised.** Replace it as in [fee recipients](settings.md#fee-recipients-owner), without the collection that pays the current recipients. Fees already paid out are gone; fees still in the pool go to the new list.
 
-While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, so no second signer is needed and no one trades at the wrong price in between. The block reads the current bounds first and restores them.
+**The Owner key is at risk.** [Hand the vault over](settings.md#hand-over-the-vault) while the key still signs. If the Owner key is lost, no call replaces the Owner; only an upgrade could add one.
+
+**A bug in the package.** Publish the fix with a raised marker, switch callers and retire earlier versions ([upgrade](upgrade.md)). Retirement stops the earlier versions for every vault at once.
+
+**A ProtocolAdmin key is compromised.** Another ProtocolAdmin revokes it with `revoke_protocol_admin`, and with `revoke_vault_creator` any VaultCreator it granted ([protocol roles](settings.md#protocol-roles-admin)). Without a second ProtocolAdmin there is no remedy inside the contracts.
+
+**The UpgradeCap is compromised.** Its holder can publish any compatible code, and nothing in the contracts stops it. Keep the vaults paused and warn users.
+
+## 4. Correct deployed AUM (`OWNER`)
+
+Only when deployed AUM is wrong. While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, so no second signer is needed and no one trades at the wrong price in between. The block reads the current bounds first and restores them.
 
 ```sh
 CORRECT_AUM=...                   # the value of all the capital at the subaccounts
@@ -99,30 +103,21 @@ settings "${VAULT}"
 ```
 
 - At 10,000 bps a report can at most double deployed AUM, and the 24-hour window bounds the total. A larger correction takes several windows.
-- To lower AUM, the vault can stay paused: drop the `unpause` call.
+- To lower AUM and stay paused, drop the `unpause` call.
 - Check `AumUpdated`, then `paused` and `aum_limits` in the settings.
 
-## A subaccount is compromised or capital is lost (`OWNER`)
+## 5. Reopen (`OWNER`)
 
-1. Pause and `deregister_subaccount` the address in one transaction, as in the Operator case.
-2. Report the loss with [the AUM correction](#deployed-aum-is-wrong-owner), without `unpause`.
-3. Unpause when the share price is right.
+When the cause is fixed and the share price is right. The AUM correction has reopened the vault already, unless its `unpause` was dropped.
 
-## A fee recipient is compromised (`OWNER`)
+```sh
+build_tx "${OWNER}" ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::vault::unpause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth
+SIGNATURE=$(sign_tx "${OWNER}")
+execute_and_record result.json "${SIGNATURE}"
+```
 
-Replace it as in [fee recipients](settings.md#fee-recipients-owner), without the collection that pays the current recipients. Fees already paid out are gone; fees still in the pool go to the new list.
-
-## The Owner key is at risk
-
-[Hand the vault over](settings.md#hand-over-the-vault) while the key still signs. If the Owner key is lost, no call replaces the Owner; only an upgrade could add one.
-
-## A bug in the package
-
-1. Pause every affected vault.
-2. Publish the fix with a raised marker, switch callers and retire earlier versions ([upgrade](upgrade.md)). Retirement stops the earlier versions for every vault at once.
-3. Unpause.
-
-## A ProtocolAdmin key or the UpgradeCap is compromised
-
-- **ProtocolAdmin:** another ProtocolAdmin revokes it with `revoke_protocol_admin`, and with `revoke_vault_creator` any VaultCreator it granted ([protocol roles](settings.md#protocol-roles-admin)). Without a second ProtocolAdmin there is no remedy inside the contracts.
-- **UpgradeCap:** its holder can publish any compatible code. Nothing in the contracts stops it. Pause the vaults and warn users.
+Check `Unpaused`.

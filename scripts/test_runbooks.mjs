@@ -695,10 +695,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // A compromised Operator under-reports deployed AUM; the Owner pauses and revokes it.
   await sh.block(operating("Report deployed AUM (`OPERATOR`)"),
     { values: { DEPLOYED_AUM: String(DEPLOYED * 96n / 100n) } });
-  await sh.block(responding("An Operator key is compromised (`OWNER`)"), { values: { COMPROMISED: operator } });
-  const contained = await result();
-  assert.equal(emitted(contained, core, "Paused").length, 1);
-  assert.equal(emitted(contained, core, "RoleRevoked").length, 1);
+  await sh.block(responding("1. Pause (`OWNER`)"));
+  assert.equal(emitted(await result(), core, "Paused").length, 1);
+  await sh.block(responding("3. Fix the cause"), { values: { COMPROMISED: operator } });
+  assert.equal(emitted(await result(), core, "RoleRevoked").length, 1);
   const blocked = await mint(DEPOSIT);
   await reject("vault::EPaused", ...deposit(latest, blocked));
   const revoked = await sh.block(operating("Report deployed AUM (`OPERATOR`)"),
@@ -706,7 +706,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.match(revoked.failure.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
 
   // While paused no report may raise AUM, so the Owner corrects it and reopens in one transaction.
-  const corrected = await sh.block(responding("Deployed AUM is wrong (`OWNER`)"),
+  const corrected = await sh.block(responding("4. Correct deployed AUM (`OWNER`)"),
     { values: { CORRECT_AUM: String(DEPLOYED) } });
   assert.equal(emitted(await result(), core, "AumUpdated").length, 1);
   const recovered = await vault();
@@ -715,6 +715,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(recovered.aum_limits.increase_bps, "1000");
   assert.equal(recovered.aum_limits.cumulative_decrease_bps, "500");
   assert.match(corrected.stdout, /"paused": false/);
+  // The correction reopened the vault, so reopening again changes nothing.
+  await sh.block(responding("5. Reopen (`OWNER`)"));
+  assert.deepEqual((await result()).events ?? [], []);
   await client(...deposit(latest, blocked));
   console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");
 

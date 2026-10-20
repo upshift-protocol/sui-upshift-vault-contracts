@@ -59,7 +59,7 @@ SIGNATURE=$(sign_tx "${OPERATOR}")
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-- A report may move deployed AUM by `aum_limits.increase_bps` up or `aum_limits.decrease_bps` down, and the reports of a 24-hour window by the cumulative bounds together. A larger change takes several windows, or the Owner's [correction](incident-response.md#deployed-aum-is-wrong-owner).
+- A report may move deployed AUM by `aum_limits.increase_bps` up or `aum_limits.decrease_bps` down, and the reports of a 24-hour window by the cumulative bounds together. A larger change takes several windows, or the Owner's [correction](incident-response.md#4-correct-deployed-aum-owner).
 - While the vault is paused, a report cannot raise deployed AUM.
 - Check `AumUpdated`: its `total_assets` over `total_supply` is the new share price.
 - Report a gain before returning it, and charge the performance fee after it.
