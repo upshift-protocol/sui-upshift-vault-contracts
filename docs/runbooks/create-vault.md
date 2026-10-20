@@ -50,7 +50,6 @@ source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
 SYMBOL=UPUSDC                     # the share symbol: uppercase letters and digits
-SHARE_TYPE="${SYMBOL}"
 SHARE_MODULE=$(printf '%s' "${SYMBOL}" | tr '[:upper:]' '[:lower:]')
 VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
 SHARE_DIR="packages/${SHARE_MODULE}"
@@ -98,7 +97,7 @@ mkdir "${SHARE_DIR}" && cp -R packages/upshift_share_template/. "${SHARE_DIR}"
 rm -r "${SHARE_DIR}/tests"        # they test the template's own names and values
 mv "${SHARE_DIR}/sources/share.move" "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock"
-perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SHARE_TYPE}/g" \
+perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g" \
   "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 ```
 
