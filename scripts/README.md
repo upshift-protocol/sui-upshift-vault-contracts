@@ -11,11 +11,11 @@ node scripts/test_coin_vault.mjs
 node scripts/test_runbooks.mjs
 ```
 
-Each check prints `PASS`; a failure exits nonzero. The local-network tests use temporary package copies and keys, never the user's wallet or a public network.
+Each script's first line says what it runs and where. A `PASS` line follows for each step or behavior checked, under headings when a script has several parts; a failure stops with an assertion error and exits nonzero. The local-network tests use temporary package copies and keys, never the user's wallet or a public network.
 
-| Script | Checks | Local network |
+| Script | What it checks | Runs on |
 |---|---|---|
-| [check_auth_types.mjs](check_auth_types.mjs) | Visibility and abilities that keep authorization, creation inputs and withdrawal requests inside the package. | No |
-| [check_published_toml.mjs](check_published_toml.mjs) | The runbooks' `Published.toml` filter and shell functions, in bash, and in zsh when installed. | No |
-| [test_coin_vault.mjs](test_coin_vault.mjs) | The PTBs a holder's front end builds: deposit, instant redemption, and a withdrawal request shared, finalized to an address balance and cancelled. | Yes |
-| [test_runbooks.mjs](test_runbooks.mjs) | The [runbooks](../docs/runbooks/README.md), signed outside the client as an MPC wallet signs, and that the events of the routine operations add up to the vault's ledger. | Yes |
+| [check_auth_types.mjs](check_auth_types.mjs) | Which functions another package can call, which `Auth` a call accepts, and which values it cannot copy or store. | The compiler only |
+| [check_published_toml.mjs](check_published_toml.mjs) | The runbooks' `Published.toml` filter and shell functions. | jq and bash, and zsh when installed, with a stand-in `sui` |
+| [test_coin_vault.mjs](test_coin_vault.mjs) | The PTBs a holder's front end builds: deposit, redemption and a queued withdrawal. | A temporary local network |
+| [test_runbooks.mjs](test_runbooks.mjs) | The [runbooks](../docs/runbooks/README.md), signed as an MPC wallet signs, and that the events add up to the vault's ledger. | A temporary local network |

@@ -1,8 +1,12 @@
 #!/usr/bin/env node
-// Build the PTBs a holder's front end builds for a Coin vault, on an isolated local Sui network:
-// deposit and instant redemption, then a withdrawal request shared in its PTB, finalized by a
-// third party to the payout's address balance, and cancelled. What each call computes and when it
-// aborts is in the Move unit tests.
+// Run the PTBs a holder's front end builds for a Coin vault, on a temporary local Sui network with
+// its own keys; the user's wallet and the public networks are never used. The Move unit tests
+// check what each call computes and when it aborts; this checks that the PTBs build and execute as
+// a front end sends them:
+//   deposit returns a share Coin, and redeem an asset Coin less the instant fee, to the sender;
+//   request_withdrawal makes a request that its own PTB must share; an address with no role
+//     finalizes it, paying the payout's address balance and creating no Coin; cancel_withdrawal
+//     returns the shares and leaves no request pending.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import {
@@ -108,6 +112,7 @@ async function verifyCoinVault({ client, temporary }) {
 
   const shares = await deposit(DEPOSIT);
   assert.equal(await balance(shares), DEPOSIT);
+  console.log(`  PASS  deposit: ${DEPOSIT} shares to the sender`);
   const redeemed = await client(
     "ptb", "--move-call", `${core}::coin_entry::redeem${types}`,
     `@${vaultId}`, `@${registryId}`, `@${shares}`, "--assign", "assets",
@@ -116,7 +121,7 @@ async function verifyCoinVault({ client, temporary }) {
   );
   const fee = (DEPOSIT * INSTANT_FEE_BPS + 9_999n) / 10_000n;
   assert.equal(await balance(created(redeemed, `0x2::coin::Coin<${asset.type}>`).objectId), DEPOSIT - fee);
-  console.log("PASS deposit and instant redemption: each PTB returns a Coin to the sender");
+  console.log(`  PASS  redeem: ${DEPOSIT - fee} back after the ${Number(INSTANT_FEE_BPS) / 100}% fee`);
 
   await client(
     "ptb", "--move-call", `${core}::vault::auth<${asset.type},${share.type},${core}::roles::OwnerRole>`,
@@ -145,6 +150,7 @@ async function verifyCoinVault({ client, temporary }) {
   };
   const first = await request(1, 400_000n);
   const second = await request(2, 250_000n);
+  console.log("  PASS  request_withdrawal: the request is shared");
 
   // A request that names no finalizer can be finalized by anyone; an address with no role does.
   // The price is par, so 400,000 shares pay 400,000 to the payout's address balance.
@@ -166,6 +172,7 @@ async function verifyCoinVault({ client, temporary }) {
   assert.equal(held.balance.coinType, asset.type);
   assert.equal(held.balance.addressBalance, "400000");
   assert.deepEqual(held.coins, []);
+  console.log(`  PASS  finalize_withdrawal by anyone: ${held.balance.addressBalance} to the payout's address balance`);
 
   const cancelled = await client(
     "ptb", "--move-call", `${core}::coin_entry::cancel_withdrawal${types}`,
@@ -175,7 +182,8 @@ async function verifyCoinVault({ client, temporary }) {
   );
   assert.equal(await balance(created(cancelled, `0x2::coin::Coin<${share.type}>`).objectId), 250_000n);
   assert.equal((await vault()).pending_requests, "0");
-  console.log("PASS queued withdrawal: the request is shared in its PTB, a third party finalizes it to the payout's address balance, the owner cancels another");
+  console.log("  PASS  cancel_withdrawal: the request's shares come back");
 }
 
+console.log("test_coin_vault: a holder's PTBs on a temporary local Sui network.\n");
 await withLocalNetwork("upshift-coin-vault-", verifyCoinVault);
