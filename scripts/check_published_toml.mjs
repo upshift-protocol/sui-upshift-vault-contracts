@@ -12,8 +12,10 @@
 //     or fail; roles lists the Owner, its nominee, then the other holders, and fails past 50
 //     holders, for an object without roles or one it cannot read; record_publication writes
 //     Published.toml and leaves it as it was on a refusal; execute_and_record keeps each record,
-//     never overwrites a successful one and prints its events; run_and_record executes nothing when
-//     NETWORK is not the client's, and keeps a transaction the client executes itself the same way;
+//     never overwrites a successful one, prints its events, shows what the client printed instead
+//     of a transaction and executes nothing without a signature; run_and_record executes nothing
+//     when NETWORK is not the client's, and keeps a transaction the client executes itself the same
+//     way;
 //     build_tx writes tx.b64 only after a successful simulation; settings prints what was decided.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -304,7 +306,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     writeFileSync(join(directory, "tx.b64"), "AAAA");
     const recorded = (command, result = publish) => {
       const executed = join(directory, "executed.json");
-      writeFileSync(executed, JSON.stringify(result));
+      writeFileSync(executed, typeof result === "string" ? result : JSON.stringify(result));
       return run(command, { cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls } });
     };
     const execute = (path, result) => recorded(`execute_and_record ${quote(path)} SIG`, result);
@@ -332,6 +334,18 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.equal(execute(scratch).stdout.trim(), "success");
     assert.equal(execute(scratch).stdout.trim(), "success");
     assert.equal(executions(), 5);
+    // What the client prints instead of a transaction is shown as it is, and its rerun replaces it.
+    const upgraded = join(directory, "deployments/testnet/core/upgrade-2.json");
+    const rejected = execute(upgraded, "Invalid generic signature\n");
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /the client printed no transaction: Invalid generic signature/);
+    assert.equal(execute(upgraded).stdout.trim(), "success");
+    // No signature, or no bytes, stops before anything executes.
+    assert.match(recorded(`execute_and_record ${quote(scratch)} ''`).stderr, /give the record and the signature/);
+    rmSync(join(directory, "tx.b64"));
+    assert.match(execute(scratch).stderr, /give the record and the signature/);
+    writeFileSync(join(directory, "tx.b64"), "AAAA");
+    assert.equal(executions(), 7);
     console.log("  PASS  execute_and_record: keeps each record; never overwrites a successful one");
     // A NETWORK that is not the client's stops before the transaction executes: mainnet and testnet
     // by their chain, any other by the active environment's name.
@@ -342,7 +356,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
       assert.notEqual(stopped.status, 0, network);
       assert.match(stopped.stderr, message);
     }
-    assert.equal(executions(), 5);
+    assert.equal(executions(), 7);
     assert.equal(recorded(`NETWORK=localnet\nexecute_and_record ${quote(scratch)} SIG`).stdout.trim(), "success");
     // A transaction the client executes itself is kept the same way, and only once.
     const handover = join(directory, "deployments/testnet/core/handover.json");
@@ -350,7 +364,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.equal(recorded(runAndRecord).stdout.trim(), "success");
     assert.match(recorded(runAndRecord, upgrade(UPGRADED, 2)).stderr, /already holds a successful transaction/);
     assert.deepEqual(JSON.parse(readFileSync(handover, "utf8")), publish);
-    assert.equal(executions(), 7);
+    assert.equal(executions(), 9);
     console.log("  PASS  run_and_record: another network executes nothing; a direct execution is kept once");
     // Each event follows on a line of its own, by name and with its fields.
     assert.deepEqual(execute(scratch, vaultCreated).stdout.trim().split("\n"), [
