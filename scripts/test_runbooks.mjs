@@ -1,23 +1,26 @@
 #!/usr/bin/env node
 // Follow the runbooks in docs/runbooks on a temporary local Sui network with its own keys; the
 // user's wallet and the public networks are never used. Each step a runbook gives to an MPC wallet
-// is serialized by the client, signed by a key the client does not hold and then executed, so the
-// commands are the ones an operator runs against Testnet or Mainnet.
+// goes through the runbooks' build_tx, is signed by a key the client does not hold and is executed
+// by execute_and_record, so the commands are the ones an operator runs against Testnet or Mainnet.
 //   initial-publish.md: the MPC publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap;
 //     the records give the IDs and Published.toml; in the fallback, a deployer key hands the
 //     Registry and the UpgradeCap to the MPC in one transaction, and record_publication leaves the
 //     Published.toml that the client wrote itself; a rerun or another network publishes nothing.
 //   create-vault.md: an immutable share package and its currency, a vault created by the MPC and
-//     set up by the Owner; then creation and setup in one transaction, where the share's metadata
-//     still changes.
+//     set up by the Owner, the IDs a later session reads from the records, and a deposit's dry run;
+//     then creation and setup in one transaction, where the share's metadata still changes.
 //   operations.md: capital out and back, gains reported and performance fees charged, a request
 //     brought forward and finalized by an address with no role, fees collected; the events add up
 //     to the vault's ledger.
+//   settings.md: settings and metadata changed in one transaction, fee recipients replaced after
+//     the old one is paid, a management-fee rate cancelled during its timelock and another applied,
+//     a nomination withdrawn and VaultCreatorRole handed over.
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
 //     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
 //   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; the
-//     Owner hands the vault to a new MPC, after which the old Owner's Auth aborts; serializing does
-//     not simulate, which is why the runbooks dry-run first.
+//     Owner hands the vault to a new MPC, after which the old Owner's Auth aborts and build_tx writes
+//     no bytes.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -39,10 +42,10 @@ const REQUESTED = 400_000_000n;
 const AUM_INCREASE_BPS = "1000";
 const AUM_DECREASE_BPS = "500";
 
-// A wallet whose key lives in its own keystore, as an MPC wallet's does: the operator's client
-// builds the transaction, the wallet signs it and the client executes the signed bytes.
-// `recordSigned(path, bytes, signature)` executes and records them as the runbooks do.
-async function mpcWallet(directory, clientArgs, recordSigned) {
+// A wallet whose key lives in its own keystore, as an MPC wallet's does. `build(sender, args)` runs
+// build_tx in a directory of its own, the wallet signs the tx.b64 there, and `execute(work, path,
+// signature)` runs execute_and_record in that directory.
+async function mpcWallet(directory, { build, execute }) {
   await mkdir(directory);
   const keystore = join(directory, "sui.keystore");
   const config = join(directory, "client.yaml");
@@ -58,31 +61,21 @@ async function mpcWallet(directory, clientArgs, recordSigned) {
     "sui", "keytool", "--keystore-path", keystore, "--json", "sign", "--address", address,
     "--data", bytes,
   ])).suiSignature;
-  // `ptb` takes the sender as `@address`; `publish` and `upgrade` take the bare address.
-  const sender = (args) => ["--sender", args[0] === "ptb" ? `@${address}` : address];
-  const serialize = async (...args) => (await command([
-    ...clientArgs, ...args, ...sender(args), "--serialize-unsigned-transaction",
-  ])).trim();
-  // Sign and execute as the runbooks do, returning what the client printed.
-  const execute = async (...args) => {
-    const bytes = await serialize(...args);
-    const output = await command([
-      ...clientArgs, "execute-signed-tx", "--tx-bytes", bytes, "--signatures", await sign(bytes),
-      "--json",
-    ]);
-    const { effects } = JSON.parse(output);
-    assert.equal(effects.status.status, "success", JSON.stringify(effects.status));
-    return output;
+  // One MPC step, kept in `path` or, as the runbooks keep a step without a record, in result.json.
+  const step = async (path, args) => {
+    const { work, status, stdout, stderr } = await build(address, args);
+    assert.equal(status, 0, stdout + stderr);
+    const bytes = (await readFile(join(work, "tx.b64"), "utf8")).trim();
+    const record = path ?? join(work, "result.json");
+    await execute(work, record, await sign(bytes));
+    return JSON.parse(await readFile(record, "utf8"));
   };
   return {
     address,
-    dryRun: (...args) => runCommand([...clientArgs, ...args, ...sender(args), "--dry-run"]),
-    run: async (...args) => JSON.parse(await execute(...args)),
-    async record(path, ...args) {
-      const bytes = await serialize(...args);
-      await recordSigned(path, bytes, await sign(bytes));
-      return JSON.parse(await readFile(path, "utf8"));
-    },
+    // build_tx alone, for a transaction that must not get as far as signing.
+    build: (...args) => build(address, args),
+    run: (...args) => step(undefined, args),
+    record: (path, ...args) => step(path, args),
   };
 }
 
@@ -159,16 +152,22 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     roles: async (object) => (await shell(`roles ${quote(object)}`)).split("\n").map((line) => line.split("\t")),
   };
   const recordPublication = (path, record) => shell(`record_publication ${quote(path)} ${quote(record)}`);
-  // The runbooks' execute_and_record, run where the signed bytes are kept as tx.b64.
-  const recordSigned = async (path, bytes, signature) => {
-    const work = await mkdtemp(join(temporary, "signing-"));
-    await writeFile(join(work, "tx.b64"), bytes);
-    assert.equal(await shell(`cd ${quote(work)}\nexecute_and_record ${quote(path)} ${quote(signature)}`), "true");
+  // The runbooks' signing: build_tx where the MPC wallet finds tx.b64, then execute_and_record there.
+  const signing = {
+    build: async (sender, args) => {
+      const work = await mkdtemp(join(temporary, "signing-"));
+      const built = await runCommand(operatorShell(`cd ${quote(work)}\nbuild_tx ${[sender, ...args].map(quote).join(" ")}`));
+      return { work, ...built };
+    },
+    execute: async (work, path, signature) => {
+      const printed = await shell(`cd ${quote(work)}\nexecute_and_record ${quote(path)} ${quote(signature)}`);
+      assert.equal(printed.split("\n")[0], "success", printed);
+    },
   };
   // The runbooks' run_and_record, for a transaction the client executes itself.
   const runAndRecord = (path, ...args) => `run_and_record ${quote(path)} sui client ${args.map(quote).join(" ")}`;
   const recordRun = async (path, ...args) => {
-    assert.equal(await shell(runAndRecord(path, ...args)), "true");
+    assert.equal((await shell(runAndRecord(path, ...args))).split("\n")[0], "success");
     return JSON.parse(await readFile(path, "utf8"));
   };
   const user = await client("active-address");
@@ -178,7 +177,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--transfer-objects", "[coin]", `@${address}`, "--gas-budget", GAS_BUDGET, "--json",
   );
   const wallet = async (label) => {
-    const mpc = await mpcWallet(join(temporary, label), clientArgs, recordSigned);
+    const mpc = await mpcWallet(join(temporary, label), signing);
     await fund(mpc.address);
     return mpc;
   };
@@ -194,9 +193,6 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   console.log("\ninitial-publish.md");
   const corePath = join(temporary, "core");
   await packageCopy(join(ROOT, "packages/upshift_vault"), corePath, chainId);
-  const dryRun = await admin.dryRun("publish", corePath);
-  assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
-  assert.match(dryRun.stdout, /execution status: success/i);
   const publishRecord = join(records, "core/publish.json");
   const published = await admin.record(publishRecord, "publish", corePath);
   const core = await read.published(publishRecord);
@@ -343,7 +339,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   };
   // Step 4's commands before the creation call: the fee and vault inputs and the authorization.
   // A performance fee rate turns that fee on, paid to the same collector and with no watermark window.
-  const creationInputs = (vaultOwner, performanceFeeRate = "0") => [
+  const creationInputs = (vaultOwner, performanceFeeRate = "0", timelockDelay = "86400000") => [
     "--move-call", `${core}::fees::collector`, `@${owner.address}`, "1000000",
     "--assign", "collector",
     "--make-move-vec", `<${core}::fees::Collector>`, "[collector]", "--assign", "fee_collectors",
@@ -356,7 +352,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--move-call", `${core}::vault_params::new`,
     `@${vaultOwner}`, `vector[@${operator.address}]`,
     "1000", U64_MAX, U64_MAX, U64_MAX, AUM_INCREASE_BPS, AUM_DECREASE_BPS,
-    "0", "604800000", "86400000", "fee_params",
+    "0", "604800000", timelockDelay, "fee_params",
     "--assign", "params",
     "--move-call", `${core}::registry::auth<${core}::roles::VaultCreatorRole>`,
     `@${registryId}`, "--assign", "creator_auth",
@@ -407,12 +403,32 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   ]);
   console.log("  PASS  the Owner sets the vault up in one transaction");
 
+  // A later session sets the IDs from the records, as the runbooks' README gives them.
+  const readme = await readFile(join(ROOT, "docs/runbooks/README.md"), "utf8");
+  const [, laterSession] = readme.match(/In a later session, set the IDs from the records:\n\n```sh\n([\s\S]*?)\n```/);
+  const ids = await shell(`cd ${quote(temporary)}\nSYMBOL=UPV1\n${laterSession}\n`
+    + 'printf "%s\\n" "$ORIGINAL" "$REGISTRY" "$UPGRADE_CAP" "$CORE" "$SHARE" "$VAULT" "$ASSET"');
+  assert.deepEqual(ids.split("\n"),
+    [core, registryId, upgradeCap.objectId, core, shareType, vaultId, assetType]);
+  console.log("  PASS  a later session reads the IDs, the asset among them, from the records");
+
+  // A deposit's dry run tries the holders' path and leaves the vault as it was.
+  const tried = await runCommand([...clientArgs, "ptb",
+    "--split-coins", `@${await mint(DEPOSIT)}`, "[1000]", "--assign", "payment",
+    "--move-call", `${core}::coin_entry::deposit${types}`, `@${vaultId}`, `@${registryId}`, "payment",
+    "--assign", "shares", "--transfer-objects", "[shares]", `@${user}`,
+    "--sender", `@${user}`, "--dry-run"]);
+  assert.match(tried.stdout, /execution status: success/i, tried.stdout + tried.stderr);
+  assert.equal((await vault()).idle, "0");
+  console.log("  PASS  a deposit's dry run succeeds and deposits nothing");
+
   // When CREATOR is also OWNER, steps 4 and 5 are one transaction: the vault is shared after the
   // Owner's calls. The share package is immutable, yet its name, description and icon change.
+  // The vault has no timelock delay, so that settings.md can apply a management-fee rate at once.
   const combinedShare = await shareCurrency("UPV2", "Upshift Vault 2");
   const combinedTypes = `<${assetType},${combinedShare.type}>`;
   const combinedCreation = [
-    "ptb", ...creationInputs(admin.address, "100000"),
+    "ptb", ...creationInputs(admin.address, "100000", "0"),
     "--move-call", `${core}::coin_entry::create_vault${combinedTypes}`,
     ...creationArguments(combinedShare), "--assign", "vault",
     "--move-call",
@@ -427,7 +443,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     '"Upshift Vault 2 Share"', '"Receipt for deposits"', '"https://example.com/v2.png"',
   ];
   // A vault cannot be dropped, so the transaction fails unless it ends by sharing the vault.
-  const unshared = await admin.dryRun(...combinedCreation);
+  const unshared = await admin.build(...combinedCreation);
+  assert.notEqual(unshared.status, 0);
   assert.match(unshared.stdout, /failure due to UnusedValueWithoutDrop/);
   const combinedRecord = join(combinedShare.records, "create-vault.json");
   await admin.record(combinedRecord,
@@ -579,6 +596,122 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   ];
   await operator.run(...operatorCall(core, "operator_withdraw", `@${subaccount}`, String(DEPLOYED)));
 
+  // === settings.md ===
+  console.log("\nsettings.md");
+  // Settings and the share's metadata change in one transaction. A call that changes nothing emits
+  // nothing, except the cumulative AUM bounds. Capital at a deregistered subaccount stays deployed.
+  const changed = await owner.run(
+    "ptb", ...ownerAuth(core),
+    ...ownerCall(core, "set_min_deposit", "2000"),
+    ...ownerCall(core, "set_cooldown", "86400000"),
+    ...ownerCall(core, "set_fulfillment_window", "0"),
+    ...ownerCall(core, "update_instant_redemption_fee", "25"),
+    ...ownerCall(core, "update_limits", "100000000000", "10000000000", "10000000000"),
+    ...ownerCall(core, "set_aum_cumulative_limits", "1000", "500"),
+    ...ownerCall(core, "deregister_subaccount", `@${subaccount}`),
+    "--move-call", `${core}::vault::update_metadata${types}`,
+    `@${vaultId}`, `@${registryId}`, `@${share.currency}`, "owner_auth",
+    '"Upshift Vault 1 Share"', '"Shares of vault 1"', '"https://example.com/v1.png"',
+  );
+  assert.deepEqual(emitted(changed, core, "ConfigUpdated").map(({ action }) => action), [
+    "set_min_deposit", "set_cooldown", "set_fulfillment_window", "update_instant_redemption_fee",
+    "set_aum_cumulative_limits", "update_metadata",
+  ]);
+  assert.equal(emitted(changed, core, "SubaccountDeregistered").length, 1);
+  const settings = JSON.parse(await shell(`settings ${quote(vaultId)}`));
+  assert.equal(settings.min_deposit, "2000");
+  assert.equal(settings.cooldown_ms, "86400000");
+  assert.equal(settings.fulfillment_window_ms, "0");
+  assert.equal(settings.subaccount_count, "0");
+  assert.equal(settings.fees.instant_redemption_fee_bps, "25");
+  assert.equal((await vault()).deployed_aum, String(DEPLOYED));
+  assert.equal((await client("object", share.currency)).content.name, "Upshift Vault 1 Share");
+  console.log("  PASS  settings and metadata change in one transaction");
+
+  // The current recipient is paid what has accrued, then the new list replaces it. The same list
+  // takes the performance fee, which needs its recipients set first.
+  const replaced = await owner.run(
+    "ptb",
+    "--move-call", `${core}::fees::collector`, `@${successor.address}`, "700000", "--assign", "first",
+    "--move-call", `${core}::fees::collector`, `@${user}`, "300000", "--assign", "second",
+    "--make-move-vec", `<${core}::fees::Collector>`, "[first, second]", "--assign", "collectors",
+    "--move-call", `${core}::vault::charge_management_fee${types}`, `@${vaultId}`, `@${registryId}`, CLOCK,
+    "--move-call", `${core}::vault::collect_fees${types}`, `@${vaultId}`, `@${registryId}`,
+    ...ownerAuth(core),
+    ...ownerCall(core, "update_fee_collectors", "collectors"),
+    ...ownerCall(core, "update_performance_fee_collectors", "collectors"),
+    ...ownerCall(core, "update_performance_fee", "100000"),
+  );
+  const [{ paid: collected }] = emitted(replaced, core, "FeesCollected");
+  assert(BigInt(collected) > 0n, collected);
+  assert.deepEqual(replaced.balanceChanges
+    .filter((change) => change.coinType === assetType && change.owner.AddressOwner === owner.address)
+    .map((change) => change.amount), [collected]);
+  assert.deepEqual(emitted(replaced, core, "ConfigUpdated").map(({ action }) => action), [
+    "update_fee_collectors", "update_performance_fee_collectors", "update_performance_fee",
+  ]);
+  const { fee_state: feeState } = await vault();
+  const split = [[successor.address, "700000"], [user, "300000"]];
+  assert.deepEqual(feeState.fee_collectors.map(({ addr, pct }) => [addr, pct]), split);
+  assert.deepEqual(feeState.performance_fee_recipients.map(({ addr, pct }) => [addr, pct]), split);
+  assert.equal(feeState.performance_fee_rate, "100000");
+  console.log("  PASS  fee recipients replaced after the old one is paid; a performance fee turned on");
+
+  // A management-fee rate waits for the one-day timelock, and is cancelled. On the vault created in
+  // one transaction, which has no delay, a scheduled rate applies at once.
+  const scheduled = await owner.run(
+    "ptb", ...ownerAuth(core), ...ownerCall(core, "schedule_management_fee_change", "150", CLOCK),
+  );
+  const [{ value: scheduledRate, ready_at_ms: readyAt, expires_at_ms: expiresAt }] =
+    emitted(scheduled, core, "ChangeScheduled");
+  assert.equal(scheduledRate, "150");
+  assert.equal(BigInt(expiresAt) - BigInt(readyAt), 1_209_600_000n);
+  const early = await owner.build(
+    "ptb", ...ownerAuth(core), ...ownerCall(core, "execute_management_fee_change", CLOCK),
+  );
+  assert.match(early.stdout, /failure due to MoveAbort.*Identifier\("timelock"\)/);
+  const dropped = await owner.run(
+    "ptb", ...ownerAuth(core), ...ownerCall(core, "cancel_management_fee_change"),
+  );
+  assert.equal(emitted(dropped, core, "ChangeCancelled")[0].value, "150");
+  await admin.run("ptb", ...routineAuth("OwnerRole"),
+    ...routineCall("schedule_management_fee_change", "owner_auth", "150", CLOCK));
+  const applied = await admin.run("ptb", ...routineAuth("OwnerRole"),
+    ...routineCall("execute_management_fee_change", "owner_auth", CLOCK));
+  assert.deepEqual(emitted(applied, core, "ChangeExecuted").map(({ previous, value }) => [previous, value]),
+    [["100", "150"]]);
+  assert.equal((await client("object", routine.id)).content.fee_state.management_fee_bps, "150");
+  console.log("  PASS  a management-fee rate cancelled during its timelock, another applied after it");
+
+  // A withdrawn nomination leaves the Owner, and the nominee can no longer accept.
+  await owner.run("ptb", ...ownerAuth(core), ...ownerCall(core, "nominate_owner", `@${successor.address}`, CLOCK));
+  const withdrawn = await owner.run("ptb", ...ownerAuth(core), ...ownerCall(core, "cancel_owner_nomination"));
+  assert.equal(emitted(withdrawn, core, "OwnerNominationCancelled")[0].nominee, successor.address);
+  const late = await successor.build(
+    "ptb", "--move-call", `${core}::vault::accept_owner${types}`, `@${vaultId}`, `@${registryId}`, CLOCK,
+  );
+  assert.match(late.stdout, /failure due to MoveAbort.*Identifier\("roles"\)/);
+  assert.deepEqual(await read.roles(vaultId), [
+    ["OwnerRole", owner.address], ["OperatorRole", operator.address],
+  ]);
+  console.log("  PASS  a nomination withdrawn before acceptance");
+
+  // VaultCreatorRole changes hands in one transaction; no vault is created after this.
+  const handed = await admin.run(
+    "ptb", "--move-call", `${core}::registry::auth<${core}::roles::ProtocolAdminRole>`,
+    `@${registryId}`, "--assign", "admin_auth",
+    "--move-call", `${core}::registry::grant_vault_creator`,
+    `@${registryId}`, "admin_auth", `@${successor.address}`,
+    "--move-call", `${core}::registry::revoke_vault_creator`,
+    `@${registryId}`, "admin_auth", `@${admin.address}`,
+  );
+  assert.deepEqual(emitted(handed, core, "RoleGranted").map((event) => event.addr), [successor.address]);
+  assert.deepEqual(emitted(handed, core, "RoleRevoked").map((event) => event.addr), [admin.address]);
+  assert.deepEqual(await read.roles(registryId), [
+    ["ProtocolAdminRole", admin.address], ["VaultCreatorRole", successor.address],
+  ]);
+  console.log("  PASS  VaultCreatorRole handed over in one transaction");
+
   // === upgrade.md ===
   console.log("\nupgrade.md");
   // The upgrade does what the PAS release will: it adds a dependency, a module and a dynamic
@@ -618,8 +751,6 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     + "    sui::dynamic_field::add(vault.uid_mut(), ExtensionKey(), marker::new(value));\n"
     + "}\n",
   );
-  const upgradeDryRun = await admin.dryRun("upgrade", corePath, "--upgrade-capability", upgradeCap.objectId);
-  assert.equal(upgradeDryRun.status, 0, upgradeDryRun.stdout + upgradeDryRun.stderr);
   const upgradeRecord = join(records, "core/upgrade-2.json");
   const upgraded = await admin.record(upgradeRecord,
     "upgrade", corePath, "--upgrade-capability", upgradeCap.objectId,
@@ -658,7 +789,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   console.log("  PASS  a rerun of the retirement keeps the record of the raise");
   assert.deepEqual(emitted(await retire(latest), core, "MinVersionRaised"), []);
   assert.equal((await client("object", upgradeCap.objectId)).content.version, "2");
-  const old = await admin.dryRun(
+  const old = await admin.build(
     "ptb", "--move-call", `${core}::registry::assert_valid_version`, `@${registryId}`,
   );
   assert.match(old.stdout, /failure due to MoveAbort.*Identifier\("versioning"\)/);
@@ -688,7 +819,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(emitted(contained, core, "RoleRevoked").length, 1);
   const blocked = await mint(DEPOSIT);
   await reject("vault::EPaused", ...deposit(latest, blocked));
-  const revoked = await operator.dryRun(...operatorCall(latest, "operator_update_aum", String(DEPLOYED), CLOCK));
+  const revoked = await operator.build(...operatorCall(latest, "operator_update_aum", String(DEPLOYED), CLOCK));
   assert.match(revoked.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
 
   // While paused no report may raise AUM, so the Owner corrects it and reopens in one transaction.
@@ -729,16 +860,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   assert.equal((await vault()).roles.owner, successor.address);
   assert.deepEqual(await read.roles(vaultId), [["OwnerRole", successor.address]]);
-  // A dry run names the aborting module and function; auth::new aborts only for a missing role.
-  const stale = await owner.dryRun("ptb", ...ownerAuth(latest));
+  // build_tx names the aborting module and function, and writes no bytes to sign; auth::new aborts
+  // only for a missing role.
+  const stale = await owner.build("ptb", ...ownerAuth(latest));
+  assert.notEqual(stale.status, 0);
   assert.match(stale.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
-  // Serializing does not simulate: the bytes come out even for this aborting transaction, which is
-  // why the runbooks dry-run before every serialization.
-  const unsigned = await runCommand([
-    ...clientArgs, "ptb", ...ownerAuth(latest), "--sender", `@${owner.address}`,
-    "--serialize-unsigned-transaction",
-  ]);
-  assert.equal(unsigned.status, 0, unsigned.stdout + unsigned.stderr);
+  await assert.rejects(readFile(join(stale.work, "tx.b64")));
   console.log("  PASS  the Owner hands the vault to a new MPC");
 }
 

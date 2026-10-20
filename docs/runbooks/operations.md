@@ -19,6 +19,7 @@ roles "${VAULT}"
 ```
 
 - Total assets are `idle + deployed_aum - total_collectable_fees`. The share price is total assets over the share supply. Every event that moves assets or shares gives both after it, as `total_assets` and `total_supply`.
+- Finalizing every pending request takes about `pending_shares` times the share price from idle capital. Return capital before the requests become eligible.
 - `roles` lists the Owner, a pending nominee and each Operator. `roles "${REGISTRY}"` lists the protocol roles.
 
 Every Operator call below takes the same authorization, written once per transaction:
@@ -31,13 +32,12 @@ Every Operator call below takes the same authorization, written once per transac
 ## Send capital to a subaccount — MPC `OPERATOR`
 
 ```sh
-sui client ptb \
+build_tx "${OPERATOR}" ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_withdraw<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}" \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}"
 ```
 
 - The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`.
@@ -46,13 +46,12 @@ sui client ptb \
 ## Report deployed AUM — MPC `OPERATOR`
 
 ```sh
-sui client ptb \
+build_tx "${OPERATOR}" ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_update_aum<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "${DEPLOYED_AUM}" @0x6 \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" operator_auth "${DEPLOYED_AUM}" @0x6
 ```
 
 - A report may move deployed AUM by `aum_limits.increase_bps` up or `aum_limits.decrease_bps` down, and the reports of a 24-hour window by the cumulative bounds together. A larger change takes several windows, or the Owner's [correction](incident-response.md#deployed-aum-is-wrong).
@@ -63,13 +62,12 @@ sui client ptb \
 ## Bring a request forward — MPC `OPERATOR`
 
 ```sh
-sui client ptb \
+build_tx "${OPERATOR}" ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_expedite_withdrawal<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "@${REQUEST}" @0x6 \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" operator_auth "@${REQUEST}" @0x6
 ```
 
 - The request can be finalized at once. Its expiry and payout stay.
@@ -80,15 +78,14 @@ sui client ptb \
 The vault cannot pull capital back. Whoever controls the subaccount sends it to `OPERATOR`. `operator_deposit` takes a Coin, and `sui client ptb` cannot spend an address balance. The command below returns capital that arrived as a Coin object. Capital that arrived in `OPERATOR`'s address balance, as `sui client send-funds` delivers it, needs a client that withdraws from address balances, such as the TypeScript SDK's `tx.coin()`.
 
 ```sh
-sui client ptb \
+build_tx "${OPERATOR}" ptb \
   --split-coins "@${CAPITAL}" "[${AMOUNT}]" \
   --assign payment \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_deposit<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" payment operator_auth \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" payment operator_auth
 ```
 
 - `AMOUNT` cannot exceed deployed AUM. Report a gain first.

@@ -2,6 +2,12 @@
 
 Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction). Variables and signing: [Runbooks](README.md).
 
+| Variable | Value |
+|---|---|
+| `FEE_RECIPIENT` | Address that receives the collectable fees. |
+| `DEPOSIT_CAP`, `MAX_DEPOSIT`, `MAX_WITHDRAWAL` | Limits decided below, in asset base units. |
+| `SUBACCOUNT` | Address the Operators may send capital to. |
+
 ## Decide first
 
 The last column of each table says what can change after creation. The Owner makes each change with the vault call named there; only `accept_owner` comes from another address, the nominee.
@@ -70,10 +76,9 @@ sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK
 ## 2. Publish it immutable — MPC `CREATOR`
 
 ```sh
-sui client ptb \
+build_tx "${CREATOR}" ptb \
   --publish "${SHARE_DIR}" --assign upgrade_cap \
-  --move-call 0x2::package::make_immutable upgrade_cap \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+  --move-call 0x2::package::make_immutable upgrade_cap
 ```
 
 A share package never needs an upgrade. Destroying its UpgradeCap in the publishing transaction leaves no key that could change the share's module.
@@ -105,10 +110,9 @@ sui client verify-source "${SHARE_DIR}"
 A separate transaction from step 2: the package's `init` transfers the ShareCreatorCap to the publisher, so later commands of step 2 cannot use it.
 
 ```sh
-sui client ptb \
+build_tx "${CREATOR}" ptb \
   --move-call "${SHARE_PACKAGE}::share::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
-  --transfer-objects "[caps.0, caps.1]" "@${CREATOR}" \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+  --transfer-objects "[caps.0, caps.1]" "@${CREATOR}"
 ```
 
 Sign and execute with `RECORD="${VAULT_RECORDS}/create-share.json"`, then:
@@ -128,7 +132,7 @@ Mint no share before step 4: creation aborts while any share is in circulation.
 A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead. Replace the example values with the ones decided above.
 
 ```sh
-sui client ptb \
+build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[]" --assign performance_recipients \
@@ -144,8 +148,7 @@ sui client ptb \
   --assign creator_auth \
   --move-call "${CORE}::coin_entry::create_vault_and_share<${ASSET},${SHARE}>" \
     "@${REGISTRY}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
-    creator_auth params @0x6 \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+    creator_auth params @0x6
 ```
 
 Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `VAULT=$(emitted ::events::VaultCreated vault_id "${RECORD}")`. Check the events:
@@ -158,7 +161,7 @@ Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `V
 One transaction with the calls this vault needs. For example, a subaccount, the cumulative AUM bounds and the limits:
 
 ```sh
-sui client ptb \
+build_tx "${OWNER}" ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
@@ -167,20 +170,19 @@ sui client ptb \
   --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 1000 500 \
   --move-call "${CORE}::vault::update_limits<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" owner_auth "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" \
-  --sender "@${OWNER}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" owner_auth "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}"
 ```
 
 Sign and execute with `RECORD="${VAULT_RECORDS}/configure.json"`.
 
-Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. The [settings](../../packages/upshift_vault/README.md#settings) list them all.
+Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. [Settings and roles](settings.md) gives the arguments of each.
 
 ## Steps 4 and 5 in one transaction
 
 When `CREATOR` is also `OWNER` — MPC `CREATOR`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's `owner` input must be `CREATOR`, or `vault::auth` aborts.
 
 ```sh
-sui client ptb \
+build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[]" --assign performance_recipients \
@@ -205,8 +207,7 @@ sui client ptb \
     vault "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
   --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
     vault "@${REGISTRY}" owner_auth \
-  --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}" \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+  --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}"
 ```
 
 - Put `share_vault` last. Without it the dry run fails with `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
@@ -217,7 +218,22 @@ Steps 2, 3 and 4 stay separate whoever signs them; the reasons are at steps 3 an
 ## 6. Check
 
 ```sh
-sui client object "${VAULT}" --json
+settings "${VAULT}"
+roles "${VAULT}"
 ```
 
-Check `roles.owner`, `paused` (`false`), the limits, `subaccount_count`, `queue_attached` and `fee_state` against what was decided. Commit `${VAULT_RECORDS}`.
+Compare them with what was decided: `paused` is `false`, and `roles` lists `OWNER` and the Operators.
+
+A dry run of a deposit tries the holders' path without depositing. `HOLDER` is any address with SUI for gas and an asset Coin `CAPITAL` of at least `AMOUNT`, the minimum deposit:
+
+```sh
+sui client ptb \
+  --split-coins "@${CAPITAL}" "[${AMOUNT}]" \
+  --assign payment \
+  --move-call "${CORE}::coin_entry::deposit<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" payment \
+  --assign shares \
+  --transfer-objects "[shares]" "@${HOLDER}" \
+  --sender "@${HOLDER}" --dry-run
+```
+
+Expect `execution status: success`. Commit `${VAULT_RECORDS}`.

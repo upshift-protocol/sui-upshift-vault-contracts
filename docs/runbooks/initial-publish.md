@@ -26,8 +26,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 ## 1. Publish — MPC `ADMIN`
 
 ```sh
-sui client publish packages/upshift_vault --sender "${ADMIN}" --dry-run
-sui client publish packages/upshift_vault --sender "${ADMIN}" --serialize-unsigned-transaction > tx.b64
+build_tx "${ADMIN}" publish packages/upshift_vault
 ```
 
 Sign and execute with `RECORD="deployments/${NETWORK}/core/publish.json"`, then read the IDs:
@@ -55,11 +54,10 @@ Expect `Source verification succeeded!`. Upgrades read the file.
 ## 3. Grant VaultCreatorRole — MPC `ADMIN`
 
 ```sh
-sui client ptb \
+build_tx "${ADMIN}" ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
-  --move-call "${CORE}::registry::grant_vault_creator" "@${REGISTRY}" admin_auth "@${CREATOR}" \
-  --sender "@${ADMIN}" --serialize-unsigned-transaction > tx.b64
+  --move-call "${CORE}::registry::grant_vault_creator" "@${REGISTRY}" admin_auth "@${CREATOR}"
 ```
 
 Sign and execute with `RECORD="deployments/${NETWORK}/core/grant-vault-creator.json"`. Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.

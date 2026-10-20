@@ -8,6 +8,7 @@ Procedures for the people who operate the Upshift vault contracts on Sui and sig
 | [Create a vault](create-vault.md) | For each vault: publish its share currency, create the vault and configure it. |
 | [Upgrade](upgrade.md) | For each upgrade of the core package, and to retire earlier versions. |
 | [Routine operations](operations.md) | For each vault, as capital moves: send and return capital, report AUM, bring requests forward, finalize them and collect fees. |
+| [Settings and roles](settings.md) | When the Owner changes a vault's settings, fees or Owner, and when a protocol role changes hands. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
 
 [scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs as an MPC wallet would. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
@@ -59,7 +60,7 @@ deployments/<network>/
 - [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a network that is neither mainnet, testnet nor in the package's `Move.toml`, and a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
 - Public full nodes prune old transactions, so these files are the lasting record. Current state, such as the latest `CORE` or a vault's Owner, is read from the objects.
 
-Seven shell functions read and keep the records, and read the roles:
+These shell functions build and keep transactions, and read the records and the roles:
 
 | Function | Does |
 |---|---|
@@ -67,8 +68,10 @@ Seven shell functions read and keep the records, and read the roles:
 | `created <type> <record>` | Prints the object it created whose type contains `<type>`. |
 | `emitted <type> <field> <record>` | Prints that field of the event whose type contains `<type>`. |
 | `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain. |
-| `run_and_record <record> <command>...` | Runs a client command that executes a transaction and keeps its output in the record. |
+| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds ([signing](#signing-with-the-mpc-wallet)). |
+| `run_and_record <record> <command>...` | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event. |
 | `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing-with-the-mpc-wallet)). |
+| `settings <vault>` | Prints a vault's settings. |
 | `roles <object>` | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
 
 The first three fail unless exactly one object or event matches. `run_and_record` stops before executing when the record is empty, when the active environment is not `NETWORK` (mainnet and testnet by their chain ID, any other by the environment's name), or when the record is under `deployments/` and already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it. Define the functions once per session, in the repository root:
@@ -114,10 +117,30 @@ run_and_record() {
       ;;
   esac
   mkdir -p "$(dirname "${record}")" \
-    && "$@" | tee "${record}" | jq -e '.effects.status.status == "success"'
+    && "$@" | tee "${record}" \
+    | jq -rn 'input | if .effects.status.status == "success" then "success", (.events[]? | "\(.type | sub("<.*"; "") | split("::") | last)\t\(.parsedJson | tojson)") else error("the transaction failed: \(.effects.status | tojson)") end'
 }
 execute_and_record() {
   run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
+}
+build_tx() {
+  local sender="$1" subcommand="$2" result
+  shift 2
+  rm -f tx.b64
+  if [ "${subcommand}" = ptb ]; then sender="@${sender}"; fi
+  sui client "${subcommand}" "$@" --sender "${sender}" --dry-run > dry-run.txt || return 1
+  result=$(grep -m 1 '^Dry run completed, execution status:' dry-run.txt)
+  printf '%s\n' "${result:-build_tx: the simulation printed no status}"
+  case "${result}" in
+    *"execution status: success") ;;
+    *) return 1 ;;
+  esac
+  sui client "${subcommand}" "$@" --sender "${sender}" --serialize-unsigned-transaction > tx.b64 \
+    || { rm -f tx.b64; return 1; }
+}
+settings() {
+  sui client object "$1" --json \
+    | jq -e '.content | {paused, queue_attached, subaccount_count, min_deposit, deposit_cap, max_deposit_amount, max_withdrawal_amount, cooldown_ms, fulfillment_window_ms, timelock_delay_ms, aum_limits: (.aum_limits | {increase_bps, decrease_bps, cumulative_increase_bps, cumulative_decrease_bps}), fees: (.fee_state | {management_fee_bps, performance_fee_rate, instant_redemption_fee_bps, watermark_window_ms, fee_collectors, performance_fee_recipients})}'
 }
 roles() {
   local object bag fields
@@ -141,29 +164,25 @@ CORE=$(sui client object "${UPGRADE_CAP}" --json | jq -r '.content.package')
 VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
 SHARE="$(published "${VAULT_RECORDS}/publish-share.json")::share::SHARE"
 VAULT=$(emitted ::events::VaultCreated vault_id "${VAULT_RECORDS}/create-vault.json")
+ASSET=$(jq -er '.events[].type | capture("::events::VaultCreated<(?<asset>.+), ").asset' "${VAULT_RECORDS}/create-vault.json")
 ```
 
 ## Signing with the MPC wallet
 
-Steps marked **MPC** take three commands; `MPC` is the address the step names. The MPC key is never on the machine that builds the transaction.
+Steps marked **MPC** take two commands. `MPC` is the address the step names; its key is never on the machine that builds the transaction.
 
 ```sh
-# 1. Simulate. Expect "execution status: success".
-sui client ptb <COMMANDS> --sender "@${MPC}" --dry-run
+# 1. Simulate. Only a successful simulation writes the unsigned bytes to tx.b64.
+build_tx "${MPC}" ptb <COMMANDS>
 
-# 2. Build the unsigned transaction. Only the base64 bytes go to stdout.
-sui client ptb <COMMANDS> --sender "@${MPC}" --serialize-unsigned-transaction > tx.b64
-
-# 3. Sign tx.b64 with the MPC wallet, then execute it and keep the output in RECORD. Expect "true".
+# 2. Sign tx.b64 with the MPC wallet, then execute it and keep the output in RECORD.
 execute_and_record "${RECORD}" <SIGNATURE>
 ```
 
-- `sui client publish` and `sui client upgrade` take the sender without `@`: `--sender "${MPC}"`.
-- The wallet must return a Sui signature over these bytes: base64 of `flag || signature || public key`.
-- Step 2 builds the bytes even for a transaction that would abort. Run step 1 first, every time.
-- A dry run reports an abort by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
-- The bytes fix the gas coin and the versions of the address's owned objects. If the MPC address sends another transaction before step 3, build the bytes again.
-- `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` refuses it as [`run_and_record`](#records) does.
-- Check the events each step lists: `jq '.events[]? | {type, parsedJson}' "${RECORD}"`.
+- `build_tx` prints the simulation's status and keeps the whole simulation in `dry-run.txt`. Read its events and balance changes before signing.
+- An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
+- The wallet must return a Sui signature over the bytes: base64 of `flag || signature || public key`.
+- The bytes fix the gas coin and the versions of the address's owned objects. If the MPC address sends another transaction before step 2, build again.
+- `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` prints `success`, then each event; each step names the events to check.
 
 Before a session, run `sui client switch --env "${NETWORK}"` and define the [functions](#records).
