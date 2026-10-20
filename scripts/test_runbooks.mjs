@@ -228,7 +228,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     assert.equal(ran.status, 0, `${script}\n${ran.stdout}${ran.stderr}`);
     return ran;
   };
-  const symbol = (name) => ({ replace: [["load_ids UPUSDC", `load_ids ${name}`]] });
+  const symbol = (name) => ({ values: { SYMBOL: name } });
   // CI runs the Move tests; the runbooks' copy of that command is skipped here.
   const moveTest = (step) => /^sui move .* test /.test(step);
 

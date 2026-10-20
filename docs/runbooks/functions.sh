@@ -137,16 +137,12 @@ load_ids() {
     printf 'CORE=%s\nORIGINAL=%s\nREGISTRY=%s\nUPGRADE_CAP=%s\n' "${CORE}" "${ORIGINAL}" "${REGISTRY}" "${UPGRADE_CAP}"
   fi
   [ -n "$1" ] || return 0
-  SYMBOL="$1"
-  VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
-  SHARE_DIR="${VAULT_RECORDS}/share"
-  vault="${VAULT_RECORDS}"
-  printf 'SYMBOL=%s\nVAULT_RECORDS=%s\nSHARE_DIR=%s\n' "${SYMBOL}" "${VAULT_RECORDS}" "${SHARE_DIR}"
+  vault="deployments/${NETWORK}/vaults/$1"
   if succeeded "${vault}/publish-share.json"; then
     SHARE_PACKAGE=$(published "${vault}/publish-share.json") \
       && CREATOR_CAP=$(created ::share::ShareCreatorCap "${vault}/publish-share.json") || return 1
     SHARE="${SHARE_PACKAGE}::share::SHARE"
-    printf 'SHARE=%s\nCREATOR_CAP=%s\n' "${SHARE}" "${CREATOR_CAP}"
+    printf 'SHARE_PACKAGE=%s\nSHARE=%s\nCREATOR_CAP=%s\n' "${SHARE_PACKAGE}" "${SHARE}" "${CREATOR_CAP}"
   fi
   if succeeded "${vault}/create-share.json"; then
     TREASURY_CAP=$(created ::coin::TreasuryCap "${vault}/create-share.json") \

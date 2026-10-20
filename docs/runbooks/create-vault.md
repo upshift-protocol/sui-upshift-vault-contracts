@@ -43,13 +43,16 @@ The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them 
 - [ ] `CREATOR` and `OWNER` hold SUI for gas. Their keys are in the client's keystore, or their wallets can sign ([signing](README.md#signing)).
 - [ ] The core package is [published](initial-publish.md) on this network.
 
-At the repository root, set up the shell. Run this block again to resume in a later shell: `load_ids` reads what the vault's records hold so far.
+At the repository root, set up the shell. Run this block again to resume in a later shell.
 
 ```sh
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-load_ids UPUSDC                   # the share symbol
+SYMBOL=UPUSDC                     # the share symbol
+VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
+SHARE_DIR="${VAULT_RECORDS}/share"
+load_ids "${SYMBOL}"              # sets and prints the core's IDs and those the vault's records hold
 CREATOR=0x...
 OWNER=0x...
 OPERATOR=0x...
@@ -79,7 +82,7 @@ SUBACCOUNT=0x...
 
 ## 1. Prepare the share package
 
-Copy the template. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
+Copy the template into `SHARE_DIR`. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
 
 ```sh
 mkdir -p "deployments/${NETWORK}/vaults"
@@ -108,7 +111,7 @@ sui client verify-source "${SHARE_DIR}"
 load_ids "${SYMBOL}"
 ```
 
-- `load_ids` prints `SHARE` and `CREATOR_CAP`, which `CREATOR` owns. Expect `Source verification succeeded!`.
+- `load_ids` prints `SHARE_PACKAGE`, `SHARE` and `CREATOR_CAP`, which `CREATOR` owns. Expect `Source verification succeeded!`.
 - No UpgradeCap is created, so `Published.toml` has no `upgrade-capability`.
 
 This does not freeze the share's metadata. It lives in the `Currency<SHARE>` object, and a change needs the `MetadataCap`, which the vault holds from step 4 on:

@@ -15,13 +15,13 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 - [ ] `packages/upshift_vault/Published.toml` has no `[published.<network>]` entry for this network, and `deployments/<network>` does not exist.
 - [ ] `ADMIN` holds SUI for gas; `build_tx` in step 1 shows the cost. Its key is in the client's keystore, or its wallet can sign ([signing](README.md#signing)).
 
-At the repository root, set up the shell, then build and test the package. Run this block again to resume in a later shell: after step 1, `load_ids` reads the core's IDs.
+At the repository root, set up the shell, then build and test the package. Run this block again to resume in a later shell.
 
 ```sh
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-load_ids
+load_ids                          # after step 1: sets and prints the core's IDs
 ADMIN=0x...                       # publishes, then holds ProtocolAdminRole and the UpgradeCap
 CREATOR=0x...                     # creates vaults
 sui move --warnings-are-errors build --path packages/upshift_vault --build-env "${NETWORK}"

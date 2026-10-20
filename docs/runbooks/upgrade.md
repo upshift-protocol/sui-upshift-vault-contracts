@@ -20,7 +20,7 @@ At the repository root, set up the shell, then build and test the package and ch
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-load_ids
+load_ids                          # sets and prints the core's IDs
 ADMIN=0x...                       # holds the UpgradeCap
 sui move --warnings-are-errors build --path packages/upshift_vault --build-env "${NETWORK}"
 sui move --warnings-are-errors test --path packages/upshift_vault --build-env "${NETWORK}"

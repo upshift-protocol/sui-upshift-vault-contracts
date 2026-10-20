@@ -478,8 +478,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     // Before the vault exists, its records give what they hold so far.
     assert.deepEqual(load("load_ids UPV").stdout.trim().split("\n"), [
       `CORE=${LATEST}`, `ORIGINAL=${CORE}`, `REGISTRY=${id("1")}`, `UPGRADE_CAP=${CAP}`,
-      "SYMBOL=UPV", "VAULT_RECORDS=deployments/testnet/vaults/UPV", "SHARE_DIR=deployments/testnet/vaults/UPV/share",
-      `SHARE=${SHARE}::share::SHARE`, `CREATOR_CAP=${id("2")}`,
+      `SHARE_PACKAGE=${SHARE}`, `SHARE=${SHARE}::share::SHARE`, `CREATOR_CAP=${id("2")}`,
       `TREASURY_CAP=${id("5")}`, `METADATA_CAP=${METADATA_CAP}`, `SHARE_CURRENCY=${id("6")}`,
     ]);
     writeFileSync(join(vaultIds, "create-vault.json"), JSON.stringify(vaultCreated));

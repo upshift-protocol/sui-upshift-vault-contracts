@@ -12,7 +12,8 @@ At the repository root, set up the shell for the affected vault:
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-load_ids UPUSDC                   # the vault's share symbol
+SYMBOL=UPUSDC                     # the vault's share symbol
+load_ids "${SYMBOL}"              # sets and prints the IDs its records hold
 OWNER=0x...                       # roles "${VAULT}" prints the current Owner
 ```
 
