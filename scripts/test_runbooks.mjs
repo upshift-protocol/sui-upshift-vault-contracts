@@ -26,7 +26,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   ROOT, command, copyPackage, created, emitted, otherAddress, publishedPackage, quote, runCommand,
-  runbookFunctions, withLocalNetwork,
+  withLocalNetwork,
 } from "./lib/sui_localnet.mjs";
 
 const GAS_BUDGET = "500000000";
@@ -131,12 +131,12 @@ function foldLedger(transactions, packageAddress, vaultId) {
 async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const chainId = (await command([...clientArgs, "chain-identifier", "--format", "hex"])).trim();
   const records = join(temporary, "deployments/localnet");
-  // The runbooks' functions in an operator's shell: in the repository root, with the local network
-  // as the client's active environment.
-  const functions = await runbookFunctions();
+  // An operator's shell, started as the runbooks start a session: in the repository root, with the
+  // local network as the client's active environment and the functions sourced.
   const clientConfig = dirname(clientArgs[clientArgs.indexOf("--client.config") + 1]);
   const operatorShell = (script) => ["bash", "-c",
-    `cd ${quote(ROOT)}\nexport SUI_CONFIG_DIR=${quote(clientConfig)} NETWORK=localnet\n${functions}\n${script}`,
+    `cd ${quote(ROOT)}\nexport SUI_CONFIG_DIR=${quote(clientConfig)} NETWORK=localnet\n`
+    + `source docs/runbooks/functions.sh\n${script}`,
   ];
   const shell = async (script) => (await command(operatorShell(script))).trim();
   // A runbook step that the functions refuse before anything executes.

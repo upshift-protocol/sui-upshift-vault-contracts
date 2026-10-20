@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Check the runbooks' shell tooling without a network: scripts/published_toml.jq, which rewrites
-// Published.toml from a recorded publish or upgrade, and the functions that docs/runbooks/README.md
-// defines. The records are made up, shaped as `sui client execute-signed-tx --json` prints them,
-// and a stand-in `sui` on PATH answers the functions' calls.
+// Published.toml from a recorded publish or upgrade, and the functions in docs/runbooks/functions.sh,
+// sourced as a session sources them. The records are made up, shaped as `sui client
+// execute-signed-tx --json` prints them, and a stand-in `sui` on PATH answers the functions' calls.
 //   published_toml.jq: a first publish, a second network and upgrades change only that network's
 //     entry; a file in an older key order keeps its notes and other entries, and the entry is
 //     rewritten in the current key order; an immutable package has no upgrade-capability, and
@@ -15,13 +15,12 @@
 //     never overwrites a successful one and prints its events; run_and_record executes nothing when
 //     NETWORK is not the client's, and keeps a transaction the client executes itself the same way;
 //     build_tx writes tx.b64 only after a successful simulation; settings prints what was decided.
-//   Pasting the block into an interactive zsh defines the functions without errors.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROOT, quote, runbookFunctions } from "./lib/sui_localnet.mjs";
+import { ROOT, RUNBOOK_FUNCTIONS, quote } from "./lib/sui_localnet.mjs";
 
 const FILTER = join(ROOT, "scripts/published_toml.jq");
 const SUI = "sui 1.81.1-e04cf9aa915c";
@@ -213,7 +212,6 @@ const OBJECTS = {
   },
 };
 
-const functions = await runbookFunctions();
 for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "true"]).status === 0)) {
   console.log(`\nShell functions in ${shell}`);
   const directory = mkdtempSync(join(tmpdir(), "upshift-published-"));
@@ -241,7 +239,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
       record("create-share", shareCreated), record("create-vault", vaultCreated), record("two-caps", twoCaps),
     ];
     const run = (command, { cwd = ROOT, env = {} } = {}) => spawnSync(shell, [
-      "-c", `${functions}\nNETWORK=testnet\n${command}`,
+      "-c", `source ${quote(RUNBOOK_FUNCTIONS)}\nNETWORK=testnet\n${command}`,
     ], { cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_OBJECTS: objects, STUB_READS: reads, ...env } });
     const output = (command) => {
       const { status, stdout, stderr } = run(command);
@@ -399,18 +397,4 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-}
-
-// Pasted into an interactive zsh, where `#` starts no comment by default, the block defines the
-// functions without errors. Run from a terminal, the line editor would read the terminal instead
-// of this input, so +Z turns it off; +o promptsp keeps the prompt's padding off the terminal too.
-if (spawnSync("zsh", ["-c", "true"]).status === 0) {
-  console.log("\nPasting into an interactive zsh");
-  const pasted = spawnSync("zsh", ["-f", "-i", "+Z", "+o", "promptsp"], {
-    input: `${functions}\nwhence -w published created emitted record_publication run_and_record execute_and_record build_tx settings roles\nexit\n`,
-    encoding: "utf8",
-  });
-  assert.doesNotMatch(pasted.stderr, /command not found|parse error/, pasted.stderr);
-  assert.equal(pasted.stdout.match(/: function/g)?.length, 9, pasted.stdout);
-  console.log("  PASS  the functions paste without errors");
 }
