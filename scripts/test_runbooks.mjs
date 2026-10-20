@@ -229,6 +229,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     return ran;
   };
   const symbol = (name) => ({ values: { SYMBOL: name } });
+  // What the runbooks' settings and roles print for the object a shell variable names.
+  const printed = async (name, variable) => JSON.parse((await succeeds(`${name} "\${${variable}}"`)).stdout);
   // CI runs the Move tests; the runbooks' copy of that command is skipped here.
   const moveTest = (step) => /^sui move .* test /.test(step);
 
@@ -254,11 +256,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert(emitted(await json("deployments/localnet/core/grant-vault-creator.json"), core, "RoleGranted")[0]
     .role.endsWith("::roles::VaultCreatorRole"));
   await sh.block(publishing("4. Grant a second ProtocolAdmin (`ADMIN`), if decided"));
-  const checked = await sh.block(publishing("5. Check"));
-  const holders = [`ProtocolAdminRole\t${admin}`, `ProtocolAdminRole\t${second}`, `VaultCreatorRole\t${creator}`];
-  for (const holder of holders) {
-    assert(checked.stdout.includes(holder), checked.stdout);
-  }
+  await sh.block(publishing("5. Check"));
+  const registryRoles = await printed("roles", "REGISTRY");
+  assert.equal(registryRoles.type, `${core}::registry::Registry`);
+  assert.deepEqual(registryRoles.roles, { ProtocolAdminRole: [admin, second].sort(), VaultCreatorRole: [creator] });
   const registry = (await client("object", registryId)).content;
   assert.equal(registry.protocol_admin_count, "2");
   assert.equal(registry.versioning.min_version, "1");
@@ -370,15 +371,18 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await sh.block(creating("5. Configure the vault (`OWNER`)"));
   assert.equal(emitted(await json(`${first.records}/configure.json`), core, "SubaccountRegistered").length, 1);
   const vault = async (id = vaultId) => (await client("object", id)).content;
-  const checkedVault = await sh.block(creating("6. Check"));
-  const decidedSettings = JSON.parse(checkedVault.stdout.slice(0, checkedVault.stdout.lastIndexOf("}") + 1));
+  await sh.block(creating("6. Check"));
+  const decidedSettings = await printed("settings", "VAULT");
   assert.equal(decidedSettings.vault, vaultId);
   assert.equal(decidedSettings.type, `${core}::vault::Vault<${assetType},${first.type}>`);
   assert.equal(decidedSettings.paused, false);
   assert.equal(decidedSettings.deposit_cap, "100000000000");
   assert.equal(decidedSettings.subaccount_count, "1");
   assert.deepEqual(decidedSettings.fees.fee_collectors, [{ addr: owner, pct: "1000000" }]);
-  assert(checkedVault.stdout.includes(`OwnerRole\t${owner}\nOperatorRole\t${operator}`), checkedVault.stdout);
+  const vaultRoles = await printed("roles", "VAULT");
+  assert.equal(vaultRoles.object, vaultId);
+  assert.equal(vaultRoles.owner, owner);
+  assert.deepEqual(vaultRoles.roles, { OperatorRole: [operator] });
   console.log("  PASS  the share package is immutable; CREATOR creates the vault and the Owner sets it up");
 
   // A new shell reads the same IDs back from the records.
@@ -595,11 +599,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   console.log("  PASS  a nomination withdrawn before acceptance");
 
   // VaultCreatorRole changes hands in one transaction; no vault is created after this.
-  const handed = await sh.block(configuring("Protocol roles (`ADMIN`)"),
+  await sh.block(configuring("Protocol roles (`ADMIN`)"),
     { values: { ADMIN: admin, CREATOR: creator, NEW_CREATOR: successor } });
   assert.deepEqual(emitted(await result(), core, "RoleGranted").map((event) => event.addr), [successor]);
-  assert(handed.stdout.includes(`VaultCreatorRole\t${successor}`), handed.stdout);
-  assert(!handed.stdout.includes(`VaultCreatorRole\t${creator}`), handed.stdout);
+  assert.deepEqual((await printed("roles", "REGISTRY")).roles.VaultCreatorRole, [successor]);
   console.log("  PASS  VaultCreatorRole handed over in one transaction");
 
   // === upgrade.md ===
@@ -718,14 +721,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // The Owner hands the vault to a new address, which accepts within 24 hours.
   sh.values = { ...sh.values, NEW_OWNER: successor };
   await sh.block(configuring("Hand over the vault", 0));
-  const [vaultLine, ownerLine, nomineeLine] = lines((await succeeds('roles "${VAULT}"')).stdout)
-    .map((line) => line.split("\t"));
-  assert.deepEqual(vaultLine.slice(0, 2), ["Vault", vaultId]);
-  assert.deepEqual(ownerLine, ["OwnerRole", owner]);
-  assert.equal(nomineeLine[1], successor);
-  assert.match(nomineeLine[2], /^nominated until \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-  const accepted = await sh.block(configuring("Hand over the vault", 1));
-  assert(accepted.stdout.includes(`OwnerRole\t${successor}`), accepted.stdout);
+  const nominated = await printed("roles", "VAULT");
+  assert.equal(nominated.owner, owner);
+  assert.equal(nominated.pending_owner.nominee, successor);
+  assert.match(nominated.pending_owner.until, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  await sh.block(configuring("Hand over the vault", 1));
+  assert.equal((await printed("roles", "VAULT")).owner, successor);
   assert.equal((await vault()).roles.owner, successor);
   // build_tx names the aborting module and function, and writes no bytes to sign; auth::new aborts
   // only for a missing role.

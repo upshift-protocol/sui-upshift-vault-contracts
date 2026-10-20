@@ -112,9 +112,14 @@ roles() {
   object=$(sui client object "$1" --json) \
     && bag=$(jq -er '.content.roles.members.id // error("the object holds no roles")' <<< "${object}") \
     && fields=$(sui client dynamic-field "${bag}" --limit 50 --json) \
-    && jq -r '"\(.objType | sub("<.*"; "") | split("::") | last)\t\(.objectId)\t\(.objType)"' <<< "${object}" \
-    && jq -r '.content.roles | (.owner // empty | "OwnerRole\t\(.)"), (.pending_owner // empty | "OwnerRole\t\(.nominee)\tnominated until \(.expires_at_ms | tonumber / 1000 | floor | todate)")' <<< "${object}" \
-    && jq -r 'if .nextPageToken then error("more than 50 role holders") else .dynamicFields // [] | map("\(.name.name | capture("::(?<role>\\w+)>$").role)\t\(.fieldObject.json.name.pos0)") | sort[] end' <<< "${fields}"
+    && jq --argjson fields "${fields}" '
+      if $fields.nextPageToken then error("more than 50 role holders") else . end
+      | {object: .objectId, type: .objType, owner: .content.roles.owner,
+        pending_owner: (.content.roles.pending_owner
+          | if . then {nominee, until: (.expires_at_ms | tonumber / 1000 | floor | todate)} else null end),
+        roles: ($fields.dynamicFields // []
+          | map({role: (.name.name | capture("::(?<role>\\w+)>$").role), address: .fieldObject.json.name.pos0})
+          | group_by(.role) | map({key: .[0].role, value: (map(.address) | sort)}) | from_entries)}' <<< "${object}"
 }
 sign_tx() {
   local signature

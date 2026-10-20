@@ -276,13 +276,15 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     }
     console.log("  PASS  published, created, emitted: one ID from a record, or an error");
 
-    // roles prints the Owner, its pending nominee, then the other holders in order.
+    // roles prints the object, its Owner and pending nominee, and the holders of each role in order.
     const deadline = new Date(Math.floor(NOMINATED_UNTIL / 1000) * 1000).toISOString().replace(".000Z", "Z");
-    assert.equal(output(`roles ${id("4")}`), [
-      `Vault\t${id("4")}\t${VAULT_TYPE}`, `OwnerRole\t${id("3")}`, `OwnerRole\t${id("8")}\tnominated until ${deadline}`,
-      `OperatorRole\t${id("2")}`, `OperatorRole\t${id("9")}`,
-    ].join("\n"));
-    assert.equal(output(`roles ${id("5")}`), `Vault\t${id("5")}\t${VAULT_TYPE}\nOwnerRole\t${id("3")}`);
+    assert.deepEqual(JSON.parse(output(`roles ${id("4")}`)), {
+      object: id("4"), type: VAULT_TYPE, owner: id("3"), pending_owner: { nominee: id("8"), until: deadline },
+      roles: { OperatorRole: [id("2"), id("9")] },
+    });
+    assert.deepEqual(JSON.parse(output(`roles ${id("5")}`)), {
+      object: id("5"), type: VAULT_TYPE, owner: id("3"), pending_owner: null, roles: {},
+    });
     for (const [object, message] of [
       [id("7"), /more than 50 role holders/], [id("e"), /the object holds no roles/], [id("0"), /No such file/],
     ]) {
@@ -294,7 +296,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     rmSync(reads);
     assert.equal(run(`roles ${id("0")}`).stdout, "");
     assert.equal(readFileSync(reads, "utf8"), "object\n");
-    console.log("  PASS  roles: the object, the Owner, its nominee, then the other holders, or an error");
+    console.log("  PASS  roles: the object, its Owner, a nominee and each role's holders, or an error");
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
