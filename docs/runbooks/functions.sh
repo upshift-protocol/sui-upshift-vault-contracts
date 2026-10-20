@@ -4,19 +4,31 @@
 
 published() { jq -r '[.objectChanges[] | select(.type == "published") | .packageId] | if length == 1 then .[0] else error("\(length) published packages") end' "$1"; }
 created() { jq -r --arg type "$1" '[.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId] | if length == 1 then .[0] else error("\(length) created objects of type \($type)") end' "$2"; }
+succeeded() { jq -e '.effects.status.status == "success"' "$1" > /dev/null 2>&1; }
 emitted() { jq -r --arg type "$1" --arg field "$2" '[.events[]? | select(.type | contains($type)) | .parsedJson[$field]] | if length == 1 then .[0] else error("\(length) events of type \($type)") end' "$3"; }
 record_publication() {
-  local toml
+  local toml current
+  current=$(cat "$1/Published.toml" 2>/dev/null)
   toml=$(jq -r -f scripts/published_toml.jq "$2" --arg network "$NETWORK" \
-    --arg current "$(cat "$1/Published.toml" 2>/dev/null)" --arg manifest "$(cat "$1/Move.toml")" \
-    --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") \
-    && printf '%s\n' "$toml" > "$1/Published.toml"
+    --arg current "${current}" --arg manifest "$(cat "$1/Move.toml")" \
+    --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") || return 1
+  if [ "${toml}" = "${current}" ]; then
+    echo "record_publication: $1/Published.toml already holds this record"
+    return 0
+  fi
+  printf '%s\n' "$toml" > "$1/Published.toml" || return 1
+  echo "record_publication: $1/Published.toml, [published.${NETWORK}]:"
+  awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found && /^(published-at|version) /' "$1/Published.toml"
 }
 run_and_record() {
   local record="$1" chain
   shift
   if [ -z "${record}" ]; then
     echo "run_and_record: name the record" >&2
+    return 1
+  fi
+  if [ "$(dirname "${record}")" = / ]; then
+    echo "run_and_record: ${record} is at the filesystem root; a variable in its path is not set" >&2
     return 1
   fi
   chain=$(sui client chain-identifier --format hex) || return 1
@@ -35,7 +47,7 @@ run_and_record() {
   esac
   case "${record}" in
     *deployments/*)
-      if jq -e '.effects.status.status == "success"' "${record}" > /dev/null 2>&1; then
+      if succeeded "${record}"; then
         echo "run_and_record: ${record} already holds a successful transaction" >&2
         return 1
       fi
@@ -53,9 +65,22 @@ execute_and_record() {
   run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
 }
 build_tx() {
-  local sender="$1" subcommand="$2" result errors
+  local sender="$1" subcommand="$2" result errors arg
   shift 2
   rm -f tx.b64
+  if [ -z "${sender}" ]; then
+    echo "build_tx: name the sender; its variable is not set" >&2
+    return 1
+  fi
+  # An unset variable leaves an argument such as "@", "::vault::..." or "<,${SHARE}>".
+  for arg in "$@"; do
+    case "${arg}" in
+      "" | @ | ::* | *"<,"* | *",,"* | *",>"* | *"<>"* | *"<::"* | *",::"* | *"@]"* | *"@,"*)
+        echo "build_tx: \"${arg}\" lacks a value; a variable in it is not set" >&2
+        return 1
+        ;;
+    esac
+  done
   if [ "${subcommand}" = ptb ]; then sender="@${sender}"; fi
   if ! sui client "${subcommand}" "$@" --sender "${sender}" --dry-run > dry-run.txt 2>&1; then
     cat dry-run.txt >&2
@@ -85,4 +110,53 @@ roles() {
     && fields=$(sui client dynamic-field "${bag}" --limit 50 --json) \
     && jq -r '.content.roles | (.owner // empty | "OwnerRole\t\(.)"), (.pending_owner // empty | "OwnerRole\t\(.nominee)\tnominated until \(.expires_at_ms | tonumber / 1000 | floor | todate)")' <<< "${object}" \
     && jq -r 'if .nextPageToken then error("more than 50 role holders") else .dynamicFields // [] | map("\(.name.name | capture("::(?<role>\\w+)>$").role)\t\(.fieldObject.json.name.pos0)") | sort[] end' <<< "${fields}"
+}
+sign_tx() {
+  local signature
+  if [ -z "$1" ] || [ ! -s tx.b64 ]; then
+    echo "sign_tx: name the signer, where build_tx wrote tx.b64" >&2
+    return 1
+  fi
+  if ! signature=$(sui keytool sign --address "$1" --data "$(cat tx.b64)" --json 2> /dev/null | jq -er .suiSignature); then
+    echo "sign_tx: $1 has no key in the client's keystore. Sign tx.b64 with its wallet and set SIGNATURE to the signature in base64." >&2
+    return 1
+  fi
+  printf '%s\n' "${signature}"
+}
+load_ids() {
+  local core="deployments/${NETWORK}/core" vault
+  if [ -z "${NETWORK}" ]; then
+    echo "load_ids: set NETWORK first" >&2
+    return 1
+  fi
+  if succeeded "${core}/publish.json"; then
+    ORIGINAL=$(published "${core}/publish.json") \
+      && REGISTRY=$(created ::registry::Registry "${core}/publish.json") \
+      && UPGRADE_CAP=$(created ::package::UpgradeCap "${core}/publish.json") \
+      && CORE=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.package') || return 1
+    printf 'CORE=%s\nORIGINAL=%s\nREGISTRY=%s\nUPGRADE_CAP=%s\n' "${CORE}" "${ORIGINAL}" "${REGISTRY}" "${UPGRADE_CAP}"
+  fi
+  [ -n "$1" ] || return 0
+  SYMBOL="$1"
+  VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
+  SHARE_DIR="${VAULT_RECORDS}/share"
+  vault="${VAULT_RECORDS}"
+  printf 'SYMBOL=%s\nVAULT_RECORDS=%s\nSHARE_DIR=%s\n' "${SYMBOL}" "${VAULT_RECORDS}" "${SHARE_DIR}"
+  if succeeded "${vault}/publish-share.json"; then
+    SHARE_PACKAGE=$(published "${vault}/publish-share.json") \
+      && CREATOR_CAP=$(created ::share::ShareCreatorCap "${vault}/publish-share.json") || return 1
+    SHARE="${SHARE_PACKAGE}::share::SHARE"
+    printf 'SHARE=%s\nCREATOR_CAP=%s\n' "${SHARE}" "${CREATOR_CAP}"
+  fi
+  if succeeded "${vault}/create-share.json"; then
+    TREASURY_CAP=$(created ::coin::TreasuryCap "${vault}/create-share.json") \
+      && METADATA_CAP=$(created ::coin_registry::MetadataCap "${vault}/create-share.json") \
+      && SHARE_CURRENCY=$(created ::coin_registry::Currency "${vault}/create-share.json") || return 1
+    printf 'TREASURY_CAP=%s\nMETADATA_CAP=%s\nSHARE_CURRENCY=%s\n' "${TREASURY_CAP}" "${METADATA_CAP}" "${SHARE_CURRENCY}"
+  fi
+  if succeeded "${vault}/create-vault.json"; then
+    VAULT=$(emitted ::events::VaultCreated vault_id "${vault}/create-vault.json") \
+      && ASSET=$(jq -er '.events[].type | capture("::events::VaultCreated<(?<asset>.+), ").asset' "${vault}/create-vault.json") || return 1
+    printf 'VAULT=%s\nASSET=%s\n' "${VAULT}" "${ASSET}"
+  fi
 }

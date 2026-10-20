@@ -11,12 +11,14 @@
 //   Shell functions, in bash and in zsh when installed: published, created and emitted read one ID
 //     or fail; roles lists the Owner, its nominee, then the other holders, and fails past 50
 //     holders, for an object without roles or one it cannot read; record_publication writes
-//     Published.toml and leaves it as it was on a refusal; execute_and_record keeps each record,
+//     Published.toml, says what it wrote and leaves it as it was on a refusal; execute_and_record keeps each record,
 //     never overwrites a successful one, prints its events, shows what the client printed instead
 //     of a transaction and executes nothing without a signature; run_and_record executes nothing
 //     when NETWORK is not the client's, and keeps a transaction the client executes itself the same
 //     way;
-//     build_tx writes tx.b64 only after a successful simulation; settings prints what was decided.
+//     build_tx writes tx.b64 only after a successful simulation and stops on an unset variable;
+//     settings prints what was decided; sign_tx signs with a key in the client's keystore or says
+//     what to do without one; load_ids reads and prints the IDs the successful records hold.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -149,6 +151,8 @@ case "$*" in
   "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
   "client "*" --dry-run") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] ;;
   "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
+  "keytool sign --address $STUB_KEY --data "*" --json") echo '{"suiSignature":"SIGNED"}' ;;
+  "keytool sign "*) echo "Cannot find key for address" >&2; exit 1 ;;
   *) echo "unexpected sui $*" >&2; exit 1 ;;
 esac
 `;
@@ -204,6 +208,8 @@ const OBJECTS = {
   [id("7")]: withRoles(null, null, id("1")),
   [id("1")]: { dynamicFields: [holder("ProtocolAdminRole", id("3"))], nextPageToken: "AAAA" },
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
+  // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
+  [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
   [VAULT]: {
     objectId: VAULT,
     content: {
@@ -289,8 +295,13 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
-    output(`record_publication ${quote(pkg)} ${quote(publishRecord)}`);
+    assert.equal(output(`record_publication ${quote(pkg)} ${quote(publishRecord)}`), [
+      `record_publication: ${pkg}/Published.toml, [published.testnet]:`,
+      `published-at = "${CORE}"`, "version = 1",
+    ].join("\n"));
     assert.equal(readFileSync(toml, "utf8"), first);
+    assert.equal(output(`record_publication ${quote(pkg)} ${quote(publishRecord)}`),
+      `record_publication: ${pkg}/Published.toml already holds this record`);
     output(`record_publication ${quote(pkg)} ${quote(upgradeRecord)}`);
     const current = readFileSync(toml, "utf8");
     assert(current.includes(entry({ at: UPGRADED, version: 2 })), current);
@@ -340,7 +351,9 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /the client printed no transaction: Invalid generic signature/);
     assert.equal(execute(upgraded).stdout.trim(), "success");
-    // No signature, or no bytes, stops before anything executes.
+    // No signature, or no bytes, stops before anything executes, and so does a record whose path
+    // lost its directory to an unset variable.
+    assert.match(execute("/publish-share.json").stderr, /a variable in its path is not set/);
     assert.match(recorded(`execute_and_record ${quote(scratch)} ''`).stderr, /give the record and the signature/);
     rmSync(join(directory, "tx.b64"));
     assert.match(execute(scratch).stderr, /give the record and the signature/);
@@ -384,6 +397,16 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
       cwd: signing, env: { STUB_STATUS: status, STUB_BUILT: built, ...env },
     });
     const ptb = `build_tx ${id("3")} ptb --move-call 0x2::clock::timestamp_ms @0x6`;
+    // An unset variable stops it before the client runs.
+    for (const [command, message] of [
+      ['build_tx "" ptb', /name the sender/],
+      [`build_tx ${id("3")} ptb --move-call 0x2::m::f "@"`, /"@" lacks a value/],
+      [`build_tx ${id("3")} ptb --move-call "::vault::pause<${id("1")}::a::A,>"`, /lacks a value/],
+    ]) {
+      const stopped = build(command, "success");
+      assert.notEqual(stopped.status, 0, command);
+      assert.match(stopped.stderr, message);
+    }
     writeFileSync(join(signing, "tx.b64"), "AAAA");
     for (const [status, printed] of [
       ["failure due to MoveAbort(auth)", "Dry run completed, execution status: failure due to MoveAbort(auth)"],
@@ -425,6 +448,48 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.deepEqual(JSON.parse(output(`settings ${VAULT}`)), SETTINGS);
     assert.notEqual(run(`settings ${id("0")}`).status, 0);
     console.log("  PASS  settings: the vault's settings, or an error");
+
+    // sign_tx signs tx.b64 with a key in the client's keystore, and says what to do without one.
+    const sign = (command) => run(command, { cwd: signing, env: { STUB_KEY: id("3") } });
+    assert.equal(sign(`sign_tx ${id("3")}`).stdout.trim(), "SIGNED");
+    const keyless = sign(`sign_tx ${id("9")}`);
+    assert.notEqual(keyless.status, 0);
+    assert.match(keyless.stderr, /has no key in the client's keystore\. Sign tx\.b64 with its wallet/);
+    rmSync(join(signing, "tx.b64"));
+    assert.match(sign(`sign_tx ${id("3")}`).stderr, /name the signer, where build_tx wrote tx\.b64/);
+    console.log("  PASS  sign_tx: a keystore signature, or what to do without the key");
+
+    // load_ids reads the IDs that the network's successful records hold, and prints them.
+    const ids = join(directory, "ids");
+    const vaultIds = join(ids, "deployments/testnet/vaults/UPV");
+    mkdirSync(join(ids, "deployments/testnet/core"), { recursive: true });
+    mkdirSync(vaultIds, { recursive: true });
+    const METADATA_CAP = `0x${"34".repeat(32)}`;
+    writeFileSync(join(ids, "deployments/testnet/core/publish.json"), JSON.stringify(publish));
+    writeFileSync(join(vaultIds, "publish-share.json"), JSON.stringify(transaction(
+      published(SHARE, 1), { type: "created", objectType: `${SHARE}::share::ShareCreatorCap`, objectId: id("2") },
+    )));
+    writeFileSync(join(vaultIds, "create-share.json"), JSON.stringify(transaction(
+      { type: "created", objectType: `0x2::coin::TreasuryCap<${SHARE}::share::SHARE>`, objectId: id("5") },
+      { type: "created", objectType: `0x2::coin_registry::MetadataCap<${SHARE}::share::SHARE>`, objectId: METADATA_CAP },
+      { type: "created", objectType: `0x2::coin_registry::Currency<${SHARE}::share::SHARE>`, objectId: id("6") },
+    )));
+    const load = (command) => run(command, { cwd: ids });
+    // Before the vault exists, its records give what they hold so far.
+    assert.deepEqual(load("load_ids UPV").stdout.trim().split("\n"), [
+      `CORE=${LATEST}`, `ORIGINAL=${CORE}`, `REGISTRY=${id("1")}`, `UPGRADE_CAP=${CAP}`,
+      "SYMBOL=UPV", "VAULT_RECORDS=deployments/testnet/vaults/UPV", "SHARE_DIR=deployments/testnet/vaults/UPV/share",
+      `SHARE=${SHARE}::share::SHARE`, `CREATOR_CAP=${id("2")}`,
+      `TREASURY_CAP=${id("5")}`, `METADATA_CAP=${METADATA_CAP}`, `SHARE_CURRENCY=${id("6")}`,
+    ]);
+    writeFileSync(join(vaultIds, "create-vault.json"), JSON.stringify(vaultCreated));
+    assert.equal(load('load_ids UPV > /dev/null && printf "%s %s %s" "$CORE" "$VAULT" "$ASSET"').stdout,
+      `${LATEST} ${id("4")} 0x2::sui::SUI`);
+    // A failed record gives nothing, and NETWORK must be set.
+    writeFileSync(join(ids, "deployments/testnet/core/publish.json"), JSON.stringify({ ...publish, effects: { status: { status: "failure" } } }));
+    assert.equal(load("load_ids").stdout, "");
+    assert.match(load("NETWORK=\nload_ids").stderr, /set NETWORK first/);
+    console.log("  PASS  load_ids: the IDs the successful records hold, printed");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -1,6 +1,6 @@
 # Runbooks
 
-Procedures for the people who operate the Upshift vault contracts on Sui. What each call does is in the [core package README](../../packages/upshift_vault/README.md); these pages give the order of the calls and what to check after each.
+Procedures for the people who operate the Upshift vault contracts on Sui. Each runbook stands alone: its "Before you start" sets up the shell, and each step is a block to run as written, after replacing the `0x...` and other example values. What each call does is in the [core package README](../../packages/upshift_vault/README.md).
 
 | Runbook | Use it |
 |---|---|
@@ -11,19 +11,27 @@ Procedures for the people who operate the Upshift vault contracts on Sui. What e
 | [Settings and roles](settings.md) | When the Owner changes a vault's settings, fees or Owner, and when a protocol role changes hands. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
 
-[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs each step with a key apart from the client, as a wallet does. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
+[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs the runbooks' blocks as written on a local network. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2, in bash and zsh.
 
-## Start a session
+## Signing
 
-Every runbook starts from a shell at the repository root, prepared as follows:
+A step whose heading names an address, such as (`ADMIN`), is signed by that address in three commands. From [initial publish](initial-publish.md#1-publish-admin):
 
-1. Set `NETWORK` and the addresses the runbook names ([variables](#shell-variables)), then run `sui client switch --env "${NETWORK}"`.
-2. Run `source docs/runbooks/functions.sh` to define the [functions](#functions).
-3. Set the [IDs](#ids-from-the-records) the records already hold: none before the initial publish, then the core's, and a vault's once it is created.
+```sh
+build_tx "${ADMIN}" publish packages/upshift_vault
+SIGNATURE=$(sign_tx "${ADMIN}")
+execute_and_record "${RECORD}" "${SIGNATURE}"
+```
 
-## Shell variables
+1. `build_tx` simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds. It keeps the whole simulation in `dry-run.txt`: read its events and balance changes before signing. An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`; look the module up in the package's sources.
+2. `sign_tx` signs `tx.b64` with the address's key in the client's keystore. Otherwise sign `tx.b64` with the address's wallet and set `SIGNATURE` to the signature in base64: an MPC wallet returns one, and `sui keytool multi-sig-combine-partial-sig` combines a multisig's.
+3. `execute_and_record` executes the signed bytes, keeps the client's output in `RECORD` and prints `success`, then each event. A step without a record keeps it in `result.json`.
 
-The commands read these variables. One address may hold several roles.
+The bytes fix the gas coin and the versions of the address's owned objects. If the address sends another transaction before step 3, build again.
+
+## Variables
+
+Each runbook sets the variables it uses. One address may hold several roles.
 
 | Variable | Value |
 |---|---|
@@ -36,12 +44,12 @@ The commands read these variables. One address may hold several roles.
 | `ORIGINAL` | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade. |
 | `REGISTRY` | The shared Registry. |
 | `UPGRADE_CAP` | The core package's UpgradeCap. |
-| `ASSET` | The deposit asset's coin type. |
 | `SYMBOL` | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`. |
+| `ASSET` | A vault's deposit asset's coin type. |
 | `SHARE` | A vault's share type, `<share package ID>::share::SHARE`. |
 | `VAULT` | A shared Vault. |
 
-The IDs come from the [records](#ids-from-the-records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
+`load_ids` sets the IDs from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
 
 ## Records
 
@@ -70,53 +78,18 @@ deployments/<network>/
 
 ## Functions
 
-[functions.sh](functions.sh) defines these shell functions for bash and zsh, and [a session](#start-a-session) sources it. They build and keep transactions, and read the records and the roles:
+[functions.sh](functions.sh) defines these shell functions for bash and zsh. Each runbook sources it from the repository root.
 
 | Function | Does |
 |---|---|
-| `published <record>` | Prints the package the transaction published. |
-| `created <type> <record>` | Prints the object it created whose type contains `<type>`. |
-| `emitted <type> <field> <record>` | Prints that field of the event whose type contains `<type>`. |
-| `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain. |
-| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds ([signing](#signing)). |
+| `load_ids [<symbol>]` | Sets and prints the IDs the network's successful records hold: the core's, and with a symbol the vault's. |
+| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds. It stops on an argument that an unset variable left empty. |
+| `sign_tx <address>` | Prints the signature of `tx.b64` by the address's key in the client's keystore. |
+| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record`. |
 | `run_and_record <record> <command>...` | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event. |
-| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing)). |
+| `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade, and prints the entry. `NETWORK` names the entry, and the active environment must be its chain. |
 | `settings <vault>` | Prints a vault's settings. |
 | `roles <object>` | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
+| `published <record>`, `created <type> <record>`, `emitted <type> <field> <record>`, `succeeded <record>` | Read a record: the package it published, the object it created whose type contains `<type>`, a field of the event whose type contains `<type>`, and whether it succeeded. |
 
-The first three fail unless exactly one object or event matches. `run_and_record` stops before executing when the record is empty, when the active environment is not `NETWORK` (mainnet and testnet by their chain ID, any other by the environment's name), or when the record is under `deployments/` and already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it.
-
-## IDs from the records
-
-Set the core's IDs, then a vault's, which need `SYMBOL`:
-
-```sh
-CORE_RECORDS="deployments/${NETWORK}/core"
-ORIGINAL=$(published "${CORE_RECORDS}/publish.json")
-REGISTRY=$(created ::registry::Registry "${CORE_RECORDS}/publish.json")
-UPGRADE_CAP=$(created ::package::UpgradeCap "${CORE_RECORDS}/publish.json")
-CORE=$(sui client object "${UPGRADE_CAP}" --json | jq -r '.content.package')
-
-VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
-SHARE="$(published "${VAULT_RECORDS}/publish-share.json")::share::SHARE"
-VAULT=$(emitted ::events::VaultCreated vault_id "${VAULT_RECORDS}/create-vault.json")
-ASSET=$(jq -er '.events[].type | capture("::events::VaultCreated<(?<asset>.+), ").asset' "${VAULT_RECORDS}/create-vault.json")
-```
-
-## Signing
-
-A step whose heading names an address, such as (`OWNER`), takes two commands. `SIGNER` is that address. Building needs no key, so the key stays with its wallet.
-
-```sh
-# 1. Simulate. Only a successful simulation writes the unsigned bytes to tx.b64.
-build_tx "${SIGNER}" ptb <COMMANDS>
-
-# 2. Sign tx.b64 and set SIGNATURE, then execute it and keep the output in RECORD.
-execute_and_record "${RECORD}" "${SIGNATURE}"
-```
-
-- `build_tx` prints the simulation's status and keeps the whole simulation in `dry-run.txt`. Read its events and balance changes before signing.
-- An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
-- `SIGNATURE` is a Sui signature in base64, from an MPC wallet, from a multisig through `sui keytool multi-sig-combine-partial-sig`, or from a key in the client's keystore: `SIGNATURE=$(sui keytool sign --address "${SIGNER}" --data "$(cat tx.b64)" --json | jq -r .suiSignature)`.
-- The bytes fix the gas coin and the versions of the address's owned objects. If `SIGNER` sends another transaction before step 2, build again.
-- `RECORD` is the file the step names; a step without a record writes `result.json`. `execute_and_record` prints `success`, then each event; each step names the events to check.
+The record readers fail unless exactly one package, object or event matches. `run_and_record` stops before executing when the record is empty, when the active environment is not `NETWORK` (mainnet and testnet by their chain ID, any other by the environment's name), or when the record is under `deployments/` and already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it.
