@@ -9,6 +9,10 @@ After creation the Owner changes a vault's settings, fees and Owner, and a Proto
 | `NEW_CREATOR` | Address that takes VaultCreatorRole over from `CREATOR`. |
 | `NEW_ADMIN` | Address that takes ProtocolAdminRole and the UpgradeCap over from `ADMIN`. |
 
+## Before you start
+
+- [ ] A [session](README.md#start-a-session) is started with the vault's IDs.
+
 ## Read the settings
 
 ```sh

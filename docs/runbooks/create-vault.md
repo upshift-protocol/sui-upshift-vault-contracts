@@ -51,6 +51,10 @@ The last column of each table says what can change after creation. The Owner mak
 
 The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them in step 5.
 
+## Before you start
+
+- [ ] A [session](README.md#start-a-session) is started with the core's IDs, and `ASSET` is the deposit asset's coin type.
+
 ## 1. Prepare the share package
 
 The vault's [records](README.md#records) and share package go here. A new session that resumes this vault sets only these two lines.

@@ -10,6 +10,10 @@ The Operator moves a vault's capital, reports its value and brings requests forw
 | `REQUEST` | A withdrawal request: `request_id` in its `WithdrawalRequested` event. |
 | `CAPITAL` | An asset Coin that `OPERATOR` owns. |
 
+## Before you start
+
+- [ ] A [session](README.md#start-a-session) is started with the vault's IDs.
+
 ## Read the vault
 
 ```sh

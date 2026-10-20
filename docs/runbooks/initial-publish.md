@@ -12,7 +12,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 ## Before you start
 
 - [ ] The release commit is checked out and `git status` is clean.
-- [ ] `sui client switch --env "$NETWORK"`, and `sui client active-env` prints it.
+- [ ] A [session](README.md#start-a-session) is started. No IDs exist yet.
 - [ ] `packages/upshift_vault/Published.toml` has no `[published.<network>]` entry for this network, and `deployments/${NETWORK}` does not exist.
 - [ ] The package builds and its tests pass:
 

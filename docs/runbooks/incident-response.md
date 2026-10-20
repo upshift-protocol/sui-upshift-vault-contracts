@@ -8,6 +8,10 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 | `CORRECT_AUM` | The value of all the vault's capital at its subaccounts, in asset base units. |
 | `INCREASE_BPS`, `DECREASE_BPS`, `CUMULATIVE_INCREASE_BPS`, `CUMULATIVE_DECREASE_BPS` | The vault's current bounds, from `aum_limits`. |
 
+## Before you start
+
+- [ ] A [session](README.md#start-a-session) is started with the affected vault's IDs.
+
 ## What each role can do
 
 | Who | Call | Effect |

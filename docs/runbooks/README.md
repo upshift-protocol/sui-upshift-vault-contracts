@@ -13,6 +13,14 @@ Procedures for the people who operate the Upshift vault contracts on Sui. What e
 
 [scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs each step with a key apart from the client, as a wallet does. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 
+## Start a session
+
+Every runbook starts from a shell at the repository root, prepared as follows:
+
+1. Set `NETWORK` and the addresses the runbook names ([variables](#shell-variables)), then run `sui client switch --env "${NETWORK}"`.
+2. Paste the [functions](#functions).
+3. Set the [IDs](#ids-from-the-records) the records already hold: none before the initial publish, then the core's, and a vault's once it is created.
+
 ## Shell variables
 
 The commands read these variables. One address may hold several roles.
@@ -33,7 +41,7 @@ The commands read these variables. One address may hold several roles.
 | `SHARE` | A vault's share type, `<share package ID>::share::SHARE`. |
 | `VAULT` | A shared Vault. |
 
-The IDs come from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
+The IDs come from the [records](#ids-from-the-records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
 
 ## Records
 
@@ -59,6 +67,8 @@ deployments/<network>/
 - IDs are read from these files, not copied by hand.
 - [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a network that is neither mainnet, testnet nor in the package's `Move.toml`, and a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
 - Public full nodes prune old transactions, so these files are the lasting record. Current state, such as the latest `CORE` or a vault's Owner, is read from the objects.
+
+## Functions
 
 These shell functions build and keep transactions, and read the records and the roles:
 
@@ -152,7 +162,9 @@ roles() {
 }
 ```
 
-In a later session, set the IDs from the records:
+## IDs from the records
+
+Set the core's IDs, then a vault's, which need `SYMBOL`:
 
 ```sh
 CORE_RECORDS="deployments/${NETWORK}/core"
@@ -184,5 +196,3 @@ execute_and_record "${RECORD}" <SIGNATURE>
 - `<SIGNATURE>` is a Sui signature in base64, from an MPC wallet, from a multisig through `sui keytool multi-sig-combine-partial-sig`, or from a key in the client's keystore: `sui keytool sign --address "${SIGNER}" --data "$(cat tx.b64)" --json | jq -r .suiSignature`.
 - The bytes fix the gas coin and the versions of the address's owned objects. If `SIGNER` sends another transaction before step 2, build again.
 - `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` prints `success`, then each event; each step names the events to check.
-
-Before a session, run `sui client switch --env "${NETWORK}"` and define the [functions](#records).

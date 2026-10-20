@@ -406,7 +406,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
 
   // A later session sets the IDs from the records, as the runbooks' README gives them.
   const readme = await readFile(join(ROOT, "docs/runbooks/README.md"), "utf8");
-  const [, laterSession] = readme.match(/In a later session, set the IDs from the records:\n\n```sh\n([\s\S]*?)\n```/);
+  const [, laterSession] = readme.match(/## IDs from the records\n\n[^\n]*\n\n```sh\n([\s\S]*?)\n```/);
   const ids = await shell(`cd ${quote(temporary)}\nSYMBOL=UPV1\n${laterSession}\n`
     + 'printf "%s\\n" "$ORIGINAL" "$REGISTRY" "$UPGRADE_CAP" "$CORE" "$SHARE" "$VAULT" "$ASSET"');
   assert.deepEqual(ids.split("\n"),
