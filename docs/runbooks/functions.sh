@@ -58,8 +58,12 @@ run_and_record() {
     | jq -Rrn '[inputs] | join("\n") | . as $text | (fromjson? // null) | if type != "object" then error("the client printed no transaction: \($text)") elif .effects.status.status == "success" then "success", (.events[]? | "\(.type | sub("<.*"; "") | split("::") | last)\t\(.parsedJson | tojson)") else error("the transaction failed: \(.effects.status | tojson)") end'
 }
 execute_and_record() {
-  if [ ! -s tx.b64 ] || [ -z "$2" ]; then
-    echo "execute_and_record: give the record and the signature, where build_tx wrote tx.b64" >&2
+  if [ ! -s tx.b64 ]; then
+    echo "execute_and_record: no tx.b64 here; build_tx did not write one" >&2
+    return 1
+  fi
+  if [ -z "$2" ]; then
+    echo "execute_and_record: no signature; SIGNATURE is not set" >&2
     return 1
   fi
   run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
@@ -113,8 +117,12 @@ roles() {
 }
 sign_tx() {
   local signature
-  if [ -z "$1" ] || [ ! -s tx.b64 ]; then
-    echo "sign_tx: name the signer, where build_tx wrote tx.b64" >&2
+  if [ ! -s tx.b64 ]; then
+    echo "sign_tx: no tx.b64 here; build_tx did not write one" >&2
+    return 1
+  fi
+  if [ -z "$1" ]; then
+    echo "sign_tx: name the signer; its variable is not set" >&2
     return 1
   fi
   if ! signature=$(sui keytool sign --address "$1" --data "$(cat tx.b64)" --json 2> /dev/null | jq -er .suiSignature); then

@@ -354,9 +354,9 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     // No signature, or no bytes, stops before anything executes, and so does a record whose path
     // lost its directory to an unset variable.
     assert.match(execute("/publish-share.json").stderr, /a variable in its path is not set/);
-    assert.match(recorded(`execute_and_record ${quote(scratch)} ''`).stderr, /give the record and the signature/);
+    assert.match(recorded(`execute_and_record ${quote(scratch)} ''`).stderr, /no signature; SIGNATURE is not set/);
     rmSync(join(directory, "tx.b64"));
-    assert.match(execute(scratch).stderr, /give the record and the signature/);
+    assert.match(execute(scratch).stderr, /no tx\.b64 here; build_tx did not write one/);
     writeFileSync(join(directory, "tx.b64"), "AAAA");
     assert.equal(executions(), 7);
     console.log("  PASS  execute_and_record: keeps each record; never overwrites a successful one");
@@ -455,8 +455,9 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     const keyless = sign(`sign_tx ${id("9")}`);
     assert.notEqual(keyless.status, 0);
     assert.match(keyless.stderr, /has no key in the client's keystore\. Sign tx\.b64 with its wallet/);
+    assert.match(sign("sign_tx ''").stderr, /name the signer; its variable is not set/);
     rmSync(join(signing, "tx.b64"));
-    assert.match(sign(`sign_tx ${id("3")}`).stderr, /name the signer, where build_tx wrote tx\.b64/);
+    assert.match(sign(`sign_tx ${id("3")}`).stderr, /no tx\.b64 here; build_tx did not write one/);
     console.log("  PASS  sign_tx: a keystore signature, or what to do without the key");
 
     // load_ids reads the IDs that the network's successful records hold, and prints them.
