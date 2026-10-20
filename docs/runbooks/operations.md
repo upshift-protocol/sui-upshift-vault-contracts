@@ -33,13 +33,13 @@ roles "${VAULT}"
 ```sh
 SUBACCOUNT=0x...                  # registered with register_subaccount
 AMOUNT=...                        # asset base units
-build_tx "${OPERATOR}" ptb \
+build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_withdraw<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}"
-SIGNATURE=$(sign_tx "${OPERATOR}")
+SIGNATURE=$(sign_tx OPERATOR)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -49,13 +49,13 @@ The capital goes to the subaccount's address balance, and deployed AUM rises by 
 
 ```sh
 DEPLOYED_AUM=...                  # the value of all the capital at the subaccounts
-build_tx "${OPERATOR}" ptb \
+build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_update_aum<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" operator_auth "${DEPLOYED_AUM}" @0x6
-SIGNATURE=$(sign_tx "${OPERATOR}")
+SIGNATURE=$(sign_tx OPERATOR)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -68,13 +68,13 @@ execute_and_record result.json "${SIGNATURE}"
 
 ```sh
 REQUEST=0x...                     # request_id in the request's WithdrawalRequested event
-build_tx "${OPERATOR}" ptb \
+build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_expedite_withdrawal<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" operator_auth "@${REQUEST}" @0x6
-SIGNATURE=$(sign_tx "${OPERATOR}")
+SIGNATURE=$(sign_tx OPERATOR)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -87,7 +87,7 @@ The vault cannot pull capital back. Whoever controls the subaccount sends it to 
 ```sh
 CAPITAL=0x...                     # an asset Coin that OPERATOR owns
 AMOUNT=...                        # at most deployed AUM; report a gain first
-build_tx "${OPERATOR}" ptb \
+build_tx OPERATOR ptb \
   --split-coins "@${CAPITAL}" "[${AMOUNT}]" \
   --assign payment \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
@@ -95,7 +95,7 @@ build_tx "${OPERATOR}" ptb \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_deposit<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" payment operator_auth
-SIGNATURE=$(sign_tx "${OPERATOR}")
+SIGNATURE=$(sign_tx OPERATOR)
 execute_and_record result.json "${SIGNATURE}"
 ```
 

@@ -35,8 +35,8 @@ The UpgradeCap's owner is `ADMIN` and its `policy` `0`. `Published.toml`'s entry
 OLD_CORE="${CORE}"
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber + 1')
 RECORD="deployments/${NETWORK}/core/upgrade-${VERSION}.json"
-build_tx "${ADMIN}" upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}"
-SIGNATURE=$(sign_tx "${ADMIN}")
+build_tx ADMIN upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}"
+SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids
 ```

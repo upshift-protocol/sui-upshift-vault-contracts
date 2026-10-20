@@ -68,19 +68,51 @@ execute_and_record() {
   fi
   run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
 }
-build_tx() {
-  local sender="$1" subcommand="$2" result errors arg
-  shift 2
-  rm -f tx.b64
-  if [ -z "${sender}" ]; then
-    echo "build_tx: name the sender; its variable is not set" >&2
+# An address given as such, or by the name of the variable that holds it, such as OWNER.
+_address() {
+  local value
+  if [ -z "$2" ]; then
+    echo "$1: name the signer" >&2
     return 1
   fi
+  case "$2" in
+    0x*[!0-9a-fA-F]* | 0x) ;;
+    0x*) value="$2" ;;
+    [A-Za-z_]*[!A-Za-z0-9_]*) ;;
+    [A-Za-z_]*) eval "value=\${$2-}" ;;
+  esac
+  case "$2" in
+    0x*[!0-9a-fA-F]* | 0x | [A-Za-z_]*[!A-Za-z0-9_]* | [!0A-Za-z_]* | 0[!x]*)
+      echo "$1: $2 is neither an address nor a variable's name" >&2
+      return 1
+      ;;
+  esac
+  if [ -z "${value}" ]; then
+    echo "$1: $2 is not set" >&2
+    return 1
+  fi
+  printf '%s\n' "${value}"
+}
+# The runbooks' IDs and addresses that are not set now.
+_unset() {
+  local name value names=""
+  for name in NETWORK CORE ORIGINAL REGISTRY UPGRADE_CAP SYMBOL ASSET SHARE_PACKAGE CREATOR_CAP SHARE \
+    TREASURY_CAP METADATA_CAP SHARE_CURRENCY ASSET_CURRENCY VAULT ADMIN CREATOR OWNER OPERATOR; do
+    eval "value=\${${name}-}"
+    [ -n "${value}" ] || names="${names}${names:+, }${name}"
+  done
+  printf '%s\n' "${names:-none of the IDs and addresses}"
+}
+build_tx() {
+  local sender subcommand="$2" result errors arg
+  rm -f tx.b64
+  sender=$(_address build_tx "$1") || return 1
+  shift 2
   # An unset variable leaves an argument such as "@", "::vault::..." or "<,${SHARE}>".
   for arg in "$@"; do
     case "${arg}" in
       "" | @ | ::* | *"<,"* | *",,"* | *",>"* | *"<>"* | *"<::"* | *",::"* | *"@]"* | *"@,"*)
-        echo "build_tx: \"${arg}\" lacks a value; a variable in it is not set" >&2
+        echo "build_tx: \"${arg}\" lacks a value. Not set now: $(_unset)" >&2
         return 1
         ;;
     esac
@@ -122,17 +154,14 @@ roles() {
           | group_by(.role) | map({key: .[0].role, value: (map(.address) | sort)}) | from_entries)}' <<< "${object}"
 }
 sign_tx() {
-  local signature
+  local signer signature
   if [ ! -s tx.b64 ]; then
     echo "sign_tx: no tx.b64 here; build_tx did not write one" >&2
     return 1
   fi
-  if [ -z "$1" ]; then
-    echo "sign_tx: name the signer; its variable is not set" >&2
-    return 1
-  fi
-  if ! signature=$(sui keytool sign --address "$1" --data "$(cat tx.b64)" --json 2> /dev/null | jq -er .suiSignature); then
-    echo "sign_tx: $1 has no key in the client's keystore. Sign tx.b64 with its wallet and set SIGNATURE to the signature in base64." >&2
+  signer=$(_address sign_tx "$1") || return 1
+  if ! signature=$(sui keytool sign --address "${signer}" --data "$(cat tx.b64)" --json 2> /dev/null | jq -er .suiSignature); then
+    echo "sign_tx: ${signer} has no key in the client's keystore. Sign tx.b64 with its wallet and set SIGNATURE to the signature in base64." >&2
     return 1
   fi
   printf '%s\n' "${signature}"

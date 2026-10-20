@@ -18,13 +18,13 @@ Procedures for the people who operate the Upshift vault contracts on Sui. Each r
 A step whose heading names an address, such as (`ADMIN`), is signed by that address in three commands. From [initial publish](initial-publish.md#1-publish-admin):
 
 ```sh
-build_tx "${ADMIN}" publish packages/upshift_vault
-SIGNATURE=$(sign_tx "${ADMIN}")
+build_tx ADMIN publish packages/upshift_vault
+SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-1. `build_tx` simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds. It keeps the whole simulation in `dry-run.txt`: read its events and balance changes before signing. An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`; look the module up in the package's sources.
-2. `sign_tx` signs `tx.b64` with the address's key in the client's keystore. Otherwise sign `tx.b64` with the address's wallet and set `SIGNATURE` to the signature in base64: an MPC wallet returns one, and `sui keytool multi-sig-combine-partial-sig` combines a multisig's.
+1. `build_tx` takes the signer by its variable's name, so that an unset one is named, and simulates the transaction. Only if the simulation succeeds does it write the unsigned bytes to `tx.b64`. It keeps the whole simulation in `dry-run.txt`: read its events and balance changes before signing. An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`; look the module up in the package's sources.
+2. `sign_tx` signs `tx.b64` with the signer's key in the client's keystore. Otherwise sign `tx.b64` with the address's wallet and set `SIGNATURE` to the signature in base64: an MPC wallet returns one, and `sui keytool multi-sig-combine-partial-sig` combines a multisig's.
 3. `execute_and_record` executes the signed bytes, keeps the client's output in `RECORD` and prints `success`, then each event. A step without a record keeps it in `result.json`.
 
 The bytes fix the gas coin and the versions of the address's owned objects. If the address sends another transaction before step 3, build again.
@@ -83,8 +83,8 @@ deployments/<network>/
 | Function | Does |
 |---|---|
 | `load_ids [<symbol>]` | Sets and prints the IDs the network's successful records hold: the core's, and with a symbol the vault's. |
-| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds. It stops on an argument that an unset variable left empty. |
-| `sign_tx <address>` | Prints the signature of `tx.b64` by the address's key in the client's keystore. |
+| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds. The sender is an address or the name of a variable that holds one, such as `OWNER`. It stops on an unset sender or an argument that an unset variable left empty, and names what is not set. |
+| `sign_tx <signer>` | Prints the signature of `tx.b64` by the signer's key in the client's keystore. The signer is given as `build_tx`'s sender is. |
 | `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record`. |
 | `run_and_record <record> <command>...` | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event. |
 | `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade, and prints the entry. `NETWORK` names the entry, and the active environment must be its chain. |

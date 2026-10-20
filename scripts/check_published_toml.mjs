@@ -16,7 +16,7 @@
 //     of a transaction and executes nothing without a signature; run_and_record executes nothing
 //     when NETWORK is not the client's, and keeps a transaction the client executes itself the same
 //     way;
-//     build_tx writes tx.b64 only after a successful simulation and stops on an unset variable;
+//     build_tx writes tx.b64 only after a successful simulation and names an unset variable;
 //     settings prints what was decided; sign_tx signs with a key in the client's keystore or says
 //     what to do without one; load_ids reads and prints the IDs the successful records hold.
 import assert from "node:assert/strict";
@@ -401,10 +401,14 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     const build = (command, status, env = {}) => run(command, {
       cwd: signing, env: { STUB_STATUS: status, STUB_BUILT: built, ...env },
     });
-    const ptb = `build_tx ${id("3")} ptb --move-call 0x2::clock::timestamp_ms @0x6`;
-    // An unset variable stops it before the client runs.
+    // The sender by its variable's name, here; by its address, in the publish below.
+    const ptb = `OWNER=${id("3")}\nbuild_tx OWNER ptb --move-call 0x2::clock::timestamp_ms @0x6`;
+    // An unset variable stops it before the client runs, and is named.
     for (const [command, message] of [
-      ['build_tx "" ptb', /name the sender/],
+      ['build_tx "" ptb', /build_tx: name the signer/],
+      ["build_tx OWNER ptb", /build_tx: OWNER is not set/],
+      ['build_tx "0x1 OWNER" ptb', /build_tx: 0x1 OWNER is neither an address nor a variable's name/],
+      [`CORE=\nbuild_tx ${id("3")} ptb --move-call "\${CORE}::vault::pause"`, /"::vault::pause" lacks a value\. Not set now: .*CORE/],
       [`build_tx ${id("3")} ptb --move-call 0x2::m::f "@"`, /"@" lacks a value/],
       [`build_tx ${id("3")} ptb --move-call "::vault::pause<${id("1")}::a::A,>"`, /lacks a value/],
     ]) {
@@ -460,7 +464,9 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     const keyless = sign(`sign_tx ${id("9")}`);
     assert.notEqual(keyless.status, 0);
     assert.match(keyless.stderr, /has no key in the client's keystore\. Sign tx\.b64 with its wallet/);
-    assert.match(sign("sign_tx ''").stderr, /name the signer; its variable is not set/);
+    assert.match(sign("sign_tx ''").stderr, /sign_tx: name the signer/);
+    assert.match(sign("sign_tx OWNER").stderr, /sign_tx: OWNER is not set/);
+    assert.equal(sign(`OWNER=${id("3")}\nsign_tx OWNER`).stdout.trim(), "SIGNED");
     rmSync(join(signing, "tx.b64"));
     assert.match(sign(`sign_tx ${id("3")}`).stderr, /no tx\.b64 here; build_tx did not write one/);
     console.log("  PASS  sign_tx: a keystore signature, or what to do without the key");

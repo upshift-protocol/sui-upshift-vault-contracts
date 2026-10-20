@@ -113,10 +113,10 @@ Destroying the UpgradeCap in the publishing transaction leaves no key that could
 
 ```sh
 RECORD="${VAULT_RECORDS}/publish-share.json"
-build_tx "${CREATOR}" ptb \
+build_tx CREATOR ptb \
   --publish "${SHARE_DIR}" --assign upgrade_cap \
   --move-call 0x2::package::make_immutable upgrade_cap
-SIGNATURE=$(sign_tx "${CREATOR}")
+SIGNATURE=$(sign_tx CREATOR)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 record_publication "${SHARE_DIR}" "${RECORD}"
 sui client verify-source "${SHARE_DIR}"
@@ -142,10 +142,10 @@ A separate transaction from step 2: the package's `init` transfers the ShareCrea
 
 ```sh
 RECORD="${VAULT_RECORDS}/create-share.json"
-build_tx "${CREATOR}" ptb \
+build_tx CREATOR ptb \
   --move-call "${SHARE_PACKAGE}::${SHARE_MODULE}::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
   --transfer-objects "[caps.0, caps.1]" "@${CREATOR}"
-SIGNATURE=$(sign_tx "${CREATOR}")
+SIGNATURE=$(sign_tx CREATOR)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids "${SYMBOL}"
 ```
@@ -158,7 +158,7 @@ A separate transaction from step 3: the currency that step 3 shares cannot be us
 
 ```sh
 RECORD="${VAULT_RECORDS}/create-vault.json"
-build_tx "${CREATOR}" ptb \
+build_tx CREATOR ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign performance_recipients \
@@ -177,7 +177,7 @@ build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::coin_entry::create_vault_and_share<${ASSET},${SHARE}>" \
     "@${REGISTRY}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
     creator_auth params @0x6
-SIGNATURE=$(sign_tx "${CREATOR}")
+SIGNATURE=$(sign_tx CREATOR)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids "${SYMBOL}"
 ```
@@ -190,7 +190,7 @@ One transaction with the calls this vault needs. For example, a subaccount and t
 
 ```sh
 RECORD="${VAULT_RECORDS}/configure.json"
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
@@ -198,7 +198,7 @@ build_tx "${OWNER}" ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
   --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 1000 500
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
@@ -210,7 +210,7 @@ When `CREATOR` is also `OWNER`. `coin_entry::create_vault` returns the vault wit
 
 ```sh
 RECORD="${VAULT_RECORDS}/create-vault.json"
-build_tx "${CREATOR}" ptb \
+build_tx CREATOR ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign performance_recipients \
@@ -238,7 +238,7 @@ build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
     vault "@${REGISTRY}" owner_auth \
   --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}"
-SIGNATURE=$(sign_tx "${CREATOR}")
+SIGNATURE=$(sign_tx CREATOR)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids "${SYMBOL}"
 ```

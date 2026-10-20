@@ -22,12 +22,12 @@ OWNER=0x...                       # roles "${VAULT}" prints the current Owner
 Do this first, for each affected vault.
 
 ```sh
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
   --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -43,13 +43,13 @@ Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `Operator
 
 ```sh
 COMPROMISED=0x...                 # the Operator's address
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
   --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -75,7 +75,7 @@ Only when deployed AUM is wrong. While the vault is paused, no report may raise 
 CORRECT_AUM=...                   # the value of all the capital at the subaccounts
 read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(settings "${VAULT}" \
   | jq -r '.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
@@ -97,7 +97,7 @@ build_tx "${OWNER}" ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth "${CUMULATIVE_INCREASE_BPS}" "${CUMULATIVE_DECREASE_BPS}" \
   --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}"
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 settings "${VAULT}"
 ```
@@ -111,12 +111,12 @@ settings "${VAULT}"
 When the cause is fixed and the share price is right. The AUM correction has reopened the vault already, unless its `unpause` was dropped.
 
 ```sh
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
   --move-call "${CORE}::vault::unpause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 

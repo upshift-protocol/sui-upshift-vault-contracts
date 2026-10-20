@@ -29,7 +29,7 @@ roles "${VAULT}"
 One transaction may hold any number of the calls below. For example, a minimum deposit and a cooldown:
 
 ```sh
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
@@ -37,7 +37,7 @@ build_tx "${OWNER}" ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth 1000000 \
   --move-call "${CORE}::vault::set_cooldown<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 86400000
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -63,7 +63,7 @@ Each call takes `"@${VAULT}" "@${REGISTRY}" owner_auth`, then:
 ```sh
 RECIPIENT_A=0x...
 RECIPIENT_B=0x...
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::fees::collector" "@${RECIPIENT_A}" 700000 --assign first \
   --move-call "${CORE}::fees::collector" "@${RECIPIENT_B}" 300000 --assign second \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[first, second]" --assign collectors \
@@ -74,7 +74,7 @@ build_tx "${OWNER}" ptb \
   --assign owner_auth \
   --move-call "${CORE}::vault::update_fee_collectors<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth collectors
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -88,13 +88,13 @@ execute_and_record result.json "${SIGNATURE}"
 The rate is in millionths. It applies at once, also to gains not yet charged.
 
 ```sh
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
   --move-call "${CORE}::vault::update_performance_fee<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 100000
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -107,13 +107,13 @@ execute_and_record result.json "${SIGNATURE}"
 1. Schedule the rate in bps:
 
    ```sh
-   build_tx "${OWNER}" ptb \
+   build_tx OWNER ptb \
      --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
        "@${VAULT}" "@${REGISTRY}" \
      --assign owner_auth \
      --move-call "${CORE}::vault::schedule_management_fee_change<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth 150 @0x6
-   SIGNATURE=$(sign_tx "${OWNER}")
+   SIGNATURE=$(sign_tx OWNER)
    execute_and_record result.json "${SIGNATURE}"
    ```
 
@@ -122,13 +122,13 @@ execute_and_record result.json "${SIGNATURE}"
 2. From `ready_at_ms` and before `expires_at_ms`, apply it:
 
    ```sh
-   build_tx "${OWNER}" ptb \
+   build_tx OWNER ptb \
      --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
        "@${VAULT}" "@${REGISTRY}" \
      --assign owner_auth \
      --move-call "${CORE}::vault::execute_management_fee_change<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth @0x6
-   SIGNATURE=$(sign_tx "${OWNER}")
+   SIGNATURE=$(sign_tx OWNER)
    execute_and_record result.json "${SIGNATURE}"
    ```
 
@@ -139,14 +139,14 @@ To drop the scheduled rate, call `cancel_management_fee_change` with `"@${VAULT}
 ## Share metadata (`OWNER`)
 
 ```sh
-build_tx "${OWNER}" ptb \
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
   --move-call "${CORE}::vault::update_metadata<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" "@${SHARE_CURRENCY}" owner_auth \
     '"Upshift Vault Share"' '"Shares of an Upshift vault"' '"https://example.com/icon.png"'
-SIGNATURE=$(sign_tx "${OWNER}")
+SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -159,13 +159,13 @@ execute_and_record result.json "${SIGNATURE}"
 
    ```sh
    NEW_OWNER=0x...
-   build_tx "${OWNER}" ptb \
+   build_tx OWNER ptb \
      --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
        "@${VAULT}" "@${REGISTRY}" \
      --assign owner_auth \
      --move-call "${CORE}::vault::nominate_owner<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth "@${NEW_OWNER}" @0x6
-   SIGNATURE=$(sign_tx "${OWNER}")
+   SIGNATURE=$(sign_tx OWNER)
    execute_and_record result.json "${SIGNATURE}"
    ```
 
@@ -174,9 +174,9 @@ execute_and_record result.json "${SIGNATURE}"
 2. `NEW_OWNER` accepts before then. From here on, `OWNER` is the new address:
 
    ```sh
-   build_tx "${NEW_OWNER}" ptb \
+   build_tx NEW_OWNER ptb \
      --move-call "${CORE}::vault::accept_owner<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6
-   SIGNATURE=$(sign_tx "${NEW_OWNER}")
+   SIGNATURE=$(sign_tx NEW_OWNER)
    execute_and_record result.json "${SIGNATURE}"
    OWNER="${NEW_OWNER}"
    roles "${VAULT}"
@@ -194,12 +194,12 @@ To replace an address, grant the new one and revoke the old in one transaction:
 ADMIN=0x...
 CREATOR=0x...                     # the address to replace
 NEW_CREATOR=0x...
-build_tx "${ADMIN}" ptb \
+build_tx ADMIN ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_vault_creator" "@${REGISTRY}" admin_auth "@${NEW_CREATOR}" \
   --move-call "${CORE}::registry::revoke_vault_creator" "@${REGISTRY}" admin_auth "@${CREATOR}"
-SIGNATURE=$(sign_tx "${ADMIN}")
+SIGNATURE=$(sign_tx ADMIN)
 execute_and_record result.json "${SIGNATURE}"
 roles "${REGISTRY}"
 ```

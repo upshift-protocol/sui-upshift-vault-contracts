@@ -196,9 +196,9 @@ async function replaceIn(path, from, to) {
 // A transaction no runbook gives, signed and executed as the runbooks' steps are.
 const OWNER_AUTH = '--move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" '
   + '"@${VAULT}" "@${REGISTRY}" --assign owner_auth';
-const ownerCall = (target, args = "") => `build_tx "\${OWNER}" ptb ${OWNER_AUTH} `
+const ownerCall = (target, args = "") => `build_tx OWNER ptb ${OWNER_AUTH} `
   + `--move-call "\${CORE}::${target}<\${ASSET},\${SHARE}>" "@\${VAULT}" "@\${REGISTRY}" owner_auth ${args}`
-  + ' && SIGNATURE=$(sign_tx "${OWNER}") && execute_and_record result.json "${SIGNATURE}"';
+  + ' && SIGNATURE=$(sign_tx OWNER) && execute_and_record result.json "${SIGNATURE}"';
 
 async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const chainId = (await command([...clientArgs, "chain-identifier", "--format", "hex"])).trim();

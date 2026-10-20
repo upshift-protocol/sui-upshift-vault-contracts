@@ -32,8 +32,8 @@ sui move --warnings-are-errors test --path packages/upshift_vault --build-env "$
 
 ```sh
 RECORD="deployments/${NETWORK}/core/publish.json"
-build_tx "${ADMIN}" publish packages/upshift_vault
-SIGNATURE=$(sign_tx "${ADMIN}")
+build_tx ADMIN publish packages/upshift_vault
+SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids
 ```
@@ -55,11 +55,11 @@ Expect `Source verification succeeded!`. Upgrades read the file.
 
 ```sh
 RECORD="deployments/${NETWORK}/core/grant-vault-creator.json"
-build_tx "${ADMIN}" ptb \
+build_tx ADMIN ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_vault_creator" "@${REGISTRY}" admin_auth "@${CREATOR}"
-SIGNATURE=$(sign_tx "${ADMIN}")
+SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
@@ -70,11 +70,11 @@ Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
 ```sh
 SECOND_ADMIN=0x...                # held apart from ADMIN
 RECORD="deployments/${NETWORK}/core/grant-protocol-admin.json"
-build_tx "${ADMIN}" ptb \
+build_tx ADMIN ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_protocol_admin" "@${REGISTRY}" admin_auth "@${SECOND_ADMIN}"
-SIGNATURE=$(sign_tx "${ADMIN}")
+SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
