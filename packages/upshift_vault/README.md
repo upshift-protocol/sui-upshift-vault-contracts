@@ -114,7 +114,7 @@ stateDiagram-v2
 2. Call `share::create_share`.
 3. In a later transaction, call `coin_entry::create_vault_and_share` with `Auth<Registry, VaultCreatorRole>` and `VaultParams`.
 
-Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands, signed with an MPC wallet, are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
+Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
 
 ### Deposits and redemption
 
@@ -244,7 +244,7 @@ Each version carries a marker, `versioning::breaking_version!()`, and the Regist
 2. Upgrade with the UpgradeCap.
 3. If the marker was raised, call `retire_older_versions` on the **new** package.
 
-The commands, signed with an MPC wallet, are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
+The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 
 | Point in time | Registry minimum | Earlier package (marker 1) | New package (marker 2) |
 |---|---|---|---|

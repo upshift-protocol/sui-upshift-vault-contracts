@@ -16,7 +16,7 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 - [ ] `node scripts/test_runbooks.mjs` passes. For a release that changes state handling, the same upgrade has run on Testnet over a vault with deposits and pending requests.
 - [ ] `sui client object "${UPGRADE_CAP}" --json` shows owner `ADMIN` and `policy` `0`.
 
-## 1. Upgrade — MPC `ADMIN`
+## 1. Upgrade (`ADMIN`)
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber + 1')
@@ -48,7 +48,7 @@ Both versions run now. Switch every caller before step 4.
 - Call targets change to the new `CORE`. Types and the events of existing types keep `ORIGINAL`.
 - Types and events added by this upgrade carry the new `CORE`'s ID.
 
-## 4. Retire earlier versions — any address, only if the marker was raised
+## 4. Retire earlier versions (any address), only if the marker was raised
 
 Step 3 can take days, so this step sets `VERSION` and `OLD_CORE` again, from the UpgradeCap and the records. Set the other IDs from the [records](README.md#records) first.
 
@@ -60,7 +60,7 @@ run_and_record "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" \
   sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}" --json
 ```
 
-It needs no role, so any funded address may send it; the MPC flow is not needed. Through the new package it raises the Registry's minimum to the new marker. Commit the record.
+It needs no role, so any funded address may send it from the client. Through the new package it raises the Registry's minimum to the new marker. Commit the record.
 
 - Check `MinVersionRaised` with the previous and the new minimum. A repeated call emits nothing.
 - `sui client object "${REGISTRY}" --json` shows the new `versioning.min_version`.

@@ -41,7 +41,7 @@ Every Owner call below takes the same authorization, written once per transactio
 
 An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward. It cannot pay itself.
 
-1. Pause and revoke — MPC `OWNER`:
+1. Pause and revoke, signed by `OWNER`:
 
    ```sh
    build_tx "${OWNER}" ptb \
@@ -60,7 +60,7 @@ An Operator can send idle capital only to registered subaccounts, report AUM wit
 
 ## Deployed AUM is wrong
 
-While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, so no second signer is needed and no one trades at the wrong price in between — MPC `OWNER`:
+While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, so no second signer is needed and no one trades at the wrong price in between. Signed by `OWNER`:
 
 ```sh
 build_tx "${OWNER}" ptb \
@@ -94,13 +94,13 @@ build_tx "${OWNER}" ptb \
 
 ## A subaccount is compromised or capital is lost
 
-1. Pause and `deregister_subaccount` the address — MPC `OWNER`, one transaction as in the Operator case.
+1. Pause and `deregister_subaccount` the address in one transaction signed by `OWNER`, as in the Operator case.
 2. Report the loss with [the AUM correction](#deployed-aum-is-wrong), without `unpause`.
 3. Unpause when the share price is right.
 
 ## A fee recipient is compromised
 
-MPC `OWNER` replaces it as in [fee recipients](settings.md#fee-recipients-mpc-owner), without the collection that pays the current recipients. Fees already paid out are gone; fees still in the pool go to the new list.
+`OWNER` replaces it as in [fee recipients](settings.md#fee-recipients-owner), without the collection that pays the current recipients. Fees already paid out are gone; fees still in the pool go to the new list.
 
 ## The Owner key is at risk
 

@@ -4,7 +4,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 
 ## Decide first
 
-- **`ADMIN` publishes.** The publisher receives ProtocolAdminRole and the UpgradeCap, so publishing from the MPC address leaves nothing to hand over. If the MPC wallet cannot sign a publish transaction, follow [Fallback: publish from a deployer key](#fallback-publish-from-a-deployer-key).
+- **`ADMIN` publishes.** The publisher receives ProtocolAdminRole and the UpgradeCap, so publishing from `ADMIN` leaves nothing to hand over. If `ADMIN`'s wallet cannot sign a publish transaction, follow [Fallback: publish from a deployer key](#fallback-publish-from-a-deployer-key).
 - **`CREATOR`**, the address that creates vaults. It may be `ADMIN`.
 - **Keep the UpgradeCap on the compatible policy.** The PAS release is an upgrade of this package. Do not restrict the cap or make the package immutable.
 - **A second ProtocolAdmin.** If `ADMIN`'s key is lost, no one can grant or revoke protocol roles until an upgrade adds a way. A second ProtocolAdmin, held apart from `ADMIN`, is the only recovery inside the contracts (step 4).
@@ -23,7 +23,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 
 - [ ] `ADMIN` holds SUI for gas. The dry run in step 1 shows the cost.
 
-## 1. Publish — MPC `ADMIN`
+## 1. Publish (`ADMIN`)
 
 ```sh
 build_tx "${ADMIN}" publish packages/upshift_vault
@@ -51,7 +51,7 @@ sui client verify-source packages/upshift_vault
 
 Expect `Source verification succeeded!`. Upgrades read the file.
 
-## 3. Grant VaultCreatorRole — MPC `ADMIN`
+## 3. Grant VaultCreatorRole (`ADMIN`)
 
 ```sh
 build_tx "${ADMIN}" ptb \
@@ -62,7 +62,7 @@ build_tx "${ADMIN}" ptb \
 
 Sign and execute with `RECORD="deployments/${NETWORK}/core/grant-vault-creator.json"`. Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
 
-## 4. Grant a second ProtocolAdmin — MPC `ADMIN`, if decided
+## 4. Grant a second ProtocolAdmin (`ADMIN`), if decided
 
 The same transaction as step 3 with `grant_protocol_admin` and the second address, recorded in `grant-protocol-admin.json`. Check `RoleGranted` with ProtocolAdminRole.
 
@@ -80,7 +80,7 @@ Commit `packages/upshift_vault/Published.toml` and `deployments/${NETWORK}`.
 
 ## Fallback: publish from a deployer key
 
-If the MPC wallet cannot sign a publish, a temporary deployer key `DEPLOYER` publishes. It is the client's active address for both commands below.
+If `ADMIN`'s wallet cannot sign a publish, a temporary deployer key `DEPLOYER` publishes. It is the client's active address for both commands below.
 
 ```sh
 RECORD="deployments/${NETWORK}/core/publish.json"

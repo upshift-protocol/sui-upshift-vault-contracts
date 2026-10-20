@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Follow the runbooks in docs/runbooks on a temporary local Sui network with its own keys; the
-// user's wallet and the public networks are never used. Each step a runbook gives to an MPC wallet
-// goes through the runbooks' build_tx, is signed by a key the client does not hold and is executed
-// by execute_and_record, so the commands are the ones an operator runs against Testnet or Mainnet.
-//   initial-publish.md: the MPC publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap;
+// user's wallet and the public networks are never used. Each step a runbook has an address sign goes
+// through the runbooks' build_tx, is signed by a key the client does not hold and is executed by
+// execute_and_record, so the commands are the ones an operator runs against Testnet or Mainnet.
+//   initial-publish.md: ADMIN publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap;
 //     the records give the IDs and Published.toml; in the fallback, a deployer key hands the
-//     Registry and the UpgradeCap to the MPC in one transaction, and record_publication leaves the
+//     Registry and the UpgradeCap to ADMIN in one transaction, and record_publication leaves the
 //     Published.toml that the client wrote itself; a rerun or another network publishes nothing.
-//   create-vault.md: an immutable share package and its currency, a vault created by the MPC and
+//   create-vault.md: an immutable share package and its currency, a vault created by CREATOR and
 //     set up by the Owner, the IDs a later session reads from the records, and a deposit's dry run;
 //     then creation and setup in one transaction, where the share's metadata still changes.
 //   operations.md: capital out and back, gains reported and performance fees charged, a request
@@ -19,8 +19,8 @@
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
 //     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
 //   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; the
-//     Owner hands the vault to a new MPC, after which the old Owner's Auth aborts and build_tx writes
-//     no bytes.
+//     Owner hands the vault to a new address, after which the old Owner's Auth aborts and build_tx
+//     writes no bytes.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -42,10 +42,10 @@ const REQUESTED = 400_000_000n;
 const AUM_INCREASE_BPS = "1000";
 const AUM_DECREASE_BPS = "500";
 
-// A wallet whose key lives in its own keystore, as an MPC wallet's does. `build(sender, args)` runs
-// build_tx in a directory of its own, the wallet signs the tx.b64 there, and `execute(work, path,
-// signature)` runs execute_and_record in that directory.
-async function mpcWallet(directory, { build, execute }) {
+// A wallet whose key lives in a keystore apart from the client's: a hot wallet, and a stand-in for an
+// MPC wallet or a multisig. `build(sender, args)` runs build_tx in a directory of its own, the wallet
+// signs the tx.b64 there, and `execute(work, path, signature)` runs execute_and_record there.
+async function keystoreWallet(directory, { build, execute }) {
   await mkdir(directory);
   const keystore = join(directory, "sui.keystore");
   const config = join(directory, "client.yaml");
@@ -58,10 +58,10 @@ async function mpcWallet(directory, { build, execute }) {
     "sui", "client", "--client.config", config, "new-address", "ed25519", "--json",
   ]));
   const sign = async (bytes) => JSON.parse(await command([
-    "sui", "keytool", "--keystore-path", keystore, "--json", "sign", "--address", address,
-    "--data", bytes,
+    "sui", "keytool", "--keystore-path", keystore, "sign", "--address", address, "--data", bytes,
+    "--json",
   ])).suiSignature;
-  // One MPC step, kept in `path` or, as the runbooks keep a step without a record, in result.json.
+  // One signed step, kept in `path` or, as the runbooks keep a step without a record, in result.json.
   const step = async (path, args) => {
     const { work, status, stdout, stderr } = await build(address, args);
     assert.equal(status, 0, stdout + stderr);
@@ -152,11 +152,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     roles: async (object) => (await shell(`roles ${quote(object)}`)).split("\n").map((line) => line.split("\t")),
   };
   const recordPublication = (path, record) => shell(`record_publication ${quote(path)} ${quote(record)}`);
-  // The runbooks' signing: build_tx where the MPC wallet finds tx.b64, then execute_and_record there.
+  // The runbooks' signing: build_tx where the wallet finds tx.b64, then execute_and_record there.
   const signing = {
     build: async (sender, args) => {
       const work = await mkdtemp(join(temporary, "signing-"));
-      const built = await runCommand(operatorShell(`cd ${quote(work)}\nbuild_tx ${[sender, ...args].map(quote).join(" ")}`));
+      const step = `build_tx ${[sender, ...args].map(quote).join(" ")}`;
+      const built = await runCommand(operatorShell(`cd ${quote(work)}\n${step}`));
       return { work, ...built };
     },
     execute: async (work, path, signature) => {
@@ -177,14 +178,14 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--transfer-objects", "[coin]", `@${address}`, "--gas-budget", GAS_BUDGET, "--json",
   );
   const wallet = async (label) => {
-    const mpc = await mpcWallet(join(temporary, label), signing);
-    await fund(mpc.address);
-    return mpc;
+    const signer = await keystoreWallet(join(temporary, label), signing);
+    await fund(signer.address);
+    return signer;
   };
-  const admin = await wallet("admin-mpc");
-  const owner = await wallet("owner-mpc");
-  const successor = await wallet("successor-mpc");
-  const operator = await wallet("operator-mpc");
+  const admin = await wallet("admin-wallet");
+  const owner = await wallet("owner-wallet");
+  const successor = await wallet("successor-wallet");
+  const operator = await wallet("operator-wallet");
   const verifySource = async (path) => assert.match(
     await command([...clientArgs, "verify-source", path]), /Source verification succeeded/,
   );
@@ -223,14 +224,14 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   ]);
   // An object that does not exist fails instead of listing no one.
   await assert.rejects(read.roles(`0x${"e".repeat(64)}`));
-  console.log("  PASS  the MPC publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap");
+  console.log("  PASS  ADMIN publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap");
   console.log("  PASS  the records give the IDs and Published.toml; verify-source succeeds");
 
   // The fallback for a wallet that cannot sign a publish: a deployer key publishes and hands
   // everything over in one transaction.
   const fallbackPath = join(temporary, "core-fallback");
   await packageCopy(join(ROOT, "packages/upshift_vault"), fallbackPath, chainId);
-  // Its records stand apart from those of the MPC's publish.
+  // Its records stand apart from those of ADMIN's publish.
   const fallbackRecords = join(temporary, "fallback/deployments/localnet/core");
   const fallbackRecord = join(fallbackRecords, "publish.json");
   const publishFallback = runAndRecord(fallbackRecord, "publish", fallbackPath, "--json");
@@ -263,7 +264,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "ptb", "--move-call", `${fallback}::registry::auth<${fallback}::roles::ProtocolAdminRole>`,
     `@${fallbackRegistry}`, "--gas-budget", GAS_BUDGET,
   );
-  console.log("  PASS  fallback: a deployer key hands everything to the MPC in one transaction");
+  console.log("  PASS  fallback: a deployer key hands everything to ADMIN in one transaction");
   console.log("  PASS  fallback: a rerun or another network publishes nothing");
 
   // === create-vault.md ===
@@ -374,7 +375,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const [{ vault_id: createdId, owner: vaultOwner }] = emitted(vaultCreated, core, "VaultCreated");
   assert.equal(vaultId, createdId);
   assert.equal(vaultOwner, owner.address);
-  console.log("  PASS  the share package is immutable; the MPC creates the vault");
+  console.log("  PASS  the share package is immutable; CREATOR creates the vault");
 
   // The Owner sets the vault up in one transaction.
   const ownerAuth = (pkg) => [
@@ -764,7 +765,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert(publication.includes(`published-at = "${latest}"\noriginal-id = "${core}"\nversion = 2\n`), publication);
   assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
   await verifySource(corePath);
-  console.log("  PASS  the MPC upgrades; Published.toml records version 2");
+  console.log("  PASS  ADMIN upgrades; Published.toml records version 2");
 
   // Until retirement both versions run. The earlier one keeps its own marker, so it retires nothing.
   await client(...deposit(core, await mint(DEPOSIT)));
@@ -847,7 +848,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await client(...deposit(latest, blocked));
   console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");
 
-  // The Owner hands the vault to a new MPC address, which accepts within 24 hours.
+  // The Owner hands the vault to a new address, which accepts within 24 hours.
   await owner.run("ptb", ...ownerAuth(latest), ...ownerCall(latest, "nominate_owner", `@${successor.address}`, CLOCK));
   const [ownerLine, nomineeLine, ...others] = await read.roles(vaultId);
   assert.deepEqual(ownerLine, ["OwnerRole", owner.address]);
@@ -866,8 +867,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.notEqual(stale.status, 0);
   assert.match(stale.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
   await assert.rejects(readFile(join(stale.work, "tx.b64")));
-  console.log("  PASS  the Owner hands the vault to a new MPC");
+  console.log("  PASS  the Owner hands the vault to a new address");
 }
 
-console.log("test_runbooks: the runbooks on a temporary local Sui network, signed as an MPC wallet signs.");
+console.log("test_runbooks: the runbooks on a temporary local Sui network, signed by keys apart from the client.");
 await withLocalNetwork("upshift-runbooks-", verifyRunbooks);

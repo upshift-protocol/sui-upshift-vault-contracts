@@ -19,7 +19,7 @@ The last column of each table says what can change after creation. The Owner mak
 | Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed. |
 | Share decimals | The asset's decimals, at most 18. | Fixed. |
 | Share symbol | | Fixed. |
-| Share name, description, icon URL | | `update_metadata` ([step 2](#2-publish-it-immutable--mpc-creator)). |
+| Share name, description, icon URL | | `update_metadata` ([step 2](#2-publish-it-immutable-creator)). |
 
 **`vault_params::new`**, in argument order. Amounts are in asset base units.
 
@@ -73,7 +73,7 @@ Set the constants in `${SHARE_DIR}/sources/share.move` (`DECIMALS`, `SYMBOL`, `N
 sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK"
 ```
 
-## 2. Publish it immutable — MPC `CREATOR`
+## 2. Publish it immutable (`CREATOR`)
 
 ```sh
 build_tx "${CREATOR}" ptb \
@@ -105,7 +105,7 @@ sui client verify-source "${SHARE_DIR}"
 
 `CREATOR_CAP` is owned by `CREATOR`. No UpgradeCap is created, so `Published.toml` has no `upgrade-capability`. Expect `Source verification succeeded!`.
 
-## 3. Create the currency — MPC `CREATOR`
+## 3. Create the currency (`CREATOR`)
 
 A separate transaction from step 2: the package's `init` transfers the ShareCreatorCap to the publisher, so later commands of step 2 cannot use it.
 
@@ -127,7 +127,7 @@ Look up `ASSET_CURRENCY`, the object ID of `0x2::coin_registry::Currency<ASSET>`
 
 Mint no share before step 4: creation aborts while any share is in circulation.
 
-## 4. Create the vault — MPC `CREATOR`
+## 4. Create the vault (`CREATOR`)
 
 A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead. Replace the example values with the ones decided above.
 
@@ -156,7 +156,7 @@ Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `V
 - `VaultCreated`: `owner` is `OWNER`.
 - `RoleGranted`: OperatorRole for each operator.
 
-## 5. Configure the vault — MPC `OWNER`
+## 5. Configure the vault (`OWNER`)
 
 One transaction with the calls this vault needs. For example, a subaccount, the cumulative AUM bounds and the limits:
 
@@ -179,7 +179,7 @@ Other calls that often belong here take the same first three arguments: `attach_
 
 ## Steps 4 and 5 in one transaction
 
-When `CREATOR` is also `OWNER` — MPC `CREATOR`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's `owner` input must be `CREATOR`, or `vault::auth` aborts.
+When `CREATOR` is also `OWNER`, signed by `CREATOR`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's `owner` input must be `CREATOR`, or `vault::auth` aborts.
 
 ```sh
 build_tx "${CREATOR}" ptb \

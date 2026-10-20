@@ -1,6 +1,6 @@
 # Runbooks
 
-Procedures for the people who operate the Upshift vault contracts on Sui and sign with an MPC wallet. What each call does is in the [core package README](../../packages/upshift_vault/README.md); these pages give the order of the calls and what to check after each.
+Procedures for the people who operate the Upshift vault contracts on Sui. What each call does is in the [core package README](../../packages/upshift_vault/README.md); these pages give the order of the calls and what to check after each.
 
 | Runbook | Use it |
 |---|---|
@@ -11,19 +11,19 @@ Procedures for the people who operate the Upshift vault contracts on Sui and sig
 | [Settings and roles](settings.md) | When the Owner changes a vault's settings, fees or Owner, and when a protocol role changes hands. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
 
-[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs as an MPC wallet would. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
+[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs each step with a key apart from the client, as a wallet does. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 
 ## Shell variables
 
-The commands read these variables. One MPC address may hold several roles.
+The commands read these variables. One address may hold several roles.
 
 | Variable | Value |
 |---|---|
 | `NETWORK` | `mainnet` or `testnet`. |
-| `ADMIN` | MPC address with ProtocolAdminRole; it also holds the core package's UpgradeCap. |
-| `CREATOR` | MPC address with VaultCreatorRole. |
-| `OWNER` | MPC address that owns a vault. |
-| `OPERATOR` | MPC address with OperatorRole on a vault. |
+| `ADMIN` | Address with ProtocolAdminRole; it also holds the core package's UpgradeCap. |
+| `CREATOR` | Address with VaultCreatorRole. |
+| `OWNER` | Address that owns a vault. |
+| `OPERATOR` | Address with OperatorRole on a vault. |
 | `CORE` | Latest core package ID. Call functions through it. |
 | `ORIGINAL` | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade. |
 | `REGISTRY` | The shared Registry. |
@@ -68,9 +68,9 @@ These shell functions build and keep transactions, and read the records and the 
 | `created <type> <record>` | Prints the object it created whose type contains `<type>`. |
 | `emitted <type> <field> <record>` | Prints that field of the event whose type contains `<type>`. |
 | `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain. |
-| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds ([signing](#signing-with-the-mpc-wallet)). |
+| `build_tx <sender> <client command>...` | Simulates the transaction and writes its unsigned bytes to `tx.b64` only if the simulation succeeds ([signing](#signing)). |
 | `run_and_record <record> <command>...` | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event. |
-| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing-with-the-mpc-wallet)). |
+| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing)). |
 | `settings <vault>` | Prints a vault's settings. |
 | `roles <object>` | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
 
@@ -167,22 +167,22 @@ VAULT=$(emitted ::events::VaultCreated vault_id "${VAULT_RECORDS}/create-vault.j
 ASSET=$(jq -er '.events[].type | capture("::events::VaultCreated<(?<asset>.+), ").asset' "${VAULT_RECORDS}/create-vault.json")
 ```
 
-## Signing with the MPC wallet
+## Signing
 
-Steps marked **MPC** take two commands. `MPC` is the address the step names; its key is never on the machine that builds the transaction.
+A step whose heading names an address, such as (`OWNER`), takes two commands. `SIGNER` is that address. Building needs no key, so the key stays with its wallet.
 
 ```sh
 # 1. Simulate. Only a successful simulation writes the unsigned bytes to tx.b64.
-build_tx "${MPC}" ptb <COMMANDS>
+build_tx "${SIGNER}" ptb <COMMANDS>
 
-# 2. Sign tx.b64 with the MPC wallet, then execute it and keep the output in RECORD.
+# 2. Sign tx.b64, then execute it and keep the output in RECORD.
 execute_and_record "${RECORD}" <SIGNATURE>
 ```
 
 - `build_tx` prints the simulation's status and keeps the whole simulation in `dry-run.txt`. Read its events and balance changes before signing.
 - An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
-- The wallet must return a Sui signature over the bytes: base64 of `flag || signature || public key`.
-- The bytes fix the gas coin and the versions of the address's owned objects. If the MPC address sends another transaction before step 2, build again.
+- `<SIGNATURE>` is a Sui signature in base64, from an MPC wallet, from a multisig through `sui keytool multi-sig-combine-partial-sig`, or from a key in the client's keystore: `sui keytool sign --address "${SIGNER}" --data "$(cat tx.b64)" --json | jq -r .suiSignature`.
+- The bytes fix the gas coin and the versions of the address's owned objects. If `SIGNER` sends another transaction before step 2, build again.
 - `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` prints `success`, then each event; each step names the events to check.
 
 Before a session, run `sui client switch --env "${NETWORK}"` and define the [functions](#records).

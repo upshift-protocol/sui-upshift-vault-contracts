@@ -4,10 +4,10 @@ After creation the Owner changes a vault's settings, fees and Owner, and a Proto
 
 | Variable | Value |
 |---|---|
-| `NEW_OWNER` | MPC address that takes the vault over. |
+| `NEW_OWNER` | Address that takes the vault over. |
 | `RECIPIENT_A`, `RECIPIENT_B` | Fee recipients. |
 | `NEW_CREATOR` | Address that takes VaultCreatorRole over from `CREATOR`. |
-| `NEW_ADMIN` | MPC address that takes ProtocolAdminRole and the UpgradeCap over from `ADMIN`. |
+| `NEW_ADMIN` | Address that takes ProtocolAdminRole and the UpgradeCap over from `ADMIN`. |
 
 ## Read the settings
 
@@ -23,7 +23,7 @@ Every Owner call below takes the same authorization, written once per transactio
 --assign owner_auth
 ```
 
-## Change settings (MPC `OWNER`)
+## Change settings (`OWNER`)
 
 One transaction may hold any number of these calls. For example, a minimum deposit and a cooldown:
 
@@ -55,7 +55,7 @@ Each call takes `"@${VAULT}" "@${REGISTRY}" owner_auth`, then:
 
 `ConfigUpdated` names the call in `action`.
 
-## Fee recipients (MPC `OWNER`)
+## Fee recipients (`OWNER`)
 
 ```sh
 build_tx "${OWNER}" ptb \
@@ -76,7 +76,7 @@ build_tx "${OWNER}" ptb \
 - `update_performance_fee_collectors` takes a list of the same form.
 - Check `FeesCollected` and `ConfigUpdated`.
 
-## Performance fee rate (MPC `OWNER`)
+## Performance fee rate (`OWNER`)
 
 The rate applies at once, also to gains not yet charged. To charge those at the current rate, keep `charge_performance_fees` first:
 
@@ -91,10 +91,10 @@ build_tx "${OWNER}" ptb \
 ```
 
 - Leave the charge out when `build_tx` reports that it aborts, such as before the watermark window has passed.
-- A rate above zero needs performance-fee recipients: set them [first](#fee-recipients-mpc-owner).
+- A rate above zero needs performance-fee recipients: set them [first](#fee-recipients-owner).
 - Check `PerformanceFeeCharged` and `ConfigUpdated`.
 
-## Management fee rate (MPC `OWNER`)
+## Management fee rate (`OWNER`)
 
 1. Schedule the rate in bps:
 
@@ -124,7 +124,7 @@ build_tx "${OWNER}" ptb \
 
 To drop the scheduled rate, call `cancel_management_fee_change` with `"@${VAULT}" "@${REGISTRY}" owner_auth`. Check `ChangeCancelled`.
 
-## Share metadata (MPC `OWNER`)
+## Share metadata (`OWNER`)
 
 ```sh
 SHARE_CURRENCY=$(created ::coin_registry::Currency "${VAULT_RECORDS}/create-share.json")
@@ -142,7 +142,7 @@ build_tx "${OWNER}" ptb \
 
 ## Hand over the vault
 
-1. MPC `OWNER` nominates `NEW_OWNER`:
+1. `OWNER` nominates `NEW_OWNER`:
 
    ```sh
    build_tx "${OWNER}" ptb \
@@ -155,7 +155,7 @@ build_tx "${OWNER}" ptb \
 
    Check `OwnerNominated` and its `expires_at_ms`.
 
-2. MPC `NEW_OWNER` accepts before then:
+2. `NEW_OWNER` accepts before then:
 
    ```sh
    build_tx "${NEW_OWNER}" ptb \
@@ -164,9 +164,9 @@ build_tx "${OWNER}" ptb \
 
    Check `OwnerAccepted` and `roles "${VAULT}"`.
 
-To withdraw the nomination, MPC `OWNER` calls `cancel_owner_nomination` with `"@${VAULT}" "@${REGISTRY}" owner_auth`. Check `OwnerNominationCancelled`.
+To withdraw the nomination, `OWNER` calls `cancel_owner_nomination` with `"@${VAULT}" "@${REGISTRY}" owner_auth`. Check `OwnerNominationCancelled`.
 
-## Protocol roles (MPC `ADMIN`)
+## Protocol roles (`ADMIN`)
 
 To replace an address, grant the new one and revoke the old in one transaction:
 

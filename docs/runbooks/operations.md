@@ -29,7 +29,7 @@ Every Operator call below takes the same authorization, written once per transac
 --assign operator_auth
 ```
 
-## Send capital to a subaccount — MPC `OPERATOR`
+## Send capital to a subaccount (`OPERATOR`)
 
 ```sh
 build_tx "${OPERATOR}" ptb \
@@ -43,7 +43,7 @@ build_tx "${OPERATOR}" ptb \
 - The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`.
 - Check `OperatorWithdrew`.
 
-## Report deployed AUM — MPC `OPERATOR`
+## Report deployed AUM (`OPERATOR`)
 
 ```sh
 build_tx "${OPERATOR}" ptb \
@@ -59,7 +59,7 @@ build_tx "${OPERATOR}" ptb \
 - Check `AumUpdated`: its `total_assets` over `total_supply` is the new share price.
 - Report a gain before returning it, and charge the performance fee after it.
 
-## Bring a request forward — MPC `OPERATOR`
+## Bring a request forward (`OPERATOR`)
 
 ```sh
 build_tx "${OPERATOR}" ptb \
@@ -73,7 +73,7 @@ build_tx "${OPERATOR}" ptb \
 - The request can be finalized at once. Its expiry and payout stay.
 - Check `WithdrawalExpedited`. A request that is already eligible emits nothing.
 
-## Return capital — MPC `OPERATOR`
+## Return capital (`OPERATOR`)
 
 The vault cannot pull capital back. Whoever controls the subaccount sends it to `OPERATOR`. `operator_deposit` takes a Coin, and `sui client ptb` cannot spend an address balance. The command below returns capital that arrived as a Coin object. Capital that arrived in `OPERATOR`'s address balance, as `sui client send-funds` delivers it, needs a client that withdraws from address balances, such as the TypeScript SDK's `tx.coin()`.
 
@@ -93,7 +93,7 @@ build_tx "${OPERATOR}" ptb \
 
 ## Calls anyone can make
 
-These need no role. Any address with SUI for gas signs them from the client, without the MPC wallet.
+These need no role. Any address with SUI for gas signs them from the client.
 
 **Finalize a request.** The payout goes to the request's payout address balance, at the share price of this moment and without a fee:
 
