@@ -6,6 +6,8 @@ module upshift_vault::events;
 use std::{string::String, type_name::TypeName};
 use sui::event;
 
+/// A Coin deposit records the sender as both payer and receiver. The share Coin goes back to
+/// the transaction, which may send it to any address.
 public struct Deposited<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     payer: address,
@@ -16,6 +18,8 @@ public struct Deposited<phantom Asset, phantom Share> has copy, drop {
     total_supply: u64,
 }
 
+/// A Coin redemption records the sender as both holder and recipient. The asset Coin goes back
+/// to the transaction, which may send it to any address.
 public struct Redeemed<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     holder: address,
