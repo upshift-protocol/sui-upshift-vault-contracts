@@ -89,7 +89,7 @@ mkdir -p "deployments/${NETWORK}/vaults"
 mkdir "${VAULT_RECORDS}" && cp -R packages/upshift_share_template "${SHARE_DIR}"
 ```
 
-Set the constants in `${SHARE_DIR}/sources/share.move`: `DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION` and `URL`. The template's tests check its own values, so do not run them on the copy. Build it:
+Edit only the [constants](../../packages/upshift_share_template/README.md#configure-a-template) at the top of `${SHARE_DIR}/sources/share.move`: `DECIMALS` is the asset's, and `SYMBOL` the same as above. Keep the file, module and type names. Every vault's share type is `<package ID>::share::SHARE`, told apart by its package ID, and the steps below use that name. The template's tests check its own values, so do not run them on the copy. Build it:
 
 ```sh
 sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}"

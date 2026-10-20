@@ -18,7 +18,7 @@ TreasuryCap controls mint/burn; MetadataCap authorizes metadata operations. Curr
 
 ## Configure a template
 
-Set these constants in [sources/share.move](sources/share.move) before publishing:
+Set these constants in [sources/share.move](sources/share.move) before publishing. Only they change: the module stays `share` and the type `SHARE`, so each copy's share type is `<package ID>::share::SHARE`.
 
 | Constant | Current template value | Configuration |
 |---|---|---|
