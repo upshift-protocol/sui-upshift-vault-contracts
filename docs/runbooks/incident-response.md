@@ -55,6 +55,8 @@ An Operator can send idle capital only to registered subaccounts, report AUM wit
      --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth \
      --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
+   # Sign tx.b64 as OWNER and set SIGNATURE, then:
+   execute_and_record result.json "${SIGNATURE}"
    ```
 
    Check `Paused` and `RoleRevoked`.
@@ -89,6 +91,8 @@ build_tx "${OWNER}" ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth "${CUMULATIVE_INCREASE_BPS}" "${CUMULATIVE_DECREASE_BPS}" \
   --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}"
+# Sign tx.b64 as OWNER and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - Read the current bounds from `aum_limits` in `sui client object "${VAULT}" --json` first, and restore them in the same transaction.

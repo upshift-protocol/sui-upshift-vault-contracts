@@ -1,6 +1,6 @@
 # Routine operations
 
-The Operator moves a vault's capital, reports its value and brings requests forward. Anyone finalizes requests and charges and collects fees. These transactions are not kept as records: `RECORD` is `result.json`. Variables and signing: [Runbooks](README.md).
+The Operator moves a vault's capital, reports its value and brings requests forward. Anyone finalizes requests and charges and collects fees. These transactions are not kept as records. Variables and signing: [Runbooks](README.md).
 
 | Variable | Value |
 |---|---|
@@ -42,6 +42,8 @@ build_tx "${OPERATOR}" ptb \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_withdraw<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}"
+# Sign tx.b64 as OPERATOR and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`.
@@ -56,6 +58,8 @@ build_tx "${OPERATOR}" ptb \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_update_aum<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" operator_auth "${DEPLOYED_AUM}" @0x6
+# Sign tx.b64 as OPERATOR and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - A report may move deployed AUM by `aum_limits.increase_bps` up or `aum_limits.decrease_bps` down, and the reports of a 24-hour window by the cumulative bounds together. A larger change takes several windows, or the Owner's [correction](incident-response.md#deployed-aum-is-wrong).
@@ -72,6 +76,8 @@ build_tx "${OPERATOR}" ptb \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_expedite_withdrawal<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" operator_auth "@${REQUEST}" @0x6
+# Sign tx.b64 as OPERATOR and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - The request can be finalized at once. Its expiry and payout stay.
@@ -90,6 +96,8 @@ build_tx "${OPERATOR}" ptb \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_deposit<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" payment operator_auth
+# Sign tx.b64 as OPERATOR and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - `AMOUNT` cannot exceed deployed AUM. Report a gain first.

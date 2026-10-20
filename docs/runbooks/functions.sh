@@ -49,19 +49,26 @@ execute_and_record() {
   run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
 }
 build_tx() {
-  local sender="$1" subcommand="$2" result
+  local sender="$1" subcommand="$2" result errors
   shift 2
   rm -f tx.b64
   if [ "${subcommand}" = ptb ]; then sender="@${sender}"; fi
-  sui client "${subcommand}" "$@" --sender "${sender}" --dry-run > dry-run.txt || return 1
+  if ! sui client "${subcommand}" "$@" --sender "${sender}" --dry-run > dry-run.txt 2>&1; then
+    cat dry-run.txt >&2
+    return 1
+  fi
   result=$(grep -m 1 '^Dry run completed, execution status:' dry-run.txt)
-  printf '%s\n' "${result:-build_tx: the simulation printed no status}"
+  printf '%s\n' "${result:-build_tx: the simulation printed no status; see dry-run.txt}"
   case "${result}" in
     *"execution status: success") ;;
     *) return 1 ;;
   esac
-  sui client "${subcommand}" "$@" --sender "${sender}" --serialize-unsigned-transaction > tx.b64 \
-    || { rm -f tx.b64; return 1; }
+  if ! errors=$(sui client "${subcommand}" "$@" --sender "${sender}" --serialize-unsigned-transaction 2>&1 > tx.b64); then
+    printf '%s\n' "${errors}" >&2
+    rm -f tx.b64
+    return 1
+  fi
+  echo "build_tx: wrote tx.b64. Sign it, then run execute_and_record."
 }
 settings() {
   sui client object "$1" --json \

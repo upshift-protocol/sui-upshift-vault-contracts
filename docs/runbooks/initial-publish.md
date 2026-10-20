@@ -26,10 +26,13 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 ## 1. Publish (`ADMIN`)
 
 ```sh
+RECORD="deployments/${NETWORK}/core/publish.json"
 build_tx "${ADMIN}" publish packages/upshift_vault
+# Sign tx.b64 as ADMIN and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Sign and execute with `RECORD="deployments/${NETWORK}/core/publish.json"`, then read the IDs:
+Then read the IDs:
 
 ```sh
 CORE=$(published "${RECORD}")
@@ -54,13 +57,16 @@ Expect `Source verification succeeded!`. Upgrades read the file.
 ## 3. Grant VaultCreatorRole (`ADMIN`)
 
 ```sh
+RECORD="deployments/${NETWORK}/core/grant-vault-creator.json"
 build_tx "${ADMIN}" ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_vault_creator" "@${REGISTRY}" admin_auth "@${CREATOR}"
+# Sign tx.b64 as ADMIN and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Sign and execute with `RECORD="deployments/${NETWORK}/core/grant-vault-creator.json"`. Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
+Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
 
 ## 4. Grant a second ProtocolAdmin (`ADMIN`), if decided
 

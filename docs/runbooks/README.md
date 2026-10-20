@@ -111,12 +111,12 @@ A step whose heading names an address, such as (`OWNER`), takes two commands. `S
 # 1. Simulate. Only a successful simulation writes the unsigned bytes to tx.b64.
 build_tx "${SIGNER}" ptb <COMMANDS>
 
-# 2. Sign tx.b64, then execute it and keep the output in RECORD.
-execute_and_record "${RECORD}" <SIGNATURE>
+# 2. Sign tx.b64 and set SIGNATURE, then execute it and keep the output in RECORD.
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
 - `build_tx` prints the simulation's status and keeps the whole simulation in `dry-run.txt`. Read its events and balance changes before signing.
 - An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`, not by error name. Look the module up in the package's sources.
-- `<SIGNATURE>` is a Sui signature in base64, from an MPC wallet, from a multisig through `sui keytool multi-sig-combine-partial-sig`, or from a key in the client's keystore: `sui keytool sign --address "${SIGNER}" --data "$(cat tx.b64)" --json | jq -r .suiSignature`.
+- `SIGNATURE` is a Sui signature in base64, from an MPC wallet, from a multisig through `sui keytool multi-sig-combine-partial-sig`, or from a key in the client's keystore: `SIGNATURE=$(sui keytool sign --address "${SIGNER}" --data "$(cat tx.b64)" --json | jq -r .suiSignature)`.
 - The bytes fix the gas coin and the versions of the address's owned objects. If `SIGNER` sends another transaction before step 2, build again.
-- `RECORD` is the file the step names, or `result.json` for a step that names none. `execute_and_record` prints `success`, then each event; each step names the events to check.
+- `RECORD` is the file the step names; a step without a record writes `result.json`. `execute_and_record` prints `success`, then each event; each step names the events to check.

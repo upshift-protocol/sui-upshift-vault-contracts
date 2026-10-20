@@ -20,10 +20,13 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber + 1')
+RECORD="deployments/${NETWORK}/core/upgrade-${VERSION}.json"
 build_tx "${ADMIN}" upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}"
+# Sign tx.b64 as ADMIN and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Sign and execute with `RECORD="deployments/${NETWORK}/core/upgrade-${VERSION}.json"`, then:
+Then read the new `CORE`:
 
 ```sh
 OLD_CORE="${CORE}"

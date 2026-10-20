@@ -145,8 +145,8 @@ case "$*" in
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
-  "client "*" --dry-run") echo "$*" >> "$STUB_BUILT"; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS" ;;
-  "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo BYTES ;;
+  "client "*" --dry-run") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] ;;
+  "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
   *) echo "unexpected sui $*" >&2; exit 1 ;;
 esac
 `;
@@ -361,30 +361,47 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     console.log("  PASS  execute_and_record: prints each event after success");
 
     // build_tx removes the bytes of an earlier step and writes new ones only after a successful
-    // simulation, which it keeps; ptb takes the sender with @, publish and upgrade without.
+    // simulation, which it keeps with the build's output; ptb takes the sender with @, publish and
+    // upgrade without. A command that fails prints its errors.
     const signing = join(directory, "signing");
     const built = join(directory, "built");
     mkdirSync(signing);
-    const build = (command, status) => run(command, { cwd: signing, env: { STUB_STATUS: status, STUB_BUILT: built } });
+    const build = (command, status, env = {}) => run(command, {
+      cwd: signing, env: { STUB_STATUS: status, STUB_BUILT: built, ...env },
+    });
     const ptb = `build_tx ${id("3")} ptb --move-call 0x2::clock::timestamp_ms @0x6`;
     writeFileSync(join(signing, "tx.b64"), "AAAA");
     for (const [status, printed] of [
       ["failure due to MoveAbort(auth)", "Dry run completed, execution status: failure due to MoveAbort(auth)"],
-      ["", "build_tx: the simulation printed no status"],
+      ["", "build_tx: the simulation printed no status; see dry-run.txt"],
     ]) {
       const refused = build(ptb, status);
       assert.notEqual(refused.status, 0, status);
       assert.equal(refused.stdout.trim(), printed);
       assert(!existsSync(join(signing, "tx.b64")));
     }
+    for (const [env, message] of [[{ STUB_DRY_RUN_FAILS: "1" }, /BUILDING/], [{ STUB_SERIALIZE_FAILS: "1" }, /network error/]]) {
+      const failed = build(ptb, "success", env);
+      assert.notEqual(failed.status, 0, JSON.stringify(env));
+      assert.match(failed.stderr, message);
+      assert(!existsSync(join(signing, "tx.b64")));
+    }
     const publishing = build(`build_tx ${id("3")} publish packages/upshift_vault`, "success");
     assert.equal(publishing.status, 0, publishing.stderr);
-    assert.equal(publishing.stdout.trim(), "Dry run completed, execution status: success");
+    assert.equal(publishing.stderr, "");
+    assert.deepEqual(publishing.stdout.trim().split("\n"), [
+      "Dry run completed, execution status: success",
+      "build_tx: wrote tx.b64. Sign it, then run execute_and_record.",
+    ]);
     assert.equal(readFileSync(join(signing, "tx.b64"), "utf8"), "BYTES\n");
-    assert.equal(readFileSync(join(signing, "dry-run.txt"), "utf8"), "Dry run completed, execution status: success\n");
+    assert.equal(readFileSync(join(signing, "dry-run.txt"), "utf8"),
+      "BUILDING upshift_vault\nDry run completed, execution status: success\n");
     assert.deepEqual(readFileSync(built, "utf8").trim().split("\n"), [
       `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
       `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
+      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
+      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
+      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --serialize-unsigned-transaction`,
       `client publish packages/upshift_vault --sender ${id("3")} --dry-run`,
       `client publish packages/upshift_vault --sender ${id("3")} --serialize-unsigned-transaction`,
     ]);

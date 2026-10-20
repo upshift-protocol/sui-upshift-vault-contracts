@@ -1,6 +1,6 @@
 # Settings and roles
 
-After creation the Owner changes a vault's settings, fees and Owner, and a ProtocolAdmin changes who holds the protocol roles. These transactions are not kept as records: `RECORD` is `result.json`. What each call does: [Settings](../../packages/upshift_vault/README.md#settings) and [Fees](../../packages/upshift_vault/README.md#fees) in the core README. Variables and signing: [Runbooks](README.md).
+After creation the Owner changes a vault's settings, fees and Owner, and a ProtocolAdmin changes who holds the protocol roles. These transactions are not kept as records. What each call does: [Settings](../../packages/upshift_vault/README.md#settings) and [Fees](../../packages/upshift_vault/README.md#fees) in the core README. Variables and signing: [Runbooks](README.md).
 
 | Variable | Value |
 |---|---|
@@ -40,6 +40,8 @@ build_tx "${OWNER}" ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth 1000000 \
   --move-call "${CORE}::vault::set_cooldown<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 86400000
+# Sign tx.b64 as OWNER and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 Each call takes `"@${VAULT}" "@${REGISTRY}" owner_auth`, then:
@@ -73,6 +75,8 @@ build_tx "${OWNER}" ptb \
   --assign owner_auth \
   --move-call "${CORE}::vault::update_fee_collectors<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth collectors
+# Sign tx.b64 as OWNER and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - Parts are in millionths and total 1,000,000.
@@ -92,6 +96,8 @@ build_tx "${OWNER}" ptb \
   --assign owner_auth \
   --move-call "${CORE}::vault::update_performance_fee<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 100000
+# Sign tx.b64 as OWNER and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - Leave the charge out when `build_tx` reports that it aborts, such as before the watermark window has passed.
@@ -109,6 +115,8 @@ build_tx "${OWNER}" ptb \
      --assign owner_auth \
      --move-call "${CORE}::vault::schedule_management_fee_change<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth 150 @0x6
+   # Sign tx.b64 as OWNER and set SIGNATURE, then:
+   execute_and_record result.json "${SIGNATURE}"
    ```
 
    Check `ChangeScheduled`, and keep its `ready_at_ms` and `expires_at_ms`.
@@ -122,6 +130,8 @@ build_tx "${OWNER}" ptb \
      --assign owner_auth \
      --move-call "${CORE}::vault::execute_management_fee_change<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth @0x6
+   # Sign tx.b64 as OWNER and set SIGNATURE, then:
+   execute_and_record result.json "${SIGNATURE}"
    ```
 
    Check `ChangeExecuted`. Outside that time, `build_tx` reports an abort in `timelock`; schedule an expired rate again.
@@ -139,6 +149,8 @@ build_tx "${OWNER}" ptb \
   --move-call "${CORE}::vault::update_metadata<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" "@${SHARE_CURRENCY}" owner_auth \
     '"Upshift Vault Share"' '"Shares of an Upshift vault"' '"https://example.com/icon.png"'
+# Sign tx.b64 as OWNER and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - Give all three: name, description and icon URL. The shell drops the outer quotes; the client reads the inner ones as a string.
@@ -155,6 +167,8 @@ build_tx "${OWNER}" ptb \
      --assign owner_auth \
      --move-call "${CORE}::vault::nominate_owner<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth "@${NEW_OWNER}" @0x6
+   # Sign tx.b64 as OWNER and set SIGNATURE, then:
+   execute_and_record result.json "${SIGNATURE}"
    ```
 
    Check `OwnerNominated` and its `expires_at_ms`.
@@ -164,6 +178,8 @@ build_tx "${OWNER}" ptb \
    ```sh
    build_tx "${NEW_OWNER}" ptb \
      --move-call "${CORE}::vault::accept_owner<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6
+   # Sign tx.b64 as NEW_OWNER and set SIGNATURE, then:
+   execute_and_record result.json "${SIGNATURE}"
    ```
 
    Check `OwnerAccepted` and `roles "${VAULT}"`.
@@ -180,6 +196,8 @@ build_tx "${ADMIN}" ptb \
   --assign admin_auth \
   --move-call "${CORE}::registry::grant_vault_creator" "@${REGISTRY}" admin_auth "@${NEW_CREATOR}" \
   --move-call "${CORE}::registry::revoke_vault_creator" "@${REGISTRY}" admin_auth "@${CREATOR}"
+# Sign tx.b64 as ADMIN and set SIGNATURE, then:
+execute_and_record result.json "${SIGNATURE}"
 ```
 
 - `grant_protocol_admin` and `revoke_protocol_admin` take the same arguments.

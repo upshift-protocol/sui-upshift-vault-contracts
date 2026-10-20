@@ -80,9 +80,12 @@ sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK
 ## 2. Publish it immutable (`CREATOR`)
 
 ```sh
+RECORD="${VAULT_RECORDS}/publish-share.json"
 build_tx "${CREATOR}" ptb \
   --publish "${SHARE_DIR}" --assign upgrade_cap \
   --move-call 0x2::package::make_immutable upgrade_cap
+# Sign tx.b64 as CREATOR and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
 A share package never needs an upgrade. Destroying its UpgradeCap in the publishing transaction leaves no key that could change the share's module.
@@ -97,7 +100,7 @@ This does not freeze the share's metadata. It lives in the `Currency<SHARE>` obj
 
 Of the CoinRegistry calls, only `new_currency` must come from the share's own module, and step 3 makes it once. An immutable package loses nothing else.
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/publish-share.json"`, then read the IDs and record the publication as in [initial publish, step 2](initial-publish.md#2-record-the-publication):
+Then read the IDs and record the publication as in [initial publish, step 2](initial-publish.md#2-record-the-publication):
 
 ```sh
 SHARE_PACKAGE=$(published "${RECORD}")
@@ -114,12 +117,15 @@ sui client verify-source "${SHARE_DIR}"
 A separate transaction from step 2: the package's `init` transfers the ShareCreatorCap to the publisher, so later commands of step 2 cannot use it.
 
 ```sh
+RECORD="${VAULT_RECORDS}/create-share.json"
 build_tx "${CREATOR}" ptb \
   --move-call "${SHARE_PACKAGE}::share::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
   --transfer-objects "[caps.0, caps.1]" "@${CREATOR}"
+# Sign tx.b64 as CREATOR and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/create-share.json"`, then:
+Then read the IDs:
 
 ```sh
 TREASURY_CAP=$(created ::coin::TreasuryCap "${RECORD}")
@@ -136,6 +142,7 @@ Mint no share before step 4: creation aborts while any share is in circulation.
 A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead. Replace the example values with the ones decided above.
 
 ```sh
+RECORD="${VAULT_RECORDS}/create-vault.json"
 build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
@@ -153,9 +160,11 @@ build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::coin_entry::create_vault_and_share<${ASSET},${SHARE}>" \
     "@${REGISTRY}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
     creator_auth params @0x6
+# Sign tx.b64 as CREATOR and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `VAULT=$(emitted ::events::VaultCreated vault_id "${RECORD}")`. Check the events:
+Then set `VAULT=$(emitted ::events::VaultCreated vault_id "${RECORD}")`. Check the events:
 
 - `VaultCreated`: `owner` is `OWNER`.
 - `RoleGranted`: OperatorRole for each operator.
@@ -165,6 +174,7 @@ Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `V
 One transaction with the calls this vault needs. For example, a subaccount, the cumulative AUM bounds and the limits:
 
 ```sh
+RECORD="${VAULT_RECORDS}/configure.json"
 build_tx "${OWNER}" ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
@@ -175,9 +185,9 @@ build_tx "${OWNER}" ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth 1000 500 \
   --move-call "${CORE}::vault::update_limits<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}"
+# Sign tx.b64 as OWNER and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
-
-Sign and execute with `RECORD="${VAULT_RECORDS}/configure.json"`.
 
 Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. [Settings and roles](settings.md) gives the arguments of each.
 
@@ -186,6 +196,7 @@ Other calls that often belong here take the same first three arguments: `attach_
 When `CREATOR` is also `OWNER`, signed by `CREATOR`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's `owner` input must be `CREATOR`, or `vault::auth` aborts.
 
 ```sh
+RECORD="${VAULT_RECORDS}/create-vault.json"
 build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
@@ -212,10 +223,12 @@ build_tx "${CREATOR}" ptb \
   --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
     vault "@${REGISTRY}" owner_auth \
   --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}"
+# Sign tx.b64 as CREATOR and set SIGNATURE, then:
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-- Put `share_vault` last. Without it the dry run fails with `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
-- Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, set `VAULT` as in step 4 and check the events of both steps.
+- Put `share_vault` last. Without it `build_tx` reports `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
+- Set `VAULT` as in step 4 and check the events of both steps.
 
 Steps 2, 3 and 4 stay separate whoever signs them; the reasons are at steps 3 and 4.
 
