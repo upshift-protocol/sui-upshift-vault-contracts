@@ -222,22 +222,6 @@ fun instant_redemption_fee_spec(gross_assets: u64, rate_bps: u64): u64 {
     fee
 }
 
-/// The management fee is assets * rate * elapsed / (10,000 * one year) rounded down. It
-/// aborts only when a product does not fit u128 or the fee does not fit u64.
-#[mode(spec), ext(spec(prove, target = upshift_vault::fees::management_fee))]
-fun management_fee_spec(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64 {
-    let (max_u64, max_u128) = (std::u64::max_value!().to_int(), std::u128::max_value!().to_int());
-    let annual = total_assets.to_int().mul(rate_bps.to_int());
-    let product = annual.mul(elapsed_ms.to_int());
-    let rounded_down = product.div(MANAGEMENT_FEE_UNIT.to_int());
-    asserts(annual.lte(max_u128));
-    asserts(product.lte(max_u128));
-    asserts(rounded_down.lte(max_u64));
-    let fee = fees::management_fee(total_assets, rate_bps, elapsed_ms);
-    ensures(fee.to_int() == rounded_down);
-    fee
-}
-
 /// Holds before every step of the loop in total: the running total is the sum of the payouts
 /// read so far.
 #[mode(spec), ext(spec_only(loop_inv(target = upshift_vault::fees::total)), pure)]

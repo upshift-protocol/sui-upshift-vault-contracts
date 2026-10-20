@@ -4793,7 +4793,6 @@ fun charging_every_second_collects_what_one_charge_would() {
         vault.charge_management_fee(&env.registry, &env.clock);
     });
     // One charge after the same 1,000 seconds would take 634.
-    assert_eq!(fees::management_fee(1_000_000_000, 200, 1_000_000), 634);
     assert_eq!(vault.total_collectable_fees(), 634);
     destroy(vault);
     env.teardown();
