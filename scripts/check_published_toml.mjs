@@ -183,8 +183,10 @@ const holder = (role, addr) => ({
   name: { name: `${CORE}::roles::RoleKey<${CORE}::roles::${role}>` },
   fieldObject: { json: { name: { pos0: addr } } },
 });
-const withRoles = (owner, pendingOwner, bag) => ({
-  objectId: id("4"), content: { roles: { members: { id: bag, size: "2" }, owner, pending_owner: pendingOwner } },
+const VAULT_TYPE = `${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
+const withRoles = (objectId, owner, pendingOwner, bag) => ({
+  objectId, objType: VAULT_TYPE,
+  content: { roles: { members: { id: bag, size: "2" }, owner, pending_owner: pendingOwner } },
 });
 const NOMINATED_UNTIL = 1792146001234;
 // A vault's settings, as `settings` prints them, and the vault around them.
@@ -201,17 +203,18 @@ const SETTINGS = {
 };
 const { aum_limits: aumLimits, fees: feeSettings, ...vaultSettings } = SETTINGS;
 const OBJECTS = {
-  [id("4")]: withRoles(id("3"), { nominee: id("8"), expires_at_ms: String(NOMINATED_UNTIL) }, BAG),
+  [id("4")]: withRoles(id("4"), id("3"), { nominee: id("8"), expires_at_ms: String(NOMINATED_UNTIL) }, BAG),
   [BAG]: { dynamicFields: [holder("OperatorRole", id("9")), holder("OperatorRole", id("2"))] },
-  [id("5")]: withRoles(id("3"), null, id("6")),
+  [id("5")]: withRoles(id("5"), id("3"), null, id("6")),
   [id("6")]: { dynamicFields: null },
-  [id("7")]: withRoles(null, null, id("1")),
+  [id("7")]: withRoles(id("7"), null, null, id("1")),
   [id("1")]: { dynamicFields: [holder("ProtocolAdminRole", id("3"))], nextPageToken: "AAAA" },
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
   // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
   [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
   [VAULT]: {
     objectId: VAULT,
+    objType: VAULT_TYPE,
     content: {
       ...vaultSettings, idle: "7", deployed_aum: "5",
       aum_limits: { ...aumLimits, window_open: true, window_base: "5" },
@@ -276,10 +279,10 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     // roles prints the Owner, its pending nominee, then the other holders in order.
     const deadline = new Date(Math.floor(NOMINATED_UNTIL / 1000) * 1000).toISOString().replace(".000Z", "Z");
     assert.equal(output(`roles ${id("4")}`), [
-      `OwnerRole\t${id("3")}`, `OwnerRole\t${id("8")}\tnominated until ${deadline}`,
+      `Vault\t${id("4")}\t${VAULT_TYPE}`, `OwnerRole\t${id("3")}`, `OwnerRole\t${id("8")}\tnominated until ${deadline}`,
       `OperatorRole\t${id("2")}`, `OperatorRole\t${id("9")}`,
     ].join("\n"));
-    assert.equal(output(`roles ${id("5")}`), `OwnerRole\t${id("3")}`);
+    assert.equal(output(`roles ${id("5")}`), `Vault\t${id("5")}\t${VAULT_TYPE}\nOwnerRole\t${id("3")}`);
     for (const [object, message] of [
       [id("7"), /more than 50 role holders/], [id("e"), /the object holds no roles/], [id("0"), /No such file/],
     ]) {
@@ -291,7 +294,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     rmSync(reads);
     assert.equal(run(`roles ${id("0")}`).stdout, "");
     assert.equal(readFileSync(reads, "utf8"), "object\n");
-    console.log("  PASS  roles: the Owner, its nominee, then the other holders, or an error");
+    console.log("  PASS  roles: the object, the Owner, its nominee, then the other holders, or an error");
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
@@ -445,7 +448,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     console.log("  PASS  build_tx: writes tx.b64 only after a successful simulation");
 
     // settings prints the values decided at creation, not the vault's ledger or windows.
-    assert.deepEqual(JSON.parse(output(`settings ${VAULT}`)), SETTINGS);
+    assert.deepEqual(JSON.parse(output(`settings ${VAULT}`)), { vault: VAULT, type: VAULT_TYPE, ...SETTINGS });
     assert.notEqual(run(`settings ${id("0")}`).status, 0);
     console.log("  PASS  settings: the vault's settings, or an error");
 

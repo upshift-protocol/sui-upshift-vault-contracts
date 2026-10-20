@@ -105,13 +105,14 @@ build_tx() {
 }
 settings() {
   sui client object "$1" --json \
-    | jq -e '.content | {paused, queue_attached, subaccount_count, min_deposit, deposit_cap, max_deposit_amount, max_withdrawal_amount, cooldown_ms, fulfillment_window_ms, timelock_delay_ms, aum_limits: (.aum_limits | {increase_bps, decrease_bps, cumulative_increase_bps, cumulative_decrease_bps}), fees: (.fee_state | {management_fee_bps, performance_fee_rate, instant_redemption_fee_bps, watermark_window_ms, fee_collectors, performance_fee_recipients})}'
+    | jq -e '{vault: .objectId, type: .objType} + (.content | {paused, queue_attached, subaccount_count, min_deposit, deposit_cap, max_deposit_amount, max_withdrawal_amount, cooldown_ms, fulfillment_window_ms, timelock_delay_ms, aum_limits: (.aum_limits | {increase_bps, decrease_bps, cumulative_increase_bps, cumulative_decrease_bps}), fees: (.fee_state | {management_fee_bps, performance_fee_rate, instant_redemption_fee_bps, watermark_window_ms, fee_collectors, performance_fee_recipients})})'
 }
 roles() {
   local object bag fields
   object=$(sui client object "$1" --json) \
     && bag=$(jq -er '.content.roles.members.id // error("the object holds no roles")' <<< "${object}") \
     && fields=$(sui client dynamic-field "${bag}" --limit 50 --json) \
+    && jq -r '"\(.objType | sub("<.*"; "") | split("::") | last)\t\(.objectId)\t\(.objType)"' <<< "${object}" \
     && jq -r '.content.roles | (.owner // empty | "OwnerRole\t\(.)"), (.pending_owner // empty | "OwnerRole\t\(.nominee)\tnominated until \(.expires_at_ms | tonumber / 1000 | floor | todate)")' <<< "${object}" \
     && jq -r 'if .nextPageToken then error("more than 50 role holders") else .dynamicFields // [] | map("\(.name.name | capture("::(?<role>\\w+)>$").role)\t\(.fieldObject.json.name.pos0)") | sort[] end' <<< "${fields}"
 }

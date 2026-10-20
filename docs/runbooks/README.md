@@ -88,8 +88,8 @@ deployments/<network>/
 | `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record`. |
 | `run_and_record <record> <command>...` | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event. |
 | `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade, and prints the entry. `NETWORK` names the entry, and the active environment must be its chain. |
-| `settings <vault>` | Prints a vault's settings. |
-| `roles <object>` | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
+| `settings <vault>` | Prints a vault's ID, type and settings. |
+| `roles <object>` | Prints a Vault or the Registry, as `<Vault or Registry> <ID> <type>`, then who holds each role on it now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
 | `published <record>`, `created <type> <record>`, `emitted <type> <field> <record>`, `succeeded <record>` | Read a record: the package it published, the object it created whose type contains `<type>`, a field of the event whose type contains `<type>`, and whether it succeeded. |
 
 The record readers fail unless exactly one package, object or event matches. `run_and_record` stops before executing when the record is empty, when the active environment is not `NETWORK` (mainnet and testnet by their chain ID, any other by the environment's name), or when the record is under `deployments/` and already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it.

@@ -372,6 +372,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const vault = async (id = vaultId) => (await client("object", id)).content;
   const checkedVault = await sh.block(creating("6. Check"));
   const decidedSettings = JSON.parse(checkedVault.stdout.slice(0, checkedVault.stdout.lastIndexOf("}") + 1));
+  assert.equal(decidedSettings.vault, vaultId);
+  assert.equal(decidedSettings.type, `${core}::vault::Vault<${assetType},${first.type}>`);
   assert.equal(decidedSettings.paused, false);
   assert.equal(decidedSettings.deposit_cap, "100000000000");
   assert.equal(decidedSettings.subaccount_count, "1");
@@ -716,7 +718,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // The Owner hands the vault to a new address, which accepts within 24 hours.
   sh.values = { ...sh.values, NEW_OWNER: successor };
   await sh.block(configuring("Hand over the vault", 0));
-  const [ownerLine, nomineeLine] = lines((await succeeds('roles "${VAULT}"')).stdout).map((line) => line.split("\t"));
+  const [vaultLine, ownerLine, nomineeLine] = lines((await succeeds('roles "${VAULT}"')).stdout)
+    .map((line) => line.split("\t"));
+  assert.deepEqual(vaultLine.slice(0, 2), ["Vault", vaultId]);
   assert.deepEqual(ownerLine, ["OwnerRole", owner]);
   assert.equal(nomineeLine[1], successor);
   assert.match(nomineeLine[2], /^nominated until \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
