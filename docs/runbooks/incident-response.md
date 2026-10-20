@@ -12,7 +12,7 @@ At the repository root, set up the shell for the affected vault:
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-SYMBOL=UPUSDC                     # the vault's share symbol
+SYMBOL=UPUSDC                     # the share symbol of the vault
 load_ids "${SYMBOL}"              # sets and prints the IDs its records hold
 OWNER=0x...                       # roles "${VAULT}" prints the current Owner
 ```
@@ -31,7 +31,22 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-Check `Paused`. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue.
+When an Operator key is compromised, pause and revoke it in one transaction instead, so that it can do nothing in between:
+
+```sh
+COMPROMISED=0x...                 # the address of the Operator
+build_tx OWNER ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth \
+  --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+```
+
+Check `Paused`, and `RoleRevoked` for a revocation. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue.
 
 ## 2. Find what changed
 
@@ -39,21 +54,7 @@ Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `Operator
 
 ## 3. Fix the cause
 
-**An Operator key is compromised.** An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward; it cannot pay itself. Revoke it, signed by `OWNER`:
-
-```sh
-COMPROMISED=0x...                 # the Operator's address
-build_tx OWNER ptb \
-  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
-    "@${VAULT}" "@${REGISTRY}" \
-  --assign owner_auth \
-  --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
-SIGNATURE=$(sign_tx OWNER)
-execute_and_record result.json "${SIGNATURE}"
-```
-
-Check `RoleRevoked`. Review its `AumUpdated` and `OperatorWithdrew` events since the compromise; if deployed AUM is wrong, [correct it](#4-correct-deployed-aum-owner). Grant a new Operator with `grant_operator` ([settings](settings.md#change-settings-owner)).
+**An Operator key is compromised.** Step 1 revoked it. An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward; it cannot pay itself. Review its `AumUpdated` and `OperatorWithdrew` events since the compromise; if deployed AUM is wrong, [correct it](#4-correct-deployed-aum-owner). Grant a new Operator with `grant_operator` ([settings](settings.md#change-settings-owner)).
 
 **A subaccount is compromised or capital is lost.** `deregister_subaccount` the address ([settings](settings.md#change-settings-owner)); capital already there stays in deployed AUM. Then [correct deployed AUM](#4-correct-deployed-aum-owner) for the loss.
 
@@ -69,12 +70,14 @@ Check `RoleRevoked`. Review its `AumUpdated` and `OperatorWithdrew` events since
 
 ## 4. Correct deployed AUM (`OWNER`)
 
-Only when deployed AUM is wrong. While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, so no second signer is needed and no one trades at the wrong price in between. The block reads the current bounds first and restores them.
+Only when deployed AUM is wrong. While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, unless it held the role before, so no second signer is needed and no one trades at the wrong price in between. The block reads the current bounds first and restores them.
 
 ```sh
 CORRECT_AUM=...                   # the value of all the capital at the subaccounts
 read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(settings "${VAULT}" \
   | jq -r '.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
+REVOKE=(--move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}")
+if roles "${VAULT}" | jq -e --arg owner "${OWNER}" '.roles.OperatorRole // [] | index($owner)' > /dev/null; then REVOKE=(); fi
 build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
@@ -95,14 +98,14 @@ build_tx OWNER ptb \
     "@${VAULT}" "@${REGISTRY}" owner_auth "${INCREASE_BPS}" "${DECREASE_BPS}" \
   --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "${CUMULATIVE_INCREASE_BPS}" "${CUMULATIVE_DECREASE_BPS}" \
-  --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}"
+  "${REVOKE[@]}"
 SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 settings "${VAULT}"
 ```
 
-- At 10,000 bps a report can at most double deployed AUM, and the 24-hour window bounds the total. A larger correction takes several windows.
+- `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that it held the role before.
+- At 10,000 bps a report can at most double deployed AUM. To raise it further, repeat `set_aum_cumulative_limits` and `operator_update_aum` in the same transaction: setting the cumulative limits closes the window, so each report may double the value before it.
 - To lower AUM and stay paused, drop the `unpause` call.
 - Check `AumUpdated`, then `paused` and `aum_limits` in the settings.
 

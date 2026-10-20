@@ -18,7 +18,9 @@
 //     way;
 //     build_tx writes tx.b64 only after a successful simulation and names an unset variable;
 //     settings prints what was decided; sign_tx signs with a key in the client's keystore or says
-//     what to do without one; load_ids reads and prints the IDs the successful records hold.
+//     what to do without one; load_ids reads and prints the IDs the successful records hold and
+//     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded.
+//   Pasted into an interactive zsh, a runbook's block reads its comments as comments.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -149,7 +151,7 @@ case "$*" in
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
-  "client "*" --dry-run") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] ;;
+  "client serialized-tx "*" --dry-run") echo "$*" >> "$STUB_BUILT"; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] || { echo "dry run error" >&2; exit 1; } ;;
   "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
   "keytool sign --address $STUB_KEY --data "*" --json") echo '{"suiSignature":"SIGNED"}' ;;
   "keytool sign "*) echo "Cannot find key for address" >&2; exit 1 ;;
@@ -426,7 +428,7 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
       assert.equal(refused.stdout.trim(), printed);
       assert(!existsSync(join(signing, "tx.b64")));
     }
-    for (const [env, message] of [[{ STUB_DRY_RUN_FAILS: "1" }, /BUILDING/], [{ STUB_SERIALIZE_FAILS: "1" }, /network error/]]) {
+    for (const [env, message] of [[{ STUB_DRY_RUN_FAILS: "1" }, /dry run error/], [{ STUB_SERIALIZE_FAILS: "1" }, /network error/]]) {
       const failed = build(ptb, "success", env);
       assert.notEqual(failed.status, 0, JSON.stringify(env));
       assert.match(failed.stderr, message);
@@ -437,19 +439,16 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.equal(publishing.stderr, "");
     assert.deepEqual(publishing.stdout.trim().split("\n"), [
       "Dry run completed, execution status: success",
-      "build_tx: wrote tx.b64. Sign it, then run execute_and_record.",
+      "build_tx: wrote tx.b64, the bytes it simulated. Sign them, then run execute_and_record.",
     ]);
     assert.equal(readFileSync(join(signing, "tx.b64"), "utf8"), "BYTES\n");
-    assert.equal(readFileSync(join(signing, "dry-run.txt"), "utf8"),
-      "BUILDING upshift_vault\nDry run completed, execution status: success\n");
+    assert.equal(readFileSync(join(signing, "dry-run.txt"), "utf8"), "Dry run completed, execution status: success\n");
+    // Each build is serialized once, and the dry run simulates those very bytes.
+    const serializePtb = `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --serialize-unsigned-transaction`;
+    const simulate = "client serialized-tx BYTES --dry-run";
     assert.deepEqual(readFileSync(built, "utf8").trim().split("\n"), [
-      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
-      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
-      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
-      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --dry-run`,
-      `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --serialize-unsigned-transaction`,
-      `client publish packages/upshift_vault --sender ${id("3")} --dry-run`,
-      `client publish packages/upshift_vault --sender ${id("3")} --serialize-unsigned-transaction`,
+      serializePtb, simulate, serializePtb, simulate, serializePtb, simulate, serializePtb,
+      `client publish packages/upshift_vault --sender ${id("3")} --serialize-unsigned-transaction`, simulate,
     ]);
     console.log("  PASS  build_tx: writes tx.b64 only after a successful simulation");
 
@@ -463,7 +462,8 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.equal(sign(`sign_tx ${id("3")}`).stdout.trim(), "SIGNED");
     const keyless = sign(`sign_tx ${id("9")}`);
     assert.notEqual(keyless.status, 0);
-    assert.match(keyless.stderr, /has no key in the client's keystore\. Sign tx\.b64 with its wallet/);
+    assert.match(keyless.stderr, /Cannot find key for address/);
+    assert.match(keyless.stderr, /keytool could not sign as 0x9+\. If its key is not in the client's keystore, sign tx\.b64 with its wallet/);
     assert.match(sign("sign_tx ''").stderr, /sign_tx: name the signer/);
     assert.match(sign("sign_tx OWNER").stderr, /sign_tx: OWNER is not set/);
     assert.equal(sign(`OWNER=${id("3")}\nsign_tx OWNER`).stdout.trim(), "SIGNED");
@@ -498,12 +498,44 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     writeFileSync(join(vaultIds, "create-vault.json"), JSON.stringify(vaultCreated));
     assert.equal(load('load_ids UPV > /dev/null && printf "%s %s %s" "$CORE" "$VAULT" "$ASSET"').stdout,
       `${LATEST} ${id("4")} 0x2::sui::SUI`);
+    // Another symbol forgets the vault before, and says when it has no records.
+    const typo = load('load_ids UPV > /dev/null\nload_ids UPB\nprintf "[%s][%s]" "$VAULT" "$CORE"');
+    assert.match(typo.stdout, /load_ids: no records for UPB on testnet yet/);
+    assert(typo.stdout.endsWith(`[][${LATEST}]`), typo.stdout);
     // A failed record gives nothing, and NETWORK must be set.
     writeFileSync(join(ids, "deployments/testnet/core/publish.json"), JSON.stringify({ ...publish, effects: { status: { status: "failure" } } }));
     assert.equal(load("load_ids").stdout, "");
     assert.match(load("NETWORK=\nload_ids").stderr, /set NETWORK first/);
     console.log("  PASS  load_ids: the IDs the successful records hold, printed");
+
+    // upgrade_record names the next upgrade only once Published.toml records the UpgradeCap's version.
+    mkdirSync(join(ids, "packages/upshift_vault"), { recursive: true });
+    const recordedAt = (version) => writeFileSync(join(ids, "packages/upshift_vault/Published.toml"),
+      `${entry({ at: UPGRADED, version })}\n`);
+    recordedAt(2);
+    assert.equal(load(`UPGRADE_CAP=${CAP}\nupgrade_record`).stdout.trim(), "deployments/testnet/core/upgrade-3.json");
+    recordedAt(1);
+    const unrecorded = load(`UPGRADE_CAP=${CAP}\nupgrade_record`);
+    assert.notEqual(unrecorded.status, 0);
+    assert.match(unrecorded.stderr, /the UpgradeCap is at version 2, but Published.toml records 1 for testnet/);
+    console.log("  PASS  upgrade_record: the next upgrade's record, once the last one is recorded");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+// Pasted into an interactive zsh, where "#" starts no comment by default, a runbook's block reads
+// its comments as comments once its first line has sourced the functions. Run from a terminal, the
+// line editor would read the terminal instead of this input, so +Z turns it off; +o promptsp keeps
+// the prompt's padding off the terminal too.
+if (spawnSync("zsh", ["-c", "true"]).status === 0) {
+  console.log("\nPasting into an interactive zsh");
+  const pasted = spawnSync("zsh", ["-f", "-i", "+Z", "+o", "promptsp"], {
+    input: `source ${quote(RUNBOOK_FUNCTIONS)}\nNETWORK=testnet                   # or mainnet\n`
+      + 'print -r -- "NETWORK=${NETWORK}"\nexit\n',
+    encoding: "utf8",
+  });
+  assert.doesNotMatch(pasted.stdout + pasted.stderr, /command not found/, pasted.stderr);
+  assert.match(pasted.stdout, /NETWORK=testnet/);
+  console.log("  PASS  a block's comments, after sourcing the functions");
 }

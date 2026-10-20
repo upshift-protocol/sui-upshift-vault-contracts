@@ -21,7 +21,7 @@ At the repository root, set up the shell, then build and test the package. Run t
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-load_ids                          # after step 1: sets and prints the core's IDs
+load_ids                          # after step 1: sets and prints the IDs of the core
 ADMIN=0x...                       # publishes, then holds ProtocolAdminRole and the UpgradeCap
 CREATOR=0x...                     # creates vaults
 sui move --warnings-are-errors build --path packages/upshift_vault --build-env "${NETWORK}"

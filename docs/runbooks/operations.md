@@ -12,7 +12,7 @@ At the repository root, set up the shell:
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-SYMBOL=UPUSDC                     # the vault's share symbol
+SYMBOL=UPUSDC                     # the share symbol of the vault
 load_ids "${SYMBOL}"              # sets and prints the IDs its records hold
 OPERATOR=0x...
 ```
@@ -67,7 +67,7 @@ execute_and_record result.json "${SIGNATURE}"
 ## Bring a request forward (`OPERATOR`)
 
 ```sh
-REQUEST=0x...                     # request_id in the request's WithdrawalRequested event
+REQUEST=0x...                     # request_id in the WithdrawalRequested event of the request
 build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \

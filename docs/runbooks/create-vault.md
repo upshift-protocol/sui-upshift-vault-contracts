@@ -36,7 +36,7 @@ The last column of each table says what can change after creation. The Owner mak
 | `FEE_RECIPIENT` | Receives every fee to begin with. | `update_fee_collectors`, `update_performance_fee_collectors`. |
 | `SUBACCOUNT` | An address the Operators may send capital to. | `register_subaccount`, `deregister_subaccount`. |
 
-The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them in step 5.
+The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)).
 
 ## Before you start
 
@@ -53,11 +53,11 @@ SYMBOL=UPUSDC                     # the share symbol: uppercase letters and digi
 SHARE_MODULE=$(printf '%s' "${SYMBOL}" | tr '[:upper:]' '[:lower:]')
 VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
 SHARE_DIR="packages/${SHARE_MODULE}"
-load_ids "${SYMBOL}"              # sets and prints the core's IDs and those the vault's records hold
+load_ids "${SYMBOL}"              # sets and prints the IDs of the core and of the vault records
 CREATOR=0x...
 OWNER=0x...
 OPERATOR=0x...
-ASSET=0x...::usdc::USDC           # the deposit asset's coin type
+ASSET=0x...::usdc::USDC           # the coin type of the deposit asset
 ASSET_CURRENCY=0x...              # its 0x2::coin_registry::Currency<ASSET>, from an explorer
 ```
 
@@ -90,20 +90,24 @@ mkdir -p "deployments/${NETWORK}/vaults"
 mkdir "${VAULT_RECORDS}"
 ```
 
-The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, copy the template and give it the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. On a later network the package is there already; skip to the build.
+The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, copy the template's manifest and source and give them the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. The block also sets the [constants](../../packages/upshift_share_template/README.md#configure-a-template) that stay fixed once published: `SYMBOL`, and `DECIMALS` read from the asset's Currency. On a later network the package is there already; skip to the build.
 
 ```sh
-mkdir "${SHARE_DIR}" && cp -R packages/upshift_share_template/. "${SHARE_DIR}"
-rm -r "${SHARE_DIR}/tests"        # they test the template's own names and values
-mv "${SHARE_DIR}/sources/share.move" "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
+mkdir "${SHARE_DIR}" && mkdir "${SHARE_DIR}/sources"
+cp packages/upshift_share_template/Move.toml packages/upshift_share_template/Move.lock "${SHARE_DIR}"
+cp packages/upshift_share_template/sources/share.move "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
+DECIMALS=$(sui client object "${ASSET_CURRENCY}" --json | jq -er '.content.decimals | floor')
 perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock"
-perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g" \
+perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g;" \
+  -e "s/^const DECIMALS: u8 = \d+;/const DECIMALS: u8 = ${DECIMALS};/;" \
+  -e "s/^const SYMBOL: vector<u8> = b\"\w+\";/const SYMBOL: vector<u8> = b\"${SYMBOL}\";/;" \
   "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 ```
 
-Then set the [constants](../../packages/upshift_share_template/README.md#configure-a-template) at the top of `${SHARE_DIR}/sources/${SHARE_MODULE}.move`: `DECIMALS` is the asset's, and `SYMBOL` is `SYMBOL` above. Build it:
+Then set `NAME`, `DESCRIPTION` and `URL` at the top of `${SHARE_DIR}/sources/${SHARE_MODULE}.move`; the Owner can change these later. Check the constants and build:
 
 ```sh
+grep '^const' "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}"
 ```
 
@@ -186,7 +190,7 @@ Check `VaultCreated`, whose `owner` is `OWNER`, and `RoleGranted` with OperatorR
 
 ## 5. Configure the vault (`OWNER`)
 
-One transaction with the calls this vault needs. For example, a subaccount and the cumulative AUM bounds:
+One transaction with the calls this vault needs. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
 
 ```sh
 RECORD="${VAULT_RECORDS}/configure.json"
@@ -196,13 +200,13 @@ build_tx OWNER ptb \
   --assign owner_auth \
   --move-call "${CORE}::vault::register_subaccount<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
-  --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" owner_auth 1000 500
+  --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth
 SIGNATURE=$(sign_tx OWNER)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Check `SubaccountRegistered` and `ConfigUpdated`. Other calls that often belong here, such as `attach_withdrawal_queue`, are in [settings and roles](settings.md#change-settings-owner).
+Check `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
 
 ## Steps 4 and 5 in one transaction
 

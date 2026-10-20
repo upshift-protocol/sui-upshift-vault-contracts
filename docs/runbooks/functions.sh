@@ -2,6 +2,10 @@
 # shell, from the repository root: source docs/runbooks/functions.sh
 # What each function does: README.md, "Functions".
 
+# An interactive zsh reads "#" as the start of a comment only with this option, and the runbooks'
+# blocks have comments.
+if [ -n "${ZSH_VERSION-}" ]; then setopt interactive_comments; fi
+
 published() { jq -r '[.objectChanges[] | select(.type == "published") | .packageId] | if length == 1 then .[0] else error("\(length) published packages") end' "$1"; }
 created() { jq -r --arg type "$1" '[.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId] | if length == 1 then .[0] else error("\(length) created objects of type \($type)") end' "$2"; }
 succeeded() { jq -e '.effects.status.status == "success"' "$1" > /dev/null 2>&1; }
@@ -118,22 +122,27 @@ build_tx() {
     esac
   done
   if [ "${subcommand}" = ptb ]; then sender="@${sender}"; fi
-  if ! sui client "${subcommand}" "$@" --sender "${sender}" --dry-run > dry-run.txt 2>&1; then
+  if ! errors=$(sui client "${subcommand}" "$@" --sender "${sender}" --serialize-unsigned-transaction 2>&1 > tx.b64); then
+    printf '%s\n' "${errors}" >&2
+    rm -f tx.b64
+    return 1
+  fi
+  # Simulate the very bytes that will be signed.
+  if ! sui client serialized-tx "$(cat tx.b64)" --dry-run > dry-run.txt 2>&1; then
     cat dry-run.txt >&2
+    rm -f tx.b64
     return 1
   fi
   result=$(grep -m 1 '^Dry run completed, execution status:' dry-run.txt)
   printf '%s\n' "${result:-build_tx: the simulation printed no status; see dry-run.txt}"
   case "${result}" in
     *"execution status: success") ;;
-    *) return 1 ;;
+    *)
+      rm -f tx.b64
+      return 1
+      ;;
   esac
-  if ! errors=$(sui client "${subcommand}" "$@" --sender "${sender}" --serialize-unsigned-transaction 2>&1 > tx.b64); then
-    printf '%s\n' "${errors}" >&2
-    rm -f tx.b64
-    return 1
-  fi
-  echo "build_tx: wrote tx.b64. Sign it, then run execute_and_record."
+  echo "build_tx: wrote tx.b64, the bytes it simulated. Sign them, then run execute_and_record."
 }
 settings() {
   sui client object "$1" --json \
@@ -160,8 +169,8 @@ sign_tx() {
     return 1
   fi
   signer=$(_address sign_tx "$1") || return 1
-  if ! signature=$(sui keytool sign --address "${signer}" --data "$(cat tx.b64)" --json 2> /dev/null | jq -er .suiSignature); then
-    echo "sign_tx: ${signer} has no key in the client's keystore. Sign tx.b64 with its wallet and set SIGNATURE to the signature in base64." >&2
+  if ! signature=$(sui keytool sign --address "${signer}" --data "$(cat tx.b64)" --json | jq -er .suiSignature); then
+    echo "sign_tx: keytool could not sign as ${signer}. If its key is not in the client's keystore, sign tx.b64 with its wallet and set SIGNATURE to the signature in base64." >&2
     return 1
   fi
   printf '%s\n' "${signature}"
@@ -172,6 +181,7 @@ load_ids() {
     echo "load_ids: set NETWORK first" >&2
     return 1
   fi
+  unset CORE ORIGINAL REGISTRY UPGRADE_CAP
   if succeeded "${core}/publish.json"; then
     ORIGINAL=$(published "${core}/publish.json") \
       && REGISTRY=$(created ::registry::Registry "${core}/publish.json") \
@@ -181,6 +191,11 @@ load_ids() {
   fi
   [ -n "$1" ] || return 0
   vault="deployments/${NETWORK}/vaults/$1"
+  # ASSET stays: before the vault exists, create-vault sets it by hand.
+  unset SHARE_PACKAGE CREATOR_CAP TREASURY_CAP METADATA_CAP SHARE_CURRENCY SHARE VAULT
+  if [ ! -d "${vault}" ]; then
+    echo "load_ids: no records for $1 on ${NETWORK} yet"
+  fi
   if succeeded "${vault}/publish-share.json"; then
     SHARE_PACKAGE=$(published "${vault}/publish-share.json") \
       && CREATOR_CAP=$(created ::ShareCreatorCap "${vault}/publish-share.json") || return 1
@@ -198,4 +213,14 @@ load_ids() {
       && ASSET=$(jq -er '.events[].type | capture("::events::VaultCreated<(?<asset>.+), ").asset' "${vault}/create-vault.json") || return 1
     printf 'VAULT=%s\nASSET=%s\n' "${VAULT}" "${ASSET}"
   fi
+}
+upgrade_record() {
+  local cap recorded
+  cap=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.version') || return 1
+  recorded=$(awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found && $1 == "version" { print $3 }' packages/upshift_vault/Published.toml 2> /dev/null)
+  if [ "${recorded}" != "${cap}" ]; then
+    echo "upgrade_record: the UpgradeCap is at version ${cap}, but Published.toml records ${recorded:-no version} for ${NETWORK}; record the last upgrade first" >&2
+    return 1
+  fi
+  printf 'deployments/%s/core/upgrade-%s.json\n' "${NETWORK}" "$((cap + 1))"
 }

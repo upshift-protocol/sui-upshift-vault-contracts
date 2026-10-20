@@ -90,6 +90,7 @@ class Session {
     this.stderr = "";
     this.process.stdout.on("data", (data) => { this.stdout += data; this.wake?.(); });
     this.process.stderr.on("data", (data) => { this.stderr += data; this.wake?.(); });
+    this.process.on("exit", (code) => { this.exited = code ?? "a signal"; this.wake?.(); });
   }
 
   async run(script) {
@@ -99,6 +100,7 @@ class Session {
     this.process.stdin.write(`{ ${script}\n} < /dev/null\nprintf '\\n${mark} %s\\n' "$?"\necho ${mark} >&2\n`);
     for (;;) {
       const done = this.stdout.match(new RegExp(`\\n${mark} (\\d+)\\n`));
+      assert(this.exited === undefined, `the shell exited with ${this.exited}\n${this.stdout}${this.stderr}`);
       if (done && this.stderr.includes(`${mark}\n`)) {
         return {
           status: Number(done[1]),
@@ -336,9 +338,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     await sh.block(creating("Before you start", 1), { values });
     await sh.block(creating("1. Prepare the share package"));
     await sh.block(creating("1. Prepare the share package", 1));
-    // The constants are set by hand.
+    // The block sets the fixed constants; the name is set by hand.
     const source = join(repo, await sh.value("SHARE_DIR"), `sources/${module}.move`);
-    await replaceIn(source, 'b"UPSHARE"', `b"${name}"`);
+    const constants = await readFile(source, "utf8");
+    assert(constants.includes(`const SYMBOL: vector<u8> = b"${name}";`), constants);
+    assert(constants.includes("const DECIMALS: u8 = 9;"), constants);
     await replaceIn(source, 'b"Upshift Share"', `b"${title}"`);
     await sh.block(creating("1. Prepare the share package", 2));
     const publishedShare = await sh.block(creating("2. Publish it immutable (`CREATOR`)"));
@@ -653,7 +657,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(await sh.value("CORE"), latest);
   assert.equal(await sh.value("OLD_CORE"), core);
   assert(upgraded.stdout.includes(`CORE=${latest}`), upgraded.stdout);
+  assert.match((await sh.run("upgrade_record")).stderr, /UpgradeCap is at version 2, but Published.toml records 1/);
   assert.match((await sh.block(upgrading("2. Record the publication"))).stdout, /Source verification succeeded/);
+  assert.equal((await succeeds("upgrade_record")).stdout.trim(), "deployments/localnet/core/upgrade-3.json");
   const publication = await readFile(join(corePath, "Published.toml"), "utf8");
   assert(publication.includes(`published-at = "${latest}"\noriginal-id = "${core}"\nversion = 2\n`), publication);
   assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
@@ -697,7 +703,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     { values: { DEPLOYED_AUM: String(DEPLOYED * 96n / 100n) } });
   await sh.block(responding("1. Pause (`OWNER`)"));
   assert.equal(emitted(await result(), core, "Paused").length, 1);
-  await sh.block(responding("3. Fix the cause"), { values: { COMPROMISED: operator } });
+  await sh.block(responding("1. Pause (`OWNER`)", 1), { values: { COMPROMISED: operator } });
   assert.equal(emitted(await result(), core, "RoleRevoked").length, 1);
   const blocked = await mint(DEPOSIT);
   await reject("vault::EPaused", ...deposit(latest, blocked));
@@ -718,6 +724,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // The correction reopened the vault, so reopening again changes nothing.
   await sh.block(responding("5. Reopen (`OWNER`)"));
   assert.deepEqual((await result()).events ?? [], []);
+  // An Owner that is also an Operator keeps that role through a correction.
+  await succeeds(ownerCall("vault::grant_operator", '"@${OWNER}"'));
+  await sh.block(responding("4. Correct deployed AUM (`OWNER`)"), { values: { CORRECT_AUM: String(DEPLOYED) } });
+  assert.deepEqual((await printed("roles", "VAULT")).roles.OperatorRole, [owner]);
+  await succeeds(ownerCall("vault::revoke_operator", '"@${OWNER}"'));
   await client(...deposit(latest, blocked));
   console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");
 

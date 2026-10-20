@@ -20,7 +20,7 @@ At the repository root, set up the shell, then build and test the package and ch
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-load_ids                          # sets and prints the core's IDs
+load_ids                          # sets and prints the IDs of the core
 ADMIN=0x...                       # holds the UpgradeCap
 sui move --warnings-are-errors build --path packages/upshift_vault --build-env "${NETWORK}"
 sui move --warnings-are-errors test --path packages/upshift_vault --build-env "${NETWORK}"
@@ -33,20 +33,20 @@ The UpgradeCap's owner is `ADMIN` and its `policy` `0`. `Published.toml`'s entry
 
 ```sh
 OLD_CORE="${CORE}"
-VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber + 1')
-RECORD="deployments/${NETWORK}/core/upgrade-${VERSION}.json"
+RECORD=$(upgrade_record)
 build_tx ADMIN upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}"
 SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids
 ```
 
-`load_ids` prints the new `CORE`. `ORIGINAL` does not change.
+`upgrade_record` names the record after the next version. It refuses while `Published.toml` lacks the last upgrade, so that a rerun of this block before step 2 cannot upgrade twice. `load_ids` prints the new `CORE`; `ORIGINAL` does not change.
 
 ## 2. Record the publication
 
 ```sh
-record_publication packages/upshift_vault "${RECORD}"
+VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.version')
+record_publication packages/upshift_vault "deployments/${NETWORK}/core/upgrade-${VERSION}.json"
 sui client verify-source packages/upshift_vault
 ```
 

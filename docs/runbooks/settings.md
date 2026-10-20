@@ -12,7 +12,7 @@ At the repository root, set up the shell:
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-SYMBOL=UPUSDC                     # the vault's share symbol
+SYMBOL=UPUSDC                     # the share symbol of the vault
 load_ids "${SYMBOL}"              # sets and prints the IDs its records hold
 OWNER=0x...
 ```
@@ -177,8 +177,7 @@ execute_and_record result.json "${SIGNATURE}"
    build_tx NEW_OWNER ptb \
      --move-call "${CORE}::vault::accept_owner<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6
    SIGNATURE=$(sign_tx NEW_OWNER)
-   execute_and_record result.json "${SIGNATURE}"
-   OWNER="${NEW_OWNER}"
+   execute_and_record result.json "${SIGNATURE}" && OWNER="${NEW_OWNER}"
    roles "${VAULT}"
    ```
 
