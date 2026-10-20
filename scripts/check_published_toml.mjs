@@ -466,20 +466,22 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     mkdirSync(vaultIds, { recursive: true });
     const METADATA_CAP = `0x${"34".repeat(32)}`;
     writeFileSync(join(ids, "deployments/testnet/core/publish.json"), JSON.stringify(publish));
+    // A vault's copy of the template carries its own module and type names.
     writeFileSync(join(vaultIds, "publish-share.json"), JSON.stringify(transaction(
-      published(SHARE, 1), { type: "created", objectType: `${SHARE}::share::ShareCreatorCap`, objectId: id("2") },
+      published(SHARE, 1), { type: "created", objectType: `${SHARE}::upv::ShareCreatorCap`, objectId: id("2") },
     )));
     writeFileSync(join(vaultIds, "create-share.json"), JSON.stringify(transaction(
-      { type: "created", objectType: `0x2::coin::TreasuryCap<${SHARE}::share::SHARE>`, objectId: id("5") },
-      { type: "created", objectType: `0x2::coin_registry::MetadataCap<${SHARE}::share::SHARE>`, objectId: METADATA_CAP },
-      { type: "created", objectType: `0x2::coin_registry::Currency<${SHARE}::share::SHARE>`, objectId: id("6") },
+      { type: "created", objectType: `0x2::coin::TreasuryCap<${SHARE}::upv::UPV>`, objectId: id("5") },
+      { type: "created", objectType: `0x2::coin_registry::MetadataCap<${SHARE}::upv::UPV>`, objectId: METADATA_CAP },
+      { type: "created", objectType: `0x2::coin_registry::Currency<${SHARE}::upv::UPV>`, objectId: id("6") },
     )));
     const load = (command) => run(command, { cwd: ids });
     // Before the vault exists, its records give what they hold so far.
     assert.deepEqual(load("load_ids UPV").stdout.trim().split("\n"), [
       `CORE=${LATEST}`, `ORIGINAL=${CORE}`, `REGISTRY=${id("1")}`, `UPGRADE_CAP=${CAP}`,
-      `SHARE_PACKAGE=${SHARE}`, `SHARE=${SHARE}::share::SHARE`, `CREATOR_CAP=${id("2")}`,
+      `SHARE_PACKAGE=${SHARE}`, `CREATOR_CAP=${id("2")}`,
       `TREASURY_CAP=${id("5")}`, `METADATA_CAP=${METADATA_CAP}`, `SHARE_CURRENCY=${id("6")}`,
+      `SHARE=${SHARE}::upv::UPV`,
     ]);
     writeFileSync(join(vaultIds, "create-vault.json"), JSON.stringify(vaultCreated));
     assert.equal(load('load_ids UPV > /dev/null && printf "%s %s %s" "$CORE" "$VAULT" "$ASSET"').stdout,

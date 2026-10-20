@@ -111,7 +111,7 @@ stateDiagram-v2
 ### Creating a vault
 
 1. Publish a copy of the [share template](../upshift_share_template/README.md) whose decimals match the asset.
-2. Call `share::create_share`.
+2. Call its `create_share`.
 3. In a later transaction, call `coin_entry::create_vault_and_share` with `Auth<Registry, VaultCreatorRole>` and `VaultParams`.
 
 Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).

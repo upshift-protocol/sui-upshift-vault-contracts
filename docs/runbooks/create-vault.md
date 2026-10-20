@@ -11,7 +11,7 @@ The last column of each table says what can change after creation. The Owner mak
 | Item | Rule | After creation |
 |---|---|---|
 | Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed. |
-| Share symbol `SYMBOL` | | Fixed. |
+| Share symbol `SYMBOL` | Uppercase letters and digits, starting with a letter, such as `UPUSDC`. It also names the share's type on chain, `<package ID>::upusdc::UPUSDC`, and the vault's records. | Fixed. |
 | Share decimals | The asset's decimals, at most 18. | Fixed. |
 | Share name, description, icon URL | | `update_metadata`. |
 
@@ -49,7 +49,9 @@ At the repository root, set up the shell. Run this block again to resume in a la
 source docs/runbooks/functions.sh
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
-SYMBOL=UPUSDC                     # the share symbol
+SYMBOL=UPUSDC                     # the share symbol: uppercase letters and digits
+SHARE_TYPE="${SYMBOL}"
+SHARE_MODULE=$(printf '%s' "${SYMBOL}" | tr '[:upper:]' '[:lower:]')
 VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
 SHARE_DIR="${VAULT_RECORDS}/share"
 load_ids "${SYMBOL}"              # sets and prints the core's IDs and those the vault's records hold
@@ -82,14 +84,19 @@ SUBACCOUNT=0x...
 
 ## 1. Prepare the share package
 
-Copy the template into `SHARE_DIR`. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
+Copy the template into `SHARE_DIR` and give it the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
 
 ```sh
 mkdir -p "deployments/${NETWORK}/vaults"
 mkdir "${VAULT_RECORDS}" && cp -R packages/upshift_share_template "${SHARE_DIR}"
+rm -r "${SHARE_DIR}/tests"        # they test the template's own names and values
+mv "${SHARE_DIR}/sources/share.move" "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
+perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock"
+perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SHARE_TYPE}/g" \
+  "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 ```
 
-Edit only the [constants](../../packages/upshift_share_template/README.md#configure-a-template) at the top of `${SHARE_DIR}/sources/share.move`: `DECIMALS` is the asset's, and `SYMBOL` the same as above. Keep the file, module and type names. Every vault's share type is `<package ID>::share::SHARE`, told apart by its package ID, and the steps below use that name. The template's tests check its own values, so do not run them on the copy. Build it:
+Then set the [constants](../../packages/upshift_share_template/README.md#configure-a-template) at the top of `${SHARE_DIR}/sources/${SHARE_MODULE}.move`: `DECIMALS` is the asset's, and `SYMBOL` is `SYMBOL` above. Build it:
 
 ```sh
 sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}"
@@ -111,7 +118,7 @@ sui client verify-source "${SHARE_DIR}"
 load_ids "${SYMBOL}"
 ```
 
-- `load_ids` prints `SHARE_PACKAGE`, `SHARE` and `CREATOR_CAP`, which `CREATOR` owns. Expect `Source verification succeeded!`.
+- `load_ids` prints `SHARE_PACKAGE` and `CREATOR_CAP`, which `CREATOR` owns. Expect `Source verification succeeded!`.
 - No UpgradeCap is created, so `Published.toml` has no `upgrade-capability`.
 
 This does not freeze the share's metadata. It lives in the `Currency<SHARE>` object, and a change needs the `MetadataCap`, which the vault holds from step 4 on:
@@ -131,14 +138,14 @@ A separate transaction from step 2: the package's `init` transfers the ShareCrea
 ```sh
 RECORD="${VAULT_RECORDS}/create-share.json"
 build_tx "${CREATOR}" ptb \
-  --move-call "${SHARE_PACKAGE}::share::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
+  --move-call "${SHARE_PACKAGE}::${SHARE_MODULE}::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
   --transfer-objects "[caps.0, caps.1]" "@${CREATOR}"
 SIGNATURE=$(sign_tx "${CREATOR}")
 execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids "${SYMBOL}"
 ```
 
-`load_ids` prints `TREASURY_CAP`, `METADATA_CAP` and `SHARE_CURRENCY`. Mint no share before step 4: creation aborts while any share is in circulation.
+`load_ids` prints `TREASURY_CAP`, `METADATA_CAP`, `SHARE_CURRENCY` and `SHARE`, the share's type. Mint no share before step 4: creation aborts while any share is in circulation.
 
 ## 4. Create the vault (`CREATOR`)
 

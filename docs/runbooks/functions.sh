@@ -140,15 +140,15 @@ load_ids() {
   vault="deployments/${NETWORK}/vaults/$1"
   if succeeded "${vault}/publish-share.json"; then
     SHARE_PACKAGE=$(published "${vault}/publish-share.json") \
-      && CREATOR_CAP=$(created ::share::ShareCreatorCap "${vault}/publish-share.json") || return 1
-    SHARE="${SHARE_PACKAGE}::share::SHARE"
-    printf 'SHARE_PACKAGE=%s\nSHARE=%s\nCREATOR_CAP=%s\n' "${SHARE_PACKAGE}" "${SHARE}" "${CREATOR_CAP}"
+      && CREATOR_CAP=$(created ::ShareCreatorCap "${vault}/publish-share.json") || return 1
+    printf 'SHARE_PACKAGE=%s\nCREATOR_CAP=%s\n' "${SHARE_PACKAGE}" "${CREATOR_CAP}"
   fi
   if succeeded "${vault}/create-share.json"; then
     TREASURY_CAP=$(created ::coin::TreasuryCap "${vault}/create-share.json") \
       && METADATA_CAP=$(created ::coin_registry::MetadataCap "${vault}/create-share.json") \
-      && SHARE_CURRENCY=$(created ::coin_registry::Currency "${vault}/create-share.json") || return 1
-    printf 'TREASURY_CAP=%s\nMETADATA_CAP=%s\nSHARE_CURRENCY=%s\n' "${TREASURY_CAP}" "${METADATA_CAP}" "${SHARE_CURRENCY}"
+      && SHARE_CURRENCY=$(created ::coin_registry::Currency "${vault}/create-share.json") \
+      && SHARE=$(jq -er '[.objectChanges[] | select(.type == "created") | .objectType | capture("::coin::TreasuryCap<(?<share>.+)>$").share] | if length == 1 then .[0] else error("\(length) TreasuryCaps") end' "${vault}/create-share.json") || return 1
+    printf 'TREASURY_CAP=%s\nMETADATA_CAP=%s\nSHARE_CURRENCY=%s\nSHARE=%s\n' "${TREASURY_CAP}" "${METADATA_CAP}" "${SHARE_CURRENCY}" "${SHARE}"
   fi
   if succeeded "${vault}/create-vault.json"; then
     VAULT=$(emitted ::events::VaultCreated vault_id "${vault}/create-vault.json") \

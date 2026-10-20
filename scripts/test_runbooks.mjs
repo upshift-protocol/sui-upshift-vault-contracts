@@ -327,13 +327,15 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--gas-budget", GAS_BUDGET,
   ), `0x2::coin::Coin<${assetType}>`).objectId;
 
-  // Steps 1 to 3 for a vault: its share package, published immutable, and its currency.
+  // Steps 1 to 3 for a vault: its share package, published immutable, and its currency. The share's
+  // module and type take the vault's names.
   const shareCurrency = async (name, title, values) => {
+    const module = name.toLowerCase();
     await sh.block(creating("Before you start"), symbol(name));
     await sh.block(creating("Before you start", 1), { values });
     await sh.block(creating("1. Prepare the share package"));
     // The constants are set by hand.
-    const source = join(repo, await sh.value("SHARE_DIR"), "sources/share.move");
+    const source = join(repo, await sh.value("SHARE_DIR"), `sources/${module}.move`);
     await replaceIn(source, 'b"UPSHARE"', `b"${name}"`);
     await replaceIn(source, 'b"Upshift Share"', `b"${title}"`);
     await sh.block(creating("1. Prepare the share package", 1));
@@ -347,7 +349,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     assert.doesNotMatch(await readFile(join(repo, records, "share/Published.toml"), "utf8"), /upgrade-capability/);
     assert.equal((await client("object", await sh.value("CREATOR_CAP"))).owner.AddressOwner, creator);
     await sh.block(creating("3. Create the currency (`CREATOR`)"));
-    return { records, type: await sh.value("SHARE") };
+    const type = await sh.value("SHARE");
+    assert.equal(type, `${await sh.value("SHARE_PACKAGE")}::${module}::${name}`);
+    return { records, type };
   };
   const decided = { FEE_RECIPIENT: owner, SUBACCOUNT: subaccount };
   sh.values = {

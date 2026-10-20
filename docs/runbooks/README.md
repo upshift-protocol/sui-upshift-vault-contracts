@@ -46,7 +46,7 @@ Each runbook sets the variables it uses. One address may hold several roles.
 | `UPGRADE_CAP` | The core package's UpgradeCap. |
 | `SYMBOL` | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`. |
 | `ASSET` | A vault's deposit asset's coin type. |
-| `SHARE` | A vault's share type, `<share package ID>::share::SHARE`. |
+| `SHARE` | A vault's share type, such as `<share package ID>::upusdc::UPUSDC`. |
 | `VAULT` | A shared Vault. |
 
 `load_ids` sets the IDs from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
