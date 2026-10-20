@@ -84,7 +84,8 @@ sui client ptb \
 ```
 
 - Read the current bounds from `aum_limits` in `sui client object "${VAULT}" --json` first, and restore them in the same transaction.
-- At 10,000 bps a report can at most double deployed AUM, and the 24-hour window bounds the total. A larger correction takes several windows.
+- If `OWNER` already holds OperatorRole (`roles "${VAULT}"`), drop the `grant_operator` and `revoke_operator` calls, or the transaction takes that role away.
+- At 10,000 bps a report can at most double deployed AUM. To raise it further, repeat `set_aum_cumulative_limits` and `operator_update_aum` in the same transaction: setting the cumulative limits closes the window, so each report may double the value before it.
 - To lower AUM, the vault can stay paused: drop the `unpause` call.
 - Check `AumUpdated`, then `deployed_aum`, `paused` and `aum_limits` on the vault.
 
