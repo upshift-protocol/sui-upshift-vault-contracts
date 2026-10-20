@@ -334,11 +334,12 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     await sh.block(creating("Before you start"), symbol(name));
     await sh.block(creating("Before you start", 1), { values });
     await sh.block(creating("1. Prepare the share package"));
+    await sh.block(creating("1. Prepare the share package", 1));
     // The constants are set by hand.
     const source = join(repo, await sh.value("SHARE_DIR"), `sources/${module}.move`);
     await replaceIn(source, 'b"UPSHARE"', `b"${name}"`);
     await replaceIn(source, 'b"Upshift Share"', `b"${title}"`);
-    await sh.block(creating("1. Prepare the share package", 1));
+    await sh.block(creating("1. Prepare the share package", 2));
     const publishedShare = await sh.block(creating("2. Publish it immutable (`CREATOR`)"));
     assert.match(publishedShare.stdout, /Source verification succeeded/);
     const records = await sh.value("VAULT_RECORDS");
@@ -346,7 +347,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     assert(!share.objectChanges.some(
       (change) => change.type === "created" && change.objectType === "0x2::package::UpgradeCap",
     ), JSON.stringify(share.objectChanges));
-    assert.doesNotMatch(await readFile(join(repo, records, "share/Published.toml"), "utf8"), /upgrade-capability/);
+    const sharePublication = await readFile(join(repo, await sh.value("SHARE_DIR"), "Published.toml"), "utf8");
+    assert.doesNotMatch(sharePublication, /upgrade-capability/);
     assert.equal((await client("object", await sh.value("CREATOR_CAP"))).owner.AddressOwner, creator);
     await sh.block(creating("3. Create the currency (`CREATOR`)"));
     const type = await sh.value("SHARE");

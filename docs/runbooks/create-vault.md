@@ -53,7 +53,7 @@ SYMBOL=UPUSDC                     # the share symbol: uppercase letters and digi
 SHARE_TYPE="${SYMBOL}"
 SHARE_MODULE=$(printf '%s' "${SYMBOL}" | tr '[:upper:]' '[:lower:]')
 VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
-SHARE_DIR="${VAULT_RECORDS}/share"
+SHARE_DIR="packages/${SHARE_MODULE}"
 load_ids "${SYMBOL}"              # sets and prints the core's IDs and those the vault's records hold
 CREATOR=0x...
 OWNER=0x...
@@ -84,11 +84,17 @@ SUBACCOUNT=0x...
 
 ## 1. Prepare the share package
 
-Copy the template into `SHARE_DIR` and give it the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
+The vault's records go in `VAULT_RECORDS`. If the symbol already has records on this network, `mkdir` fails.
 
 ```sh
 mkdir -p "deployments/${NETWORK}/vaults"
-mkdir "${VAULT_RECORDS}" && cp -R packages/upshift_share_template "${SHARE_DIR}"
+mkdir "${VAULT_RECORDS}"
+```
+
+The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, copy the template and give it the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. On a later network the package is there already; skip to the build.
+
+```sh
+mkdir "${SHARE_DIR}" && cp -R packages/upshift_share_template/. "${SHARE_DIR}"
 rm -r "${SHARE_DIR}/tests"        # they test the template's own names and values
 mv "${SHARE_DIR}/sources/share.move" "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock"
@@ -266,4 +272,4 @@ sui client ptb \
   --sender "@${HOLDER}" --dry-run
 ```
 
-Expect `execution status: success`. Commit `${VAULT_RECORDS}`.
+Expect `execution status: success`. Commit `${VAULT_RECORDS}` and `${SHARE_DIR}`.

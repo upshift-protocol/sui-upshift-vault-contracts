@@ -1,6 +1,6 @@
 # upshift_share_template
 
-Per-vault share-currency template. Publish a separate copy for each vault to obtain its own share type, TreasuryCap and MetadataCap. The package and module `upshift_share::share` and the type `SHARE` are placeholders: each copy takes the vault's names, so that its type reads `<package ID>::upusdc::UPUSDC`. The [vault creation runbook](../../docs/runbooks/create-vault.md#1-prepare-the-share-package) renames them.
+Per-vault share-currency template. Publish a separate copy for each vault to obtain its own share type, TreasuryCap and MetadataCap. The package and module `upshift_share::share` and the type `SHARE` are placeholders: each copy, such as `packages/upusdc`, takes the vault's names, so that its type reads `<package ID>::upusdc::UPUSDC`. The [vault creation runbook](../../docs/runbooks/create-vault.md#1-prepare-the-share-package) makes the copy.
 
 ## Types and public API
 

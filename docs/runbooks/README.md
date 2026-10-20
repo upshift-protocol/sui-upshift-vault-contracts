@@ -65,13 +65,13 @@ deployments/<network>/
     upgrade-<version>.json
     upgrade-<version>-retire.json
   vaults/<symbol>/
-    share/                  the vault's share package and its Published.toml
     publish-share.json
     create-share.json
     create-vault.json
     configure.json
 ```
 
+- A vault's share package is `packages/<module>`, one source for every network, like the core package. Its `Published.toml` holds each network's entry.
 - IDs are read from these files, not copied by hand.
 - [scripts/published_toml.jq](../../scripts/published_toml.jq) writes a package's `Published.toml` from its publish or upgrade record. It refuses a network that is neither mainnet, testnet nor in the package's `Move.toml`, and a record that does not follow the file's entry for the network: another chain, a version other than the next or another UpgradeCap. A record already in the file leaves it unchanged.
 - Public full nodes prune old transactions, so these files are the lasting record. Current state, such as the latest `CORE` or a vault's Owner, is read from the objects.
