@@ -6,10 +6,10 @@ Per-vault share-currency template. The Move package name is `upshift_share`, as 
 
 [sources/share.move](sources/share.move) defines:
 
-| Type / function | Purpose |
-|---|---|
-| `SHARE` | Module-bound share-currency type with `key`, required by CoinRegistry's creation API. |
-| `ShareCreatorCap` | Transferable, one-use creation authority issued to the publisher by `init`. |
+| Type / function                    | Purpose                                                                                                    |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `SHARE`                            | Module-bound share-currency type with `key`, required by CoinRegistry's creation API.                      |
+| `ShareCreatorCap`                  | Transferable, one-use creation authority issued to the publisher by `init`.                                |
 | `create_share(cap, registry, ctx)` | Consume ShareCreatorCap, register/finalize Currency and return `(TreasuryCap<SHARE>, MetadataCap<SHARE>)`. |
 
 Publishing creates ShareCreatorCap, rather than immediately creating the currency. Its holder can call `create_share` with the shared Sui CoinRegistry. The call consumes the creator capability, shares Currency and returns both capabilities with zero initial supply.
@@ -20,13 +20,13 @@ TreasuryCap controls mint/burn; MetadataCap authorizes metadata operations. Curr
 
 Set these constants in [sources/share.move](sources/share.move) before publishing:
 
-| Constant | Current template value | Configuration |
-|---|---|---|
-| `DECIMALS` | `9` | Match the vault's deposit asset decimals. |
-| `SYMBOL` | `UPSHARE` | Choose the vault share symbol. |
-| `NAME` | `Upshift Share` | Choose its display name. |
-| `DESCRIPTION` | `Upshift vault share currency` | Describe the vault share. |
-| `URL` | `https://example.com/icon.png` | Replace the placeholder icon URL. |
+| Constant      | Current template value         | Configuration                             |
+| ------------- | ------------------------------ | ----------------------------------------- |
+| `DECIMALS`    | `9`                            | Match the vault's deposit asset decimals. |
+| `SYMBOL`      | `UPSHARE`                      | Choose the vault share symbol.            |
+| `NAME`        | `Upshift Share`                | Choose its display name.                  |
+| `DESCRIPTION` | `Upshift vault share currency` | Describe the vault share.                 |
+| `URL`         | `https://example.com/icon.png` | Replace the placeholder icon URL.         |
 
 Decimals and symbol are selected at registration. Choose the publisher and capability custodian before production publication.
 
