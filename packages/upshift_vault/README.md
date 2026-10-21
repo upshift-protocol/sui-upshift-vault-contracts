@@ -206,7 +206,7 @@ flowchart LR
 | `approve_transfer` | PAS transfer | Approve a transfer when sender and recipient are listed. Runs while paused. |
 | `clawback`, `seize_request` | Owner | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned. |
 
-- The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps or while `deposit_cap` is 0. A withdrawal lowers the holder's deposited amount by the gross assets.
+- The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A `deposit_cap` of 0 closes deposits, so the limit never applies then. A withdrawal lowers the holder's deposited amount by the gross assets.
 - Finalization pays only a listed owner to a listed payout.
 - A delisted address keeps its deposited amount.
 - The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The [MVR runbook](../../docs/runbooks/mvr.md) registers the name.

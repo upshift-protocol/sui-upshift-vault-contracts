@@ -1,4 +1,5 @@
-/// Defines vault creation and reads for PAS (Permissioned Asset Standard) shares.
+/// Defines vault creation, the user and Owner entry points, transfer approval and reads for
+/// PAS (Permissioned Asset Standard) shares.
 /// The shares of a PAS vault stay in PAS accounts, so their transfers need the approvals below.
 module upshift_vault::pas_entry;
 
@@ -358,16 +359,16 @@ public fun approve_transfer<Asset, Share>(
 
 /// Whether the vault was created with a PAS policy.
 public fun is_pas<Asset, Share>(vault: &Vault<Asset, Share>): bool {
-    vault::is_pas(vault)
+    vault.is_pas()
 }
 
 /// Whether the address may use the vault, that is its allocation is above zero basis points.
 public fun is_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
-    vault::is_listed(vault, addr)
+    vault.is_listed(addr)
 }
 
 /// The address's allocation as (basis points, assets deposited); zeros when it has none.
 public fun allocation<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): (u64, u64) {
-    let allocation = vault::allocation(vault, addr);
+    let allocation = vault.allocation(addr);
     (allocation.bps(), allocation.deposited())
 }
