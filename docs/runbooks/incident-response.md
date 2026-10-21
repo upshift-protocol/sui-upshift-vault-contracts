@@ -60,7 +60,7 @@ Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `Operator
 
 **A fee recipient is compromised.** Replace it as in [fee recipients](settings.md#fee-recipients-owner), without the collection that pays the current recipients. Fees already paid out are gone; fees still in the pool go to the new list.
 
-**The Owner key is at risk.** [Hand the vault over](settings.md#hand-over-the-vault) while the key still signs. If the Owner key is lost, no call replaces the Owner; only an upgrade could add one.
+**The Owner key is at risk.** [Hand the vault over](settings.md#hand-over-the-vault) while the key still signs. A management fee rate scheduled by someone else survives the handover: if step 2 found such a `ChangeScheduled`, add `--move-call "${CORE}::vault::cancel_management_fee_change<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth` to the nomination. Until the new Owner accepts, the old key can schedule a rate again, so the new Owner then [cancels](settings.md#management-fee-rate-owner) any rate it did not schedule. If the Owner key is lost, no call replaces the Owner; only an upgrade could add one.
 
 **A bug in the package.** Publish the fix with a raised marker, switch callers and retire earlier versions ([upgrade](upgrade.md)). Retirement stops the earlier versions for every vault at once.
 
@@ -107,7 +107,7 @@ settings "${VAULT}"
 - `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that it held the role before.
 - At 10,000 bps a report can at most double deployed AUM. To raise it further, repeat `set_aum_cumulative_limits` and `operator_update_aum` in the same transaction: setting the cumulative limits closes the window, so each report may double the value before it.
 - To lower AUM and stay paused, drop the `unpause` call.
-- Check `AumUpdated`, then `paused` and `aum_limits` in the settings.
+- Check that `AumUpdated` has `new_deployed_aum` = `CORRECT_AUM`, then `paused` and `aum_limits` in the settings.
 
 ## 5. Reopen (`OWNER`)
 

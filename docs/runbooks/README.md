@@ -11,7 +11,7 @@ Procedures for the people who operate the Upshift vault contracts on Sui. Each r
 | [Settings and roles](settings.md) | When the Owner changes a vault's settings, fees or Owner, and when a protocol role changes hands. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
 
-[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs the runbooks' blocks as written on a local network. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2, in bash and zsh.
+[scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs the runbooks' blocks as written on a local network, in bash. Run it after changing a runbook or the package. [scripts/check_published_toml.mjs](../../scripts/check_published_toml.mjs) also runs the shell functions in zsh, with a stand-in `sui`. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 
 ## Signing
 
@@ -24,7 +24,7 @@ execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
 1. `build_tx` takes the signer by its variable's name, so that an unset one is named. It writes the unsigned bytes to `tx.b64` and simulates exactly those bytes, keeping them only if the simulation succeeds. It keeps the whole simulation in `dry-run.txt`: read its events and balance changes before signing. An abort is reported by module and function, such as `MoveAbort(... Identifier("auth") ... Some("new") ...)`; look the module up in the package's sources.
-2. `sign_tx` signs `tx.b64` with the signer's key in the client's keystore. Otherwise sign `tx.b64` with the address's wallet and set `SIGNATURE` to the signature in base64: an MPC wallet returns one, and `sui keytool multi-sig-combine-partial-sig` combines a multisig's.
+2. `sign_tx` signs `tx.b64` with the signer's key in the client's keystore. Otherwise sign `tx.b64` with the address's wallet and set `SIGNATURE` to a Sui signature over these bytes: base64 of `flag || signature || public key`, as `sign_tx` prints it. A bare signature is rejected at execution. `sui keytool multi-sig-combine-partial-sig` combines a multisig's.
 3. `execute_and_record` executes the signed bytes, keeps the client's output in `RECORD` and prints `success`, then each event. A step without a record keeps it in `result.json`.
 
 The bytes fix the gas coin and the versions of the address's owned objects. If the address sends another transaction before step 3, build again.
