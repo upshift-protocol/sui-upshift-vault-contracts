@@ -181,6 +181,36 @@ The Owner sets these, also while paused. A call that changes nothing emits no ev
 
 A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
 
+### PAS vaults
+
+A PAS vault keeps its shares in Permissioned Asset Standard accounts. `coin_entry` rejects it; the entry points are in `pas_entry`. Only listed addresses may use it: the Owner lists an address with `set_allowed`, as basis points of `deposit_cap` (0 to 10,000, 0 delists).
+
+```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    wallet(["Holder's wallet<br/>(asset Coin)"]) -- "deposit" --> account(["PAS account<br/>(shares)"])
+    account -- "unlock, then redeem" --> wallet
+    account -- "unlock, then request_withdrawal" --> request["Withdrawal<br/>request"]
+    request -- "cancel_withdrawal" --> account
+    account <-- "PAS send,<br/>approve_transfer" --> other(["Listed holder's<br/>PAS account"])
+    account -- "clawback, seize_request" --> owner(["Owner's<br/>PAS account"])
+```
+
+| Call | Caller | Effect |
+|---|---|---|
+| `create_vault`, `create_vault_and_share` | VaultCreator | Create the vault and its PAS Policy, and register the transfer template. Needs the Registry's minimum version to be at least 2. |
+| `set_allowed`, `set_deposited` | Owner | Set an address's allocation, or overwrite the assets counted as deposited by it. |
+| `deposit` | listed payer | Pay into a listed receiver's account. The deposit counts against the receiver's allocation. |
+| `redeem`, `request_withdrawal` | listed holder | Take unlocked shares. Both the holder and the receiver of the assets must be listed. |
+| `cancel_withdrawal` | request owner | Return the shares to the owner's account. A delisted owner cannot cancel. |
+| `approve_transfer` | PAS transfer | Approve a transfer when sender and recipient are listed. Runs while paused. |
+| `clawback`, `seize_request` | Owner | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned. |
+
+- The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps or while `deposit_cap` is 0. A withdrawal lowers the holder's deposited amount by the gross assets.
+- Finalization pays only a listed owner to a listed payout.
+- A delisted address keeps its deposited amount.
+- The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The [MVR runbook](../../docs/runbooks/mvr.md) registers the name.
+
 ## Roles and authorization
 
 | Role | Scope | Responsibility |
@@ -272,6 +302,8 @@ The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 | [vault_params](sources/vault_params.move) | Vault creation inputs. |
 | [vault](sources/vault.move) | Vault state, accounting and administration. |
 | [coin_entry](sources/coin_entry.move) | Entry points for Coin shares. |
+| [pas_entry](sources/pas_entry.move) | Entry points for PAS shares. |
+| [pas_state](sources/pas_state.move) | Per-address allocations of a PAS vault. |
 | [events](sources/events.move) | Event types and emitters. |
 
 ## Build and test
