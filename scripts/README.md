@@ -9,6 +9,7 @@ node scripts/check_auth_types.mjs
 node scripts/check_published_toml.mjs
 node scripts/test_coin_vault.mjs
 node scripts/test_pas_vault.mjs
+node scripts/test_upgrade.mjs
 node scripts/test_runbooks.mjs
 ```
 
@@ -19,5 +20,6 @@ Each script's first line says what it runs and where. A `PASS` line follows for 
 | [check_auth_types.mjs](check_auth_types.mjs) | Which functions another package can call, which `Auth` a call accepts, and which values it cannot copy or store. | The compiler only |
 | [check_published_toml.mjs](check_published_toml.mjs) | The runbooks' `Published.toml` filter and shell functions. | jq and bash, and zsh when installed, with a stand-in `sui` |
 | [test_coin_vault.mjs](test_coin_vault.mjs) | The PTBs a holder's front end builds: deposit, redemption and a queued withdrawal. | A temporary local network |
-| [test_pas_vault.mjs](test_pas_vault.mjs) | The upgrade from the Coin release to the working tree, and a PAS vault's flows: creation after retirement, deposit, transfer, redemption, withdrawal, clawback and seizure. | A temporary local network |
+| [test_pas_vault.mjs](test_pas_vault.mjs) | A PAS vault's flows: the transfer template, deposit, transfer, redemption, withdrawal, clawback and seizure. | A temporary local network |
+| [test_upgrade.mjs](test_upgrade.mjs) | That the working tree can upgrade from each network's latest release, the tag `release/<network>/v<N>` that the publish and upgrade runbooks create: a vault made through the release keeps working, and retirement stops the release when the working tree raised the marker. | A temporary local network, and the repository's tags |
 | [test_runbooks.mjs](test_runbooks.mjs) | The [runbooks](../docs/runbooks/README.md)' blocks run as written, and that the events add up to the vault's ledger. | A temporary local network |
