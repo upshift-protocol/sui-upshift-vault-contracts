@@ -10,7 +10,8 @@
 //     wrong network, chain, version, client or UpgradeCap is refused.
 //   Shell functions, in bash and in zsh when installed: published, created and emitted read one ID
 //     or fail; roles lists the Owner, its nominee, then the other holders, and fails past 50
-//     holders, for an object without roles or one it cannot read; record_publication writes
+//     holders, for an object without roles or one it cannot read; allocation reads a holder's entry
+//     from any page of a vault's fields, or zeros; record_publication writes
 //     Published.toml, says what it wrote and leaves it as it was on a refusal; execute_and_record keeps each record,
 //     never overwrites a successful one, prints its events, shows what the client printed instead
 //     of a transaction and executes nothing without a signature; run_and_record executes nothing
@@ -151,6 +152,7 @@ case "$*" in
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
+  "client dynamic-field "*" --limit 50 --cursor "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3-$7.json" ;;
   "client serialized-tx "*" --dry-run") echo "$*" >> "$STUB_BUILT"; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] || { echo "dry run error" >&2; exit 1; } ;;
   "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
   "keytool sign --address $STUB_KEY --data "*" --json") echo '{"suiSignature":"SIGNED"}' ;;
@@ -185,7 +187,11 @@ const holder = (role, addr) => ({
   name: { name: `${CORE}::roles::RoleKey<${CORE}::roles::${role}>` },
   fieldObject: { json: { name: { pos0: addr } } },
 });
-const VAULT_TYPE = `${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
+const allocated = (addr, bps, deposited) => ({
+  name: { name: `${CORE}::pas_state::AllocationKey` },
+  fieldObject: { json: { name: { pos0: addr }, value: { bps, deposited } } },
+});
+const VAULT_TYPE =`${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
 const withRoles = (objectId, owner, pendingOwner, bag) => ({
   objectId, objType: VAULT_TYPE,
   content: { roles: { members: { id: bag, size: "2" }, owner, pending_owner: pendingOwner } },
@@ -212,6 +218,15 @@ const OBJECTS = {
   [id("7")]: withRoles(id("7"), null, null, id("1")),
   [id("1")]: { dynamicFields: [holder("ProtocolAdminRole", id("3"))], nextPageToken: "AAAA" },
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
+  // A PAS vault's fields on two pages: its other fields, and listed addresses (the second page).
+  [id("8")]: {
+    dynamicFields: [
+      { name: { name: `${CORE}::vault::TreasuryCapKey` }, fieldObject: { json: { name: {}, value: id("1") } } },
+      allocated(id("2"), "2500", "7"),
+    ],
+    nextPageToken: "PAGE2",
+  },
+  [`${id("8")}-PAGE2`]: { dynamicFields: [allocated(id("9"), "0", "123")] },
   // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
   [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
   [VAULT]: {
@@ -299,6 +314,16 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.equal(run(`roles ${id("0")}`).stdout, "");
     assert.equal(readFileSync(reads, "utf8"), "object\n");
     console.log("  PASS  roles: the object, its Owner, a nominee and each role's holders, or an error");
+
+    // allocation finds a holder's entry on any page, by address or by the variable that holds it,
+    // and reads zeros for an address with none.
+    assert.deepEqual(JSON.parse(output(`allocation ${id("8")} ${id("2")}`)), { holder: id("2"), bps: "2500", deposited: "7" });
+    assert.deepEqual(JSON.parse(output(`HOLDER=${id("9")}\nallocation ${id("8")} HOLDER`)), { holder: id("9"), bps: "0", deposited: "123" });
+    assert.deepEqual(JSON.parse(output(`allocation ${id("8")} ${id("3")}`)), { holder: id("3"), bps: "0", deposited: "0" });
+    assert.deepEqual(JSON.parse(output(`allocation ${id("6")} ${id("2")}`)), { holder: id("2"), bps: "0", deposited: "0" });
+    assert.match(run(`allocation ${id("8")} ''`).stderr, /allocation: name the signer/);
+    assert.match(run(`allocation ${id("0")} ${id("2")}`).stderr, /No such file/);
+    console.log("  PASS  allocation: a holder's entry on any page, or zeros");
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");

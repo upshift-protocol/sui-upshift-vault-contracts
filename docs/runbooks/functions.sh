@@ -162,6 +162,25 @@ roles() {
           | map({role: (.name.name | capture("::(?<role>\\w+)>$").role), address: .fieldObject.json.name.pos0})
           | group_by(.role) | map({key: .[0].role, value: (map(.address) | sort)}) | from_entries)}' <<< "${object}"
 }
+allocation() {
+  local holder page cursor="" found
+  holder=$(_address allocation "$2") || return 1
+  while :; do
+    if [ -n "${cursor}" ]; then
+      page=$(sui client dynamic-field "$1" --limit 50 --cursor "${cursor}" --json) || return 1
+    else
+      page=$(sui client dynamic-field "$1" --limit 50 --json) || return 1
+    fi
+    found=$(jq -c --arg holder "${holder}" '[.dynamicFields // [] | .[] | select(.name.name | endswith("::pas_state::AllocationKey")) | .fieldObject.json | select((.name.pos0 | ascii_downcase) == ($holder | ascii_downcase)) | .value] | first // empty' <<< "${page}") || return 1
+    if [ -n "${found}" ]; then
+      jq -n --arg holder "${holder}" --argjson allocation "${found}" '{holder: $holder} + $allocation'
+      return 0
+    fi
+    cursor=$(jq -r '.nextPageToken // empty' <<< "${page}") || return 1
+    [ -n "${cursor}" ] || break
+  done
+  jq -n --arg holder "${holder}" '{holder: $holder, bps: "0", deposited: "0"}'
+}
 sign_tx() {
   local signer signature
   if [ ! -s tx.b64 ]; then

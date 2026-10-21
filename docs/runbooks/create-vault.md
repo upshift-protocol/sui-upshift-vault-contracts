@@ -1,10 +1,19 @@
 # Create a vault
 
-Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction).
+Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction) for a Coin vault.
 
 ## Decide first
 
 The last column of each table says what can change after creation. The Owner makes each change with the vault call named there ([settings and roles](settings.md)); only `accept_owner` comes from another address, the nominee.
+
+**The kind.** It is fixed at creation.
+
+| Kind | Holders | Needs |
+|---|---|---|
+| Coin | Keep the shares as `Coin<SHARE>`. Anyone may deposit. | Nothing more. |
+| PAS | Keep the shares in PAS accounts. Only addresses on the vault's list may deposit, receive, redeem and request, up to their allocations ([list](settings.md#list-an-address-and-its-deposit-allocation-owner)). | The Registry's minimum version is 2, so that earlier versions are [retired](upgrade.md). The PAS Namespace and Templates of the network ([variables](README.md#variables)). |
+
+A PAS vault with an empty list blocks every user flow: `OWNER` lists addresses right after creation (step 5).
 
 **The currencies.**
 
@@ -59,6 +68,8 @@ OWNER=0x...
 OPERATOR=0x...
 ASSET=0x...::usdc::USDC           # the coin type of the deposit asset
 ASSET_CURRENCY=0x...              # its 0x2::coin_registry::Currency<ASSET>, from an explorer
+PAS_NAMESPACE=0x...               # a PAS vault only: the network's PAS Namespace
+PAS_TEMPLATES=0x...               # and its Templates (both in the README's variables)
 ```
 
 Then the values decided above. These are examples:
@@ -159,7 +170,9 @@ load_ids "${SYMBOL}"
 
 ## 4. Create the vault (`CREATOR`)
 
-A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead.
+A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead, for a Coin vault.
+
+**A Coin vault:**
 
 ```sh
 RECORD="${VAULT_RECORDS}/create-vault.json"
@@ -189,6 +202,37 @@ load_ids "${SYMBOL}"
 
 Check `VaultCreated`, whose `owner` is `OWNER`, and `RoleGranted` with OperatorRole for `OPERATOR`. `load_ids` prints `VAULT`.
 
+**A PAS vault** takes the same arguments, plus the PAS Namespace and Templates. It creates and shares the vault and its PAS Policy, and registers the template that routes share transfers to the vault. It takes steps 4 and 5 separately even when `CREATOR` is also `OWNER`.
+
+```sh
+RECORD="${VAULT_RECORDS}/create-vault.json"
+build_tx CREATOR ptb \
+  --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign performance_recipients \
+  --move-call "${CORE}::fees::new_params" \
+    "${MANAGEMENT_FEE_BPS}" "${PERFORMANCE_FEE_RATE}" "${INSTANT_REDEMPTION_FEE_BPS}" \
+    "${WATERMARK_WINDOW_MS}" fee_collectors performance_recipients \
+  --assign fee_params \
+  --move-call "${CORE}::vault_params::new" \
+    "@${OWNER}" "vector[@${OPERATOR}]" \
+    "${MIN_DEPOSIT}" "${DEPOSIT_CAP}" "${MAX_DEPOSIT_AMOUNT}" "${MAX_WITHDRAWAL_AMOUNT}" \
+    "${AUM_INCREASE_LIMIT_BPS}" "${AUM_DECREASE_LIMIT_BPS}" \
+    "${COOLDOWN_MS}" "${FULFILLMENT_WINDOW_MS}" "${TIMELOCK_DELAY_MS}" fee_params \
+  --assign params \
+  --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::VaultCreatorRole>" "@${REGISTRY}" \
+  --assign creator_auth \
+  --move-call "${CORE}::pas_entry::create_vault_and_share<${ASSET},${SHARE}>" \
+    "@${REGISTRY}" "@${PAS_NAMESPACE}" "@${PAS_TEMPLATES}" \
+    "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
+    creator_auth params @0x6
+SIGNATURE=$(sign_tx CREATOR)
+execute_and_record "${RECORD}" "${SIGNATURE}"
+load_ids "${SYMBOL}"
+```
+
+Check `PasVaultCreated`, which names the Policy, besides the events above. The Policy's ID is `policy_id`; `OWNER` needs it to [seize shares](incident-response.md#6-seize-shares-owner).
+
 ## 5. Configure the vault (`OWNER`)
 
 One transaction with the calls this vault needs. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
@@ -208,6 +252,8 @@ execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
 Check `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
+
+For a PAS vault, `OWNER` also [lists the addresses](settings.md#list-an-address-and-its-deposit-allocation-owner) that may use it, in this transaction or right after it.
 
 ## Steps 4 and 5 in one transaction
 
@@ -261,6 +307,8 @@ roles "${VAULT}"
 ```
 
 Compare them with what was decided: `paused` is `false`, and `roles` lists `OWNER` and `OPERATOR`.
+
+For a PAS vault, check the list instead of the dry run below, which is for a Coin vault: a holder deposits with `pas_entry::deposit` into a PAS account, and only when listed.
 
 A dry run of a deposit tries the holders' path without depositing:
 

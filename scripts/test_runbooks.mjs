@@ -10,7 +10,9 @@
 //     UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
 //   create-vault.md: an immutable share package and its currency, a vault created by CREATOR and set
 //     up by the Owner, read again in a new shell, and a deposit's dry run; then creation and setup in
-//     one transaction, which fails without its last call.
+//     one transaction, which fails without its last call; then a PAS vault, whose list is empty
+//     until the Owner lists addresses (settings.md), set_deposited and the allocation read, and
+//     the Owner's seizure from an account and from a pending request (incident-response.md).
 //   operations.md: capital out and back, gains reported and performance fees charged, a request
 //     brought forward and finalized by an address with no role, fees collected; the events add up
 //     to the vault's ledger.
@@ -225,7 +227,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const pasCopies = { pas: join(temporary, "pas"), ptb: join(temporary, "ptb") };
   await packageCopy(fetched.pas, pasCopies.pas, chainId);
   await packageCopy(fetched.ptb, pasCopies.ptb, chainId);
-  await publishPas(client, pasCopies, (path) => client("publish", path, "--gas-budget", GAS_BUDGET));
+  const { pasPackage, namespace: pasNamespace, templates: pasTemplates } = await publishPas(
+    client, pasCopies, (path) => client("publish", path, "--gas-budget", GAS_BUDGET),
+  );
   await repositoryCopy(repo, chainId, pasCopies);
   const user = await client("active-address");
   const subaccount = await otherAddress(client, user);
@@ -387,6 +391,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   sh.values = {
     ...sh.values, CREATOR: creator, OWNER: owner, OPERATOR: operator,
     ASSET: assetType, ASSET_CURRENCY: assetCurrency,
+    PAS_NAMESPACE: pasNamespace, PAS_TEMPLATES: pasTemplates,
   };
   const first = await shareCurrency("UPV1", "Upshift Vault 1", decided);
   const createdVault = await sh.block(creating("4. Create the vault (`CREATOR`)"));
@@ -445,6 +450,118 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(combinedVault.content.roles.owner, creator);
   assert.equal(combinedVault.content.queue_attached, true);
   console.log("  PASS  steps 4 and 5 in one transaction, which fails without sharing the vault");
+
+  // A PAS vault, created by CREATOR and owned by `owner`. Its list is empty until the Owner lists
+  // addresses, so no user flow runs before that.
+  const coinValues = sh.values;
+  sh.values = { ...sh.values, OWNER: owner };
+  const pasShare = await shareCurrency("UPV3", "Upshift Vault 3", decided);
+  await sh.block(creating("4. Create the vault (`CREATOR`)", 1));
+  const pasVaultId = await sh.value("VAULT");
+  const pasRecord = await json(`${pasShare.records}/create-vault.json`);
+  const pasCreated = emitted(pasRecord, core, "PasVaultCreated");
+  assert.deepEqual(pasCreated.map((event) => event.vault_id), [pasVaultId]);
+  assert.deepEqual(emitted(pasRecord, core, "VaultCreated").map((event) => event.owner), [owner]);
+  const pasVault = await client("object", pasVaultId);
+  assert("Shared" in pasVault.owner);
+  assert.equal(pasVault.objType, `${core}::vault::Vault<${assetType},${pasShare.type}>`);
+  const policyId = pasCreated[0].policy_id;
+  assert.match((await client("object", policyId)).objType,
+    new RegExp(`^${pasPackage}::policy::Policy<0x0*2::balance::Balance<${pasShare.type}>>$`));
+  await sh.block(creating("5. Configure the vault (`OWNER`)"));
+  const pasTypes = `<${assetType},${pasShare.type}>`;
+  const ptbAs = (who, ...args) => client("ptb", ...args, "--sender", `@${who}`, "--gas-budget", GAS_BUDGET, "--json");
+  const holderAccount = created(
+    await ptbAs(user, "--move-call", `${pasPackage}::account::create_and_share`, `@${pasNamespace}`, `@${user}`),
+    `${pasPackage}::account::Account`,
+  ).objectId;
+  const sharesIn = async (accountId) => BigInt(
+    (await client("balance", accountId))[0].find(({ balance }) => balance.coinType === pasShare.type)
+      ?.balance.addressBalance ?? 0,
+  );
+  const depositArgs = async (amount) => [
+    "--move-call", `${core}::pas_entry::deposit${pasTypes}`,
+    `@${pasVaultId}`, `@${registryId}`, `@${await mint(amount)}`, `@${holderAccount}`, "0",
+  ];
+  // The empty list blocks the deposit.
+  await reject("pas_entry::ENotListed", "ptb", ...await depositArgs(DEPOSIT),
+    "--sender", `@${user}`, "--gas-budget", GAS_BUDGET, "--json");
+  console.log("  PASS  CREATOR creates a PAS vault and its Policy; with an empty list a deposit aborts");
+
+  // settings.md: list the addresses, then read, correct and remove an allocation.
+  const listing = "List an address and its deposit allocation (`OWNER`)";
+  const listBook = await runbook("settings.md");
+  const allocationEvents = async () =>
+    emitted(await result(), core, "AllocationUpdated").map(({ addr, bps }) => [addr, bps]);
+  // The read prints the holder's bps and assets deposited as JSON.
+  const allocationOf = async (holder, bps, deposited) => {
+    await succeeds(`HOLDER=${holder}`);
+    const read = await sh.block(listBook(listing, 2));
+    assert.deepEqual(JSON.parse(read.stdout), { holder, bps, deposited });
+  };
+  await sh.block(listBook(listing, 0), { values: { HOLDER: subaccount, ALLOCATION_BPS: "10000" } });
+  assert.deepEqual(await allocationEvents(), [[subaccount, "10000"]]);
+  await sh.block(listBook(listing, 0), { values: { HOLDER: user } });
+  assert.deepEqual(await allocationEvents(), [[user, "2500"]]);
+  await allocationOf(user, "2500", "0");
+  await allocationOf(subaccount, "10000", "0");
+  await allocationOf(operator, "0", "0");
+  const deposited = await ptbAs(user, ...await depositArgs(DEPOSIT));
+  assert.equal(deposited.effects.status.status, "success");
+  assert.equal(await sharesIn(holderAccount), DEPOSIT);
+  await allocationOf(user, "2500", String(DEPOSIT));
+  await sh.block(listBook(listing, 1), { values: { HOLDER: user, DEPOSITED: "777000000" } });
+  assert.deepEqual(emitted(await result(), core, "DepositedSet").map((event) => [event.addr, event.deposited]),
+    [[user, "777000000"]]);
+  await allocationOf(user, "2500", "777000000");
+  console.log("  PASS  the Owner lists addresses; a listed holder deposits; the allocation reads back");
+
+  // incident-response.md: a request waits; the Owner de-lists the holder and takes shares from her
+  // account and from the request.
+  const unlock = (amount) => [
+    "--move-call", `${pasPackage}::account::new_auth`, "--assign", "auth",
+    "--move-call", `${pasPackage}::account::unlock_balance<${pasShare.type}>`,
+    `@${holderAccount}`, "auth", String(amount), "--assign", "unlock",
+  ];
+  const requested = await ptbAs(
+    user, ...unlock(400_000),
+    "--move-call", `${core}::pas_entry::request_withdrawal${pasTypes}`,
+    `@${pasVaultId}`, `@${registryId}`, `@${policyId}`, "unlock", "1", `@${subaccount}`, "none", CLOCK,
+    "--assign", "request",
+    "--move-call", `${core}::withdrawal::share<${pasShare.type}>`, "request",
+  );
+  const pendingRequest = created(requested, `${core}::withdrawal::WithdrawalRequest<${pasShare.type}>`).objectId;
+  assert.equal(await sharesIn(holderAccount), DEPOSIT - 400_000n);
+  await sh.block(listBook(listing, 0), { values: { HOLDER: user, ALLOCATION_BPS: "0" } });
+  assert.deepEqual(await allocationEvents(), [[user, "0"]]);
+  await reject("pas_entry::ENotListed", "ptb", ...await depositArgs(DEPOSIT),
+    "--sender", `@${user}`, "--gas-budget", GAS_BUDGET, "--json");
+  await allocationOf(user, "0", "777000000");
+
+  const seizing = await runbook("incident-response.md");
+  const seizure = "6. Seize shares (`OWNER`)";
+  await sh.block(seizing("Before you start"), symbol("UPV3"));
+  await sh.block(seizing(seizure, 0));
+  assert.equal(await sh.value("PAS"), pasPackage);
+  assert.equal(await sh.value("POLICY"), policyId);
+  await sh.block(seizing(seizure, 1));
+  const ownerAccount = await sh.value("OWNER_ACCOUNT");
+  assert.equal((await client("object", ownerAccount)).objType, `${pasPackage}::account::Account`);
+  const remaining = await sharesIn(holderAccount);
+  await sh.block(seizing(seizure, 2), { values: { HOLDER_ACCOUNT: holderAccount } });
+  const seized = async () => emitted(await result(), core, "SharesSeized")
+    .map((event) => [event.from, event.to, event.shares, event.request_id]);
+  assert.deepEqual(await seized(), [[user, owner, "1000000", null]]);
+  assert.equal(await sharesIn(holderAccount), remaining - 1_000_000n);
+  assert.equal(await sharesIn(ownerAccount), 1_000_000n);
+  await sh.block(seizing(seizure, 3), { values: { REQUEST: pendingRequest } });
+  assert.deepEqual(await seized(), [[user, owner, "400000", pendingRequest]]);
+  assert.equal(await sharesIn(ownerAccount), 1_400_000n);
+  assert.equal((await vault(pasVaultId)).pending_requests, "0");
+  // The seizure leaves the used amount as it was.
+  await allocationOf(user, "0", "777000000");
+  console.log("  PASS  the Owner seizes shares from an account and from a pending request, into the Owner's account");
+  sh.values = coinValues;
 
   // === operations.md ===
   console.log("\noperations.md");
