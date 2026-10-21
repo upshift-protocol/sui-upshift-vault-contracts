@@ -8,7 +8,7 @@ MVR follows later upgrades through the UpgradeCap, so no step is needed per upgr
 
 - **The name lives on mainnet.** The registry is a mainnet object, so steps 2 to 4 run on mainnet even for the testnet entry. Step 1 runs on each network.
 - **`NAME_OWNER`** holds the `upshiftfinance.sui` SuiNS registration NFT. Step 2 moves the name's AppCap to `ADMIN`, so that `ADMIN` signs the rest.
-- **Order.** Testnet needs no mainnet package: do step 1 on testnet, then steps 2 to 4 once the mainnet PackageInfo exists (step 1 on mainnet, after [the mainnet publish](initial-publish.md)).
+- **Order.** The testnet entry needs step 1 on testnet, then steps 2 and 4 on mainnet. It does not wait for the mainnet publish: `set_network` does not look at the name's mainnet package. Step 3 waits for [the mainnet publish](initial-publish.md) and step 1 on mainnet. Wallets resolve the name on mainnet only after step 3.
 - **Step 3 cannot be undone.** Once assigned, the mainnet package stays with the name. The testnet entry in step 4 can be replaced with `move_registry::unset_network` and `set_network`.
 
 ## Before you start
@@ -30,6 +30,8 @@ MVR_REGISTRY=0x0e5d473a055b6b7d014af557a13ad9075157fdc19b6d51562a18511afd397727
 ```
 
 ## 1. Create the PackageInfo (`ADMIN`), on each network
+
+Set `NETWORK` to the network, run the setup block again, then:
 
 ```sh
 RECORD="deployments/${NETWORK}/mvr/package-info.json"
@@ -63,7 +65,7 @@ The AppCap is now `ADMIN`'s. Commit the record.
 
 ## 3. Assign the mainnet package (`ADMIN`), on mainnet
 
-This is permanent: the mainnet PackageInfo of step 1 stays with the name.
+This is permanent: the mainnet PackageInfo of step 1 stays with the name. Set `NETWORK=mainnet` and run the setup block again first; the block reads `APP_CAP` and `MAINNET_INFO` from the records.
 
 ```sh
 APP_CAP=$(created ::app_record::AppCap deployments/mainnet/mvr/register.json)
@@ -77,9 +79,10 @@ execute_and_record "${RECORD}" "${SIGNATURE}"
 
 ## 4. Point the name at testnet (`ADMIN`), on mainnet
 
-The testnet entry is the testnet PackageInfo of step 1 and the testnet core package, read from its records. MVR follows the testnet upgrades from there.
+The testnet entry is the testnet PackageInfo of step 1 and the testnet core package, read from its records. MVR follows the testnet upgrades from there. Set `NETWORK=mainnet` and run the setup block again first; the block reads what it needs from the records.
 
 ```sh
+APP_CAP=$(created ::app_record::AppCap deployments/mainnet/mvr/register.json)
 TESTNET_INFO=$(created ::package_info::PackageInfo deployments/testnet/mvr/package-info.json)
 TESTNET_PACKAGE=$(published deployments/testnet/core/publish.json)
 RECORD="deployments/mainnet/mvr/set-network.json"
@@ -102,7 +105,9 @@ Set `NETWORK` to the network to check, and run the setup block again. The servic
 
 ```sh
 RESOLVED=$(curl -sf "https://${NETWORK}.mvr.mystenlabs.com/v1/resolution/@upshiftfinance/vault" | jq -er '.package_id')
-if [ "${RESOLVED}" = "${CORE}" ]; then echo "ok: MVR returns CORE"; else echo "MVR returns ${RESOLVED}, but CORE is ${CORE}"; fi
+if [ -z "${RESOLVED}" ]; then echo "MVR has no resolution for the name on ${NETWORK} yet"
+elif [ "${RESOLVED}" = "${CORE}" ]; then echo "ok: MVR returns CORE"
+else echo "MVR returns ${RESOLVED}, but CORE is ${CORE}"; fi
 ```
 
 Expect `ok`. After an upgrade, this is the check to run before [retiring earlier versions](upgrade.md#4-retire-earlier-versions-any-address-only-if-the-marker-was-raised) on a network that has PAS vaults.
