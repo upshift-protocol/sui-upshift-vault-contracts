@@ -77,7 +77,8 @@ CORRECT_AUM=...                   # the value of all the capital at the subaccou
 read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(settings "${VAULT}" \
   | jq -r '.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
 REVOKE=(--move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}")
-if roles "${VAULT}" | jq -e --arg owner "${OWNER}" '.roles.OperatorRole // [] | index($owner)' > /dev/null; then REVOKE=(); fi
+HELD=$(roles "${VAULT}" | jq '.owner as $owner | any(.roles.OperatorRole[]?; . == $owner)')
+case "${HELD}" in true) REVOKE=() ;; false) ;; *) REVOKE=("") ;; esac
 build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
@@ -104,7 +105,7 @@ execute_and_record result.json "${SIGNATURE}"
 settings "${VAULT}"
 ```
 
-- `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that it held the role before.
+- `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that the vault's Owner held the role before. If `roles` fails, `REVOKE` is an empty argument and `build_tx` refuses it.
 - At 10,000 bps a report can at most double deployed AUM. To raise it further, repeat `set_aum_cumulative_limits` and `operator_update_aum` in the same transaction: setting the cumulative limits closes the window, so each report may double the value before it.
 - To lower AUM and stay paused, drop the `unpause` call.
 - Check that `AumUpdated` has `new_deployed_aum` = `CORRECT_AUM`, then `paused` and `aum_limits` in the settings.

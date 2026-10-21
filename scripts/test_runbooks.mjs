@@ -734,6 +734,13 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await succeeds(ownerCall("vault::grant_operator", '"@${OWNER}"'));
   await sh.block(responding("4. Correct deployed AUM (`OWNER`)"), { values: { CORRECT_AUM: String(DEPLOYED) } });
   assert.deepEqual((await printed("roles", "VAULT")).roles.OperatorRole, [owner]);
+  // When roles fails, the block builds nothing rather than take that role away.
+  await sh.run("roles() { echo 'roles: unavailable' >&2; return 1; }");
+  const unknown = await sh.block(responding("4. Correct deployed AUM (`OWNER`)"),
+    { values: { CORRECT_AUM: String(DEPLOYED) }, fails: /^build_tx/ });
+  assert.match(unknown.failure.stderr, /"" lacks a value/);
+  await succeeds("source docs/runbooks/functions.sh");
+  assert.deepEqual((await printed("roles", "VAULT")).roles.OperatorRole, [owner]);
   await succeeds(ownerCall("vault::revoke_operator", '"@${OWNER}"'));
   await client(...deposit(latest, blocked));
   console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");

@@ -502,6 +502,8 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     const typo = load('load_ids UPV > /dev/null\nload_ids UPB\nprintf "[%s][%s]" "$VAULT" "$CORE"');
     assert.match(typo.stdout, /load_ids: no records for UPB on testnet yet/);
     assert(typo.stdout.endsWith(`[][${LATEST}]`), typo.stdout);
+    // Without a symbol it forgets the vault too, as when the network changes.
+    assert.equal(load('load_ids UPV > /dev/null\nload_ids > /dev/null\nprintf "[%s]" "$VAULT"').stdout, "[]");
     // A failed record gives nothing, and NETWORK must be set.
     writeFileSync(join(ids, "deployments/testnet/core/publish.json"), JSON.stringify({ ...publish, effects: { status: { status: "failure" } } }));
     assert.equal(load("load_ids").stdout, "");

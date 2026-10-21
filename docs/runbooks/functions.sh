@@ -182,6 +182,8 @@ load_ids() {
     return 1
   fi
   unset CORE ORIGINAL REGISTRY UPGRADE_CAP
+  # ASSET stays: before the vault exists, create-vault sets it by hand.
+  unset SHARE_PACKAGE CREATOR_CAP TREASURY_CAP METADATA_CAP SHARE_CURRENCY SHARE VAULT
   if succeeded "${core}/publish.json"; then
     ORIGINAL=$(published "${core}/publish.json") \
       && REGISTRY=$(created ::registry::Registry "${core}/publish.json") \
@@ -191,8 +193,6 @@ load_ids() {
   fi
   [ -n "$1" ] || return 0
   vault="deployments/${NETWORK}/vaults/$1"
-  # ASSET stays: before the vault exists, create-vault sets it by hand.
-  unset SHARE_PACKAGE CREATOR_CAP TREASURY_CAP METADATA_CAP SHARE_CURRENCY SHARE VAULT
   if [ ! -d "${vault}" ]; then
     echo "load_ids: no records for $1 on ${NETWORK} yet"
   fi
