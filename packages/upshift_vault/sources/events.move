@@ -179,6 +179,12 @@ public struct QueueDetached<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
+/// Emitted after VaultCreated when the vault is created with a PAS policy.
+public struct PasVaultCreated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    policy_id: ID,
+}
+
 public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     owner: address,
@@ -518,6 +524,10 @@ public(package) fun emit_vault_created<Asset, Share>(vault_id: ID, owner: addres
     event::emit(VaultCreated<Asset, Share> { vault_id, owner });
 }
 
+public(package) fun emit_pas_vault_created<Asset, Share>(vault_id: ID, policy_id: ID) {
+    event::emit(PasVaultCreated<Asset, Share> { vault_id, policy_id });
+}
+
 public(package) fun emit_change_scheduled<Asset, Share>(
     vault_id: ID,
     action: String,
@@ -616,6 +626,14 @@ public fun vault_created_for_testing<Asset, Share>(
     owner: address,
 ): VaultCreated<Asset, Share> {
     VaultCreated { vault_id, owner }
+}
+
+#[test_only]
+public fun pas_vault_created_for_testing<Asset, Share>(
+    vault_id: ID,
+    policy_id: ID,
+): PasVaultCreated<Asset, Share> {
+    PasVaultCreated { vault_id, policy_id }
 }
 
 #[test_only]

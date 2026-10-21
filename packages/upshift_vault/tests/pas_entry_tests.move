@@ -1,0 +1,351 @@
+#[test_only]
+module upshift_vault::pas_entry_tests;
+
+use pas::{namespace::{Self, Namespace}, policy::{Self, Policy}, templates::{Self, Templates}};
+use std::{type_name, u64, unit_test::{assert_eq, destroy}};
+use sui::{
+    balance::Balance,
+    clock::{Self, Clock},
+    coin::{Self, TreasuryCap},
+    coin_registry::{Self, Currency, MetadataCap},
+    event,
+    test_scenario::{Self as ts, Scenario},
+    vec_set
+};
+use upshift_vault::{
+    coin_entry,
+    events::{Self, PasVaultCreated, VaultCreated},
+    fees,
+    pas_entry::{Self, ShareClawbackApproval, ShareTransferApproval, ShareUnlockApproval},
+    registry::{Self, Registry},
+    roles::{ProtocolAdminRole, VaultCreatorRole},
+    vault::{Self, Vault},
+    vault_params::{Self, VaultParams},
+    versioning
+};
+
+const ADMIN: address = @0xA;
+const OWNER: address = @0xB;
+const OPERATOR: address = @0xC;
+const ALICE: address = @0xD;
+
+const DECIMALS: u8 = 6;
+const MS_PER_DAY: u64 = 86_400_000;
+const START_MS: u64 = 1_000;
+
+public struct TEST_ASSET has key { id: UID }
+public struct TEST_SHARE has key { id: UID }
+
+/// Creation inputs with readable fields, so a test changes one before building VaultParams.
+public struct Config has copy, drop {
+    owner: address,
+    operators: vector<address>,
+    min_deposit: u64,
+    deposit_cap: u64,
+    max_deposit_amount: u64,
+    max_withdrawal_amount: u64,
+    aum_increase_limit_bps: u64,
+    aum_decrease_limit_bps: u64,
+    cooldown_ms: u64,
+    fulfillment_window_ms: u64,
+    timelock_delay_ms: u64,
+    management_fee_bps: u64,
+    performance_fee_rate: u64,
+    instant_redemption_fee_bps: u64,
+    watermark_window_ms: u64,
+}
+
+/// Shared state of one test. The Registry, Namespace and Templates stay taken for the whole
+/// scenario.
+public struct Env {
+    scenario: Scenario,
+    registry: Registry,
+    clock: Clock,
+    asset_currency: Currency<TEST_ASSET>,
+    share_currency: Currency<TEST_SHARE>,
+    namespace: Namespace,
+    templates: Templates,
+}
+
+/// The defaults of the Coin vault tests: no minimum, no caps and no instant fee.
+fun config(): Config {
+    Config {
+        owner: OWNER,
+        operators: vector[OPERATOR],
+        min_deposit: 0,
+        deposit_cap: u64::max_value!(),
+        max_deposit_amount: u64::max_value!(),
+        max_withdrawal_amount: u64::max_value!(),
+        aum_increase_limit_bps: 1_000,
+        aum_decrease_limit_bps: 500,
+        cooldown_ms: MS_PER_DAY,
+        fulfillment_window_ms: 7 * MS_PER_DAY,
+        timelock_delay_ms: 2 * MS_PER_DAY,
+        management_fee_bps: 200,
+        performance_fee_rate: 0,
+        instant_redemption_fee_bps: 0,
+        watermark_window_ms: 30 * MS_PER_DAY,
+    }
+}
+
+fun build(config: Config): VaultParams {
+    vault_params::new(
+        config.owner,
+        config.operators,
+        config.min_deposit,
+        config.deposit_cap,
+        config.max_deposit_amount,
+        config.max_withdrawal_amount,
+        config.aum_increase_limit_bps,
+        config.aum_decrease_limit_bps,
+        config.cooldown_ms,
+        config.fulfillment_window_ms,
+        config.timelock_delay_ms,
+        fees::new_params(
+            config.management_fee_bps,
+            config.performance_fee_rate,
+            config.instant_redemption_fee_bps,
+            config.watermark_window_ms,
+            vector[],
+            vector[],
+        ),
+    )
+}
+
+/// Register both currencies, publish the Registry, make ADMIN a vault creator and set up
+/// PAS's Namespace and Templates. Returns the zero-supply share capabilities.
+fun setup(): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_SHARE>) {
+    let mut scenario = ts::begin(@0x0);
+    let mut coin_registry = coin_registry::create_coin_data_registry_for_testing(scenario.ctx());
+    let (asset_init, asset_treasury) = coin_registry.new_currency<TEST_ASSET>(
+        DECIMALS,
+        b"AST".to_string(),
+        b"Test Asset".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+        scenario.ctx(),
+    );
+    let (asset_currency, asset_metadata) = asset_init.finalize_unwrap_for_testing(scenario.ctx());
+    let (share_init, treasury) = coin_registry.new_currency<TEST_SHARE>(
+        DECIMALS,
+        b"SHR".to_string(),
+        b"Test Share".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+        scenario.ctx(),
+    );
+    let (share_currency, metadata) = share_init.finalize_unwrap_for_testing(scenario.ctx());
+    destroy(coin_registry);
+    destroy(asset_treasury);
+    destroy(asset_metadata);
+
+    scenario.next_tx(ADMIN);
+    namespace::init_for_testing(scenario.ctx());
+    scenario.next_tx(ADMIN);
+    let mut namespace = scenario.take_shared<Namespace>();
+    let publisher = sui::package::test_publish(@pas.to_id(), scenario.ctx());
+    namespace.setup(&publisher);
+    templates::setup(&mut namespace);
+    destroy(publisher);
+
+    registry::init_for_testing(scenario.ctx());
+    scenario.next_tx(ADMIN);
+    let mut registry = scenario.take_shared<Registry>();
+    let templates = scenario.take_shared<Templates>();
+    let admin = registry.auth<ProtocolAdminRole>(scenario.ctx());
+    registry.grant_vault_creator(&admin, ADMIN);
+    let mut clock = clock::create_for_testing(scenario.ctx());
+    clock.set_for_testing(START_MS);
+    // Start creation in its own transaction so that it sees only its own events.
+    scenario.next_tx(ADMIN);
+    let env = Env {
+        scenario,
+        registry,
+        clock,
+        asset_currency,
+        share_currency,
+        namespace,
+        templates,
+    };
+    (env, treasury, metadata)
+}
+
+/// An unshared PAS vault and its Policy built from `config`.
+fun setup_pas_vault(
+    config: Config,
+): (Env, Vault<TEST_ASSET, TEST_SHARE>, Policy<Balance<TEST_SHARE>>) {
+    let (mut env, treasury, metadata) = setup();
+    let (vault, policy) = env.create(treasury, metadata, config);
+    env.scenario.next_tx(ALICE);
+    (env, vault, policy)
+}
+
+fun teardown(env: Env) {
+    let Env { scenario, registry, clock, asset_currency, share_currency, namespace, templates } =
+        env;
+    ts::return_shared(registry);
+    ts::return_shared(namespace);
+    ts::return_shared(templates);
+    clock.destroy_for_testing();
+    destroy(asset_currency);
+    destroy(share_currency);
+    scenario.end();
+}
+
+fun create(
+    env: &mut Env,
+    treasury: TreasuryCap<TEST_SHARE>,
+    metadata: MetadataCap<TEST_SHARE>,
+    config: Config,
+): (Vault<TEST_ASSET, TEST_SHARE>, Policy<Balance<TEST_SHARE>>) {
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    pas_entry::create_vault(
+        &mut env.registry,
+        &mut env.namespace,
+        &mut env.templates,
+        treasury,
+        metadata,
+        &env.asset_currency,
+        &env.share_currency,
+        &auth,
+        config.build(),
+        &env.clock,
+        env.scenario.ctx(),
+    )
+}
+
+/// Simulate a later package having retired this one.
+fun retire_current_version(env: &mut Env) {
+    env.registry.set_min_version_for_testing(versioning::breaking_version!() + 1);
+}
+
+#[test, expected_failure(abort_code = pas_entry::EPasNotActive)]
+fun create_vault_requires_version_one_retired() {
+    let (mut env, treasury, metadata) = setup();
+    env.registry.set_min_version_for_testing(1);
+    let (vault, policy) = env.create(treasury, metadata, config());
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, allow(lint(collection_equality))]
+fun create_vault_sets_three_approvals() {
+    let (env, vault, policy) = setup_pas_vault(config());
+    assert_eq!(
+        policy.required_approvals(b"send_funds".to_string()),
+        vec_set::singleton(type_name::with_defining_ids<ShareTransferApproval<TEST_SHARE>>()),
+    );
+    assert_eq!(
+        policy.required_approvals(b"unlock_funds".to_string()),
+        vec_set::singleton(type_name::with_defining_ids<ShareUnlockApproval<TEST_SHARE>>()),
+    );
+    assert_eq!(
+        policy.required_approvals(b"clawback_funds".to_string()),
+        vec_set::singleton(type_name::with_defining_ids<ShareClawbackApproval<TEST_SHARE>>()),
+    );
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun create_vault_marks_the_vault_pas_with_an_empty_list() {
+    let (env, vault, policy) = setup_pas_vault(config());
+    assert_eq!(pas_entry::is_pas(&vault), true);
+    assert_eq!(pas_entry::is_listed(&vault, ALICE), false);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 0);
+    assert_eq!(deposited, 0);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun create_vault_emits_pas_vault_created() {
+    let (mut env, treasury, metadata) = setup();
+    let (vault, policy) = env.create(treasury, metadata, config());
+    assert_eq!(
+        event::events_by_type<PasVaultCreated<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::pas_vault_created_for_testing(object::id(&vault), object::id(&policy))],
+    );
+    assert_eq!(event::events_by_type<VaultCreated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+fun create_and_share(
+    env: &mut Env,
+    treasury: TreasuryCap<TEST_SHARE>,
+    metadata: MetadataCap<TEST_SHARE>,
+): (ID, ID) {
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    pas_entry::create_vault_and_share(
+        &mut env.registry,
+        &mut env.namespace,
+        &mut env.templates,
+        treasury,
+        metadata,
+        &env.asset_currency,
+        &env.share_currency,
+        &auth,
+        config().build(),
+        &env.clock,
+        env.scenario.ctx(),
+    )
+}
+
+/// A Coin vault from the same Registry, as the Coin entry points create it.
+fun create_coin_vault(
+    env: &mut Env,
+    treasury: TreasuryCap<TEST_SHARE>,
+    metadata: MetadataCap<TEST_SHARE>,
+): Vault<TEST_ASSET, TEST_SHARE> {
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    coin_entry::create_vault(
+        &mut env.registry,
+        treasury,
+        metadata,
+        &env.asset_currency,
+        &env.share_currency,
+        &auth,
+        config().build(),
+        &env.clock,
+        env.scenario.ctx(),
+    )
+}
+
+#[test]
+fun create_vault_and_share_returns_both_ids() {
+    let (mut env, treasury, metadata) = setup();
+    let (vault_id, policy_id) = env.create_and_share(treasury, metadata);
+    assert_eq!(vault_id, vault::derive_address<TEST_SHARE>(&env.registry).to_id());
+    assert_eq!(policy_id, env.namespace.policy_address<Balance<TEST_SHARE>>().to_id());
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun share_vault_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let vault = env.create_coin_vault(treasury, metadata);
+    let mut other_treasury = coin::create_treasury_cap_for_testing<TEST_SHARE>(env.scenario.ctx());
+    let (policy, policy_cap) = policy::new_for_currency(
+        &mut env.namespace,
+        &mut other_treasury,
+        true,
+    );
+    destroy(policy_cap);
+    destroy(other_treasury);
+    pas_entry::share_vault(vault, policy, &env.registry);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun share_vault_aborts_for_a_retired_version() {
+    let (mut env, vault, policy) = setup_pas_vault(config());
+    env.retire_current_version();
+    pas_entry::share_vault(vault, policy, &env.registry);
+    env.teardown();
+}

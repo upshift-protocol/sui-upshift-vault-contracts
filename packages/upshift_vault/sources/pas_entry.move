@@ -1,0 +1,172 @@
+/// Defines vault creation and reads for PAS (Permissioned Asset Standard) shares.
+/// The shares of a PAS vault stay in PAS accounts, so their transfers need the approvals below.
+module upshift_vault::pas_entry;
+
+use pas::{namespace::Namespace, policy::{Self, Policy}, templates::{PAS, Templates}};
+use ptb::ptb;
+use std::type_name;
+use sui::{
+    balance::Balance,
+    clock::Clock,
+    coin::TreasuryCap,
+    coin_registry::{Currency, MetadataCap}
+};
+use upshift_vault::{
+    auth::Auth,
+    events,
+    registry::Registry,
+    roles::VaultCreatorRole,
+    vault::{Self, Vault},
+    vault_params::VaultParams
+};
+
+use fun vault::new_coin as Registry.new_coin_vault;
+
+/// Name that the Move Registry (MVR) resolves to this package, used by the transfer template.
+const PACKAGE_NAME: vector<u8> = b"@upshiftfinance/vault";
+/// Oldest compatibility version that may create PAS vaults. Earlier versions are retired first,
+/// so that no code that predates PAS can handle a PAS vault.
+const PAS_MIN_VERSION: u64 = 2;
+
+#[error(code = 0)]
+const EPasNotActive: vector<u8> = b"Earlier package versions must be retired before PAS vaults";
+#[error(code = 1)]
+const ENotPasVault: vector<u8> = b"Vault has no PAS policy";
+
+/// Approval of a transfer of Share from a PAS account.
+public struct ShareTransferApproval<phantom Share>() has drop;
+
+/// Approval of an unlock of Share in a PAS account.
+public struct ShareUnlockApproval<phantom Share>() has drop;
+
+/// Approval of a clawback of Share from a PAS account.
+public struct ShareClawbackApproval<phantom Share>() has drop;
+
+/// Create a PAS vault and its Policy; share both in the same PTB with share_vault.
+/// Aborts unless earlier package versions are retired.
+/// Pending: creation authority and activation prerequisites.
+public fun create_vault<Asset, Share: key>(
+    registry: &mut Registry,
+    namespace: &mut Namespace,
+    templates: &mut Templates,
+    mut treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (Vault<Asset, Share>, Policy<Balance<Share>>) {
+    registry.assert_valid_version();
+    assert!(registry.min_version() >= PAS_MIN_VERSION, EPasNotActive);
+
+    let (mut policy, policy_cap) = policy::new_for_currency(namespace, &mut treasury_cap, true);
+    policy.set_required_approval<_, ShareTransferApproval<Share>>(
+        &policy_cap,
+        b"send_funds".to_string(),
+    );
+    policy.set_required_approval<_, ShareUnlockApproval<Share>>(
+        &policy_cap,
+        b"unlock_funds".to_string(),
+    );
+    policy.set_required_approval<_, ShareClawbackApproval<Share>>(
+        &policy_cap,
+        b"clawback_funds".to_string(),
+    );
+
+    let mut vault = registry.new_coin_vault(
+        treasury_cap,
+        metadata_cap,
+        asset_currency,
+        share_currency,
+        auth,
+        params,
+        clock,
+        ctx,
+    );
+    vault.attach_policy_cap(policy_cap);
+
+    // A transfer of the shares calls approve_transfer on this vault, with the Registry for the
+    // version check, and the PAS request.
+    let command = ptb::move_call(
+        PACKAGE_NAME.to_string(),
+        b"pas_entry".to_string(),
+        b"approve_transfer".to_string(),
+        vector[
+            ptb::object_by_id(object::id(&vault)),
+            ptb::object_by_id(object::id(registry)),
+            ptb::ext_input<PAS>(b"request".to_string()),
+        ],
+        vector[
+            type_name::with_defining_ids<Asset>().into_string().to_string(),
+            type_name::with_defining_ids<Share>().into_string().to_string(),
+        ],
+    );
+    templates.set_template_command(internal::permit<ShareTransferApproval<Share>>(), command);
+
+    events::emit_pas_vault_created<Asset, Share>(object::id(&vault), object::id(&policy));
+    (vault, policy)
+}
+
+/// Share a PAS vault and its Policy in the creation PTB.
+/// Aborts for a retired version, or for a vault without a PAS policy.
+public fun share_vault<Asset, Share>(
+    vault: Vault<Asset, Share>,
+    policy: Policy<Balance<Share>>,
+    registry: &Registry,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    vault.share();
+    policy.share();
+}
+
+/// Create and share a PAS vault and its Policy atomically; return their object IDs.
+/// Pending: creation authority and activation prerequisites.
+public fun create_vault_and_share<Asset, Share: key>(
+    registry: &mut Registry,
+    namespace: &mut Namespace,
+    templates: &mut Templates,
+    treasury_cap: TreasuryCap<Share>,
+    metadata_cap: MetadataCap<Share>,
+    asset_currency: &Currency<Asset>,
+    share_currency: &Currency<Share>,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    params: VaultParams,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (ID, ID) {
+    let (vault, policy) = create_vault(
+        registry,
+        namespace,
+        templates,
+        treasury_cap,
+        metadata_cap,
+        asset_currency,
+        share_currency,
+        auth,
+        params,
+        clock,
+        ctx,
+    );
+    let (vault_id, policy_id) = (object::id(&vault), object::id(&policy));
+    share_vault(vault, policy, registry);
+    (vault_id, policy_id)
+}
+
+/// Whether the vault was created with a PAS policy.
+public fun is_pas<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    vault::is_pas(vault)
+}
+
+/// Whether the address may use the vault, that is its allocation is above zero basis points.
+public fun is_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    vault::is_listed(vault, addr)
+}
+
+/// The address's allocation as (basis points, assets deposited); zeros when it has none.
+public fun allocation<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): (u64, u64) {
+    let allocation = vault::allocation(vault, addr);
+    (allocation.bps(), allocation.deposited())
+}

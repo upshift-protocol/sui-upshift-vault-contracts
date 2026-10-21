@@ -2,6 +2,7 @@
 /// Provides accounting, governance, capital movement and queue interfaces.
 module upshift_vault::vault;
 
+use pas::policy::PolicyCap;
 use std::{string::String, type_name};
 use sui::{
     balance::{Self, Balance},
@@ -9,6 +10,7 @@ use sui::{
     coin::{Coin, TreasuryCap},
     coin_registry::{Currency, MetadataCap},
     derived_object,
+    dynamic_field as df,
     dynamic_object_field as dof,
     table::{Self, Table}
 };
@@ -17,6 +19,7 @@ use upshift_vault::{
     auth::{Self, Auth},
     events,
     fees::{Self, Collector, FeeState},
+    pas_state::{Self, Allocation},
     registry::Registry,
     roles::{Self, Roles, OwnerRole, OperatorRole, VaultCreatorRole},
     share_math,
@@ -1335,6 +1338,51 @@ fun borrow_metadata_cap<Asset, Share>(vault: &Vault<Asset, Share>): &MetadataCap
 #[test_only]
 public fun has_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): bool {
     dof::exists_with_type<TreasuryCapKey, TreasuryCap<Share>>(&vault.id, TreasuryCapKey())
+}
+
+/// Attach the PAS PolicyCap, which marks the vault as a PAS vault.
+public(package) fun attach_policy_cap<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    policy_cap: PolicyCap<Balance<Share>>,
+) {
+    vault.id.add(pas_state::policy_cap_key(), policy_cap);
+}
+
+/// Whether the vault was created with a PAS policy.
+public(package) fun is_pas<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    dof::exists(&vault.id, pas_state::policy_cap_key())
+}
+
+/// The address's allocation, or a zero allocation when it has none.
+public(package) fun allocation<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    addr: address,
+): Allocation {
+    let key = pas_state::allocation_key(addr);
+    if (df::exists(&vault.id, key)) *df::borrow(&vault.id, key) else pas_state::new_allocation(0, 0)
+}
+
+public(package) fun has_allocation<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    df::exists(&vault.id, pas_state::allocation_key(addr))
+}
+
+/// Store the address's allocation, replacing any earlier one.
+public(package) fun set_allocation<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    addr: address,
+    allocation: Allocation,
+) {
+    let key = pas_state::allocation_key(addr);
+    if (df::exists(&vault.id, key)) {
+        *df::borrow_mut(&mut vault.id, key) = allocation;
+    } else {
+        df::add(&mut vault.id, key, allocation);
+    }
+}
+
+/// Whether the address has an allocation above zero basis points.
+public(package) fun is_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    vault.allocation(addr).is_listed()
 }
 
 // === Private helpers ===
