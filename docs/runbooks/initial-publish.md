@@ -96,7 +96,7 @@ sui client object "${UPGRADE_CAP}" --json | jq '{owner, policy: .content.policy,
 CI's `scripts/test_upgrade.mjs` checks that the code can upgrade from each network's latest release tag. Tag the commit that was published: it is still checked out, as the records are not committed yet.
 
 ```sh
-git tag "$(release_tag)"
+git tag -m "$(release_tag)" "$(release_tag)"
 git push origin "$(release_tag)"
 ```
 

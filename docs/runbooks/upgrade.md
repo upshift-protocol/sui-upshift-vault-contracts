@@ -80,10 +80,10 @@ sui client ptb --move-call "${OLD_CORE}::registry::assert_valid_version" "@${REG
 
 ## 5. Tag the release
 
-CI's `scripts/test_upgrade.mjs` checks that the code can upgrade from each network's latest release tag. Tag the commit that was published, with it checked out and the records not yet committed. If the checkout moved on, name the commit: `git tag "$(release_tag)" <commit>`.
+CI's `scripts/test_upgrade.mjs` checks that the code can upgrade from each network's latest release tag. Tag the commit that was published, with it checked out and the records not yet committed. If the checkout moved on, name the commit: `git tag -m "$(release_tag)" "$(release_tag)" <commit>`.
 
 ```sh
-git tag "$(release_tag)"
+git tag -m "$(release_tag)" "$(release_tag)"
 git push origin "$(release_tag)"
 ```
 

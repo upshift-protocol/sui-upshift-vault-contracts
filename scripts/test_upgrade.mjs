@@ -158,6 +158,8 @@ const verifyUpgradeFrom = ({ commit, name }) => async ({ client, reject, tempora
   await copyPackage(join(ROOT, "packages/upshift_vault"), corePath);
   await usePasCopies(join(corePath, "Move.toml"), pasCopies);
   const treeMarker = await breakingVersion(corePath);
+  assert(treeMarker >= releaseMarker,
+    `The working tree's breaking_version ${treeMarker} is below ${name}'s ${releaseMarker}; the tag is for a later release`);
   let upgraded;
   try {
     upgraded = await client(

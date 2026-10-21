@@ -7,8 +7,8 @@
 // such as deposits and requests, the test does itself, and it checks what each step did.
 //   initial-publish.md: ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a
 //     second ProtocolAdmin are granted; the release is tagged (the copy is a throwaway git
-//     repository with no remote, so the tag runs and its push is skipped); in the fallback, a deployer key hands the Registry and the
-//     UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
+//     repository with no remote, so the tag runs and its push is skipped); in the fallback, a
+//     deployer key hands the Registry and the UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
 //   create-vault.md: an immutable share package and its currency, a vault created by CREATOR and set
 //     up by the Owner, read again in a new shell, and a deposit's dry run; then creation and setup in
 //     one transaction, which fails without its last call; then a PAS vault, whose list is empty
@@ -238,15 +238,21 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const gitInCopy = (...args) => command(["git", "-C", repo, "-c", "user.name=Runbook Test",
     "-c", "user.email=runbook@example.invalid", ...args]);
   await gitInCopy("init", "--quiet");
-  // The tag steps run `git tag` as written, which needs no signing key or message.
+  // No signing here, as the copy has no keys; the tag steps still run `git tag -m` as written.
+  await gitInCopy("config", "user.name", "Runbook Test");
+  await gitInCopy("config", "user.email", "runbook@example.invalid");
   await gitInCopy("config", "commit.gpgsign", "false");
   await gitInCopy("config", "tag.gpgsign", "false");
   await gitInCopy("commit", "--quiet", "--allow-empty", "-m", "Release commit");
   // The tag step's commands are the tag and its push, and only the tag runs.
   const tagging = async (code, tag) => {
-    assert.deepEqual(commands(code, {}).map((step) => step.split(" ")[1]), ["tag", "push"]);
+    assert.deepEqual(commands(code, {}), [
+      'git tag -m "$(release_tag)" "$(release_tag)"', 'git push origin "$(release_tag)"',
+    ]);
     await sh.block(code, { skip: (step) => /^git push /.test(step) });
     assert.equal((await gitInCopy("tag", "--list", "release/*")).trim().split("\n").at(-1), tag);
+    assert.equal((await gitInCopy("cat-file", "-t", tag)).trim(), "tag");
+    // This only proves the commands ran in the throwaway repository: its one commit is HEAD.
     assert.equal((await gitInCopy("rev-list", "-n", "1", tag)).trim(), (await gitInCopy("rev-parse", "HEAD")).trim());
   };
   const user = await client("active-address");
