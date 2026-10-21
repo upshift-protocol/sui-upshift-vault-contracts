@@ -10,7 +10,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import {
-  ROOT, copyPackage, created, otherAddress, publishedPackage, withLocalNetwork,
+  ROOT, copyPackage, created, fetchPas, otherAddress, publishPas, publishedPackage, usePasCopies,
+  withLocalNetwork,
 } from "./lib/sui_localnet.mjs";
 
 const GAS_BUDGET = "500000000";
@@ -30,6 +31,11 @@ async function verifyCoinVault({ client, temporary }) {
 
   const corePath = join(temporary, "core");
   await copyPackage(join(ROOT, "packages/upshift_vault"), corePath);
+  // The core package depends on PAS, which has to be on the same network first.
+  const pasCopies = await fetchPas(join(temporary, "pas-source"));
+  // PAS and core share one publication file, so core finds the addresses of PAS and PTB in it.
+  await publishPas(client, pasCopies, (path) => publish(path, "core"));
+  await usePasCopies(join(corePath, "Move.toml"), pasCopies);
   const published = await publish(corePath, "core");
   const core = publishedPackage(published, "registry");
   const sender = published.transaction.data.sender;

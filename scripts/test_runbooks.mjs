@@ -26,7 +26,8 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
-  ROOT, command, created, emitted, otherAddress, publishedPackage, quote, withLocalNetwork,
+  ROOT, command, copyPackage, created, emitted, fetchPas, otherAddress, publishPas,
+  publishedPackage, quote, usePasCopies, withLocalNetwork,
 } from "./lib/sui_localnet.mjs";
 
 const GAS_BUDGET = "500000000";
@@ -176,8 +177,19 @@ function foldLedger(transactions, packageAddress, vaultId) {
   return ledger;
 }
 
+// The local network stands in for Testnet or Mainnet: the copy names it as an environment, so the
+// CLI's publish and upgrade run as they do there.
+async function packageCopy(source, destination, chainId) {
+  await copyPackage(source, destination);
+  const manifest = join(destination, "Move.toml");
+  await writeFile(manifest,
+    `${await readFile(manifest, "utf8")}\n[environments]\nlocalnet = "${chainId}"\n`,
+  );
+}
+
 // The repository as a release checkout, with the local network as an environment of each package.
-async function repositoryCopy(destination, chainId) {
+// The core package depends on the PAS copies, which are already on the network.
+async function repositoryCopy(destination, chainId, pasCopies) {
   const skip = (path) => !["build", "traces", "Published.toml"].includes(basename(path));
   for (const directory of ["packages", "docs", "scripts"]) {
     await cp(join(ROOT, directory), join(destination, directory), { recursive: true, filter: skip });
@@ -187,6 +199,7 @@ async function repositoryCopy(destination, chainId) {
     await writeFile(manifest,
       `${await readFile(manifest, "utf8")}\n[environments]\nlocalnet = "${chainId}"\n`);
   }
+  await usePasCopies(join(destination, "packages/upshift_vault/Move.toml"), pasCopies);
 }
 
 async function replaceIn(path, from, to) {
@@ -206,7 +219,14 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const chainId = (await command([...clientArgs, "chain-identifier", "--format", "hex"])).trim();
   const clientConfig = dirname(clientArgs[clientArgs.indexOf("--client.config") + 1]);
   const repo = join(temporary, "repo");
-  await repositoryCopy(repo, chainId);
+  // The client publishes the copies of PAS (which name the network, so Published.toml records it)
+  // and core resolves them.
+  const fetched = await fetchPas(join(temporary, "pas-source"));
+  const pasCopies = { pas: join(temporary, "pas"), ptb: join(temporary, "ptb") };
+  await packageCopy(fetched.pas, pasCopies.pas, chainId);
+  await packageCopy(fetched.ptb, pasCopies.ptb, chainId);
+  await publishPas(client, pasCopies, (path) => client("publish", path, "--gas-budget", GAS_BUDGET));
+  await repositoryCopy(repo, chainId, pasCopies);
   const user = await client("active-address");
   const subaccount = await otherAddress(client, user);
   // Signing addresses with keys in the client's keystore, each funded for gas.
@@ -264,7 +284,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.deepEqual(registryRoles.roles, { ProtocolAdminRole: [admin, second].sort(), VaultCreatorRole: [creator] });
   const registry = (await client("object", registryId)).content;
   assert.equal(registry.protocol_admin_count, "2");
-  assert.equal(registry.versioning.min_version, "1");
+  assert.equal(registry.versioning.min_version, "2");
   const cap = (await client("object", upgradeCap.objectId)).content;
   assert.equal(Number(cap.policy), 0);
   assert.equal(cap.version, "1");
@@ -272,7 +292,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
 
   // The fallback in a checkout of its own: the client's active address deploys and hands over.
   const fallbackRepo = join(temporary, "fallback");
-  await repositoryCopy(fallbackRepo, chainId);
+  await repositoryCopy(fallbackRepo, chainId, pasCopies);
   const fallback = session(fallbackRepo);
   fallback.values = { ...fallback.values, ADMIN: admin, CREATOR: creator };
   await fallback.block(publishing("Before you start"), { skip: (step) => /^sui move /.test(step) });
@@ -629,11 +649,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     + "public fun new(value: u64): Marker { Marker { value } }\n",
   );
   await client("publish", dependencyPath, "--gas-budget", GAS_BUDGET);
-  await replaceIn(join(corePath, "Move.toml"), "[environments]",
-    '[dependencies]\nrunbook_dependency = { local = "../dependency" }\n\n[environments]');
+  await replaceIn(join(corePath, "Move.toml"), "[dependencies]\n",
+    '[dependencies]\nrunbook_dependency = { local = "../dependency" }\n');
   await replaceIn(join(corePath, "sources/versioning.move"),
-    "public macro fun breaking_version(): u64 {\n    1\n}",
-    "public macro fun breaking_version(): u64 {\n    2\n}");
+    "public macro fun breaking_version(): u64 {\n    2\n}",
+    "public macro fun breaking_version(): u64 {\n    3\n}");
   await replaceIn(join(corePath, "sources/vault.move"),
     "/// Share a new vault;",
     "public(package) fun uid_mut<Asset, Share>(vault: &mut Vault<Asset, Share>): &mut UID {\n"
@@ -683,7 +703,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const retirement = upgrading("4. Retire earlier versions (any address), only if the marker was raised");
   const retired = await sh.block(retirement);
   assert.deepEqual(emitted(await json("deployments/localnet/core/upgrade-2-retire.json"), core, "MinVersionRaised"), [
-    { registry_id: registryId, previous_min_version: "1", min_version: "2" },
+    { registry_id: registryId, previous_min_version: "2", min_version: "3" },
   ]);
   assert.match(retired.stdout, /failure due to MoveAbort.*Identifier\("versioning"\)/);
   // Run again, the step keeps the record of the raise instead of one without the event.
