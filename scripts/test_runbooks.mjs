@@ -6,7 +6,8 @@
 // client's keystore, so `sign_tx` signs as a hot wallet would. What a runbook leaves to holders,
 // such as deposits and requests, the test does itself, and it checks what each step did.
 //   initial-publish.md: ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a
-//     second ProtocolAdmin are granted; in the fallback, a deployer key hands the Registry and the
+//     second ProtocolAdmin are granted; the release is tagged (the copy is a throwaway git
+//     repository with no remote, so the tag runs and its push is skipped); in the fallback, a deployer key hands the Registry and the
 //     UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
 //   create-vault.md: an immutable share package and its currency, a vault created by CREATOR and set
 //     up by the Owner, read again in a new shell, and a deposit's dry run; then creation and setup in
@@ -20,7 +21,8 @@
 //     waits for its timelock on one vault and applies at once on the other; a nomination withdrawn;
 //     VaultCreatorRole handed over.
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
-//     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
+//     vault; retirement stops the earlier package, and its rerun keeps the record of the raise;
+//     the upgrade is tagged.
 //   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; the
 //     Owner hands the vault over, after which the old Owner's build_tx writes no bytes.
 import assert from "node:assert/strict";
@@ -231,6 +233,22 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     client, pasCopies, (path) => client("publish", path, "--gas-budget", GAS_BUDGET),
   );
   await repositoryCopy(repo, chainId, pasCopies);
+  // The copy is a throwaway repository with one commit, so the tagging steps can run. It has no
+  // remote, so each step's push is skipped.
+  const gitInCopy = (...args) => command(["git", "-C", repo, "-c", "user.name=Runbook Test",
+    "-c", "user.email=runbook@example.invalid", ...args]);
+  await gitInCopy("init", "--quiet");
+  // The tag steps run `git tag` as written, which needs no signing key or message.
+  await gitInCopy("config", "commit.gpgsign", "false");
+  await gitInCopy("config", "tag.gpgsign", "false");
+  await gitInCopy("commit", "--quiet", "--allow-empty", "-m", "Release commit");
+  // The tag step's commands are the tag and its push, and only the tag runs.
+  const tagging = async (code, tag) => {
+    assert.deepEqual(commands(code, {}).map((step) => step.split(" ")[1]), ["tag", "push"]);
+    await sh.block(code, { skip: (step) => /^git push /.test(step) });
+    assert.equal((await gitInCopy("tag", "--list", "release/*")).trim().split("\n").at(-1), tag);
+    assert.equal((await gitInCopy("rev-list", "-n", "1", tag)).trim(), (await gitInCopy("rev-parse", "HEAD")).trim());
+  };
   const user = await client("active-address");
   const subaccount = await otherAddress(client, user);
   // Signing addresses with keys in the client's keystore, each funded for gas.
@@ -292,7 +310,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const cap = (await client("object", upgradeCap.objectId)).content;
   assert.equal(Number(cap.policy), 0);
   assert.equal(cap.version, "1");
-  console.log("  PASS  ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a second admin join");
+  await tagging(publishing("6. Tag the release"), "release/localnet/v1");
+  console.log("  PASS  ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a second admin join; the release is tagged");
 
   // The fallback in a checkout of its own: the client's active address deploys and hands over.
   const fallbackRepo = join(temporary, "fallback");
@@ -806,7 +825,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const publication = await readFile(join(corePath, "Published.toml"), "utf8");
   assert(publication.includes(`published-at = "${latest}"\noriginal-id = "${core}"\nversion = 2\n`), publication);
   assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
-  console.log("  PASS  ADMIN upgrades; Published.toml records version 2");
+  await tagging(upgrading("5. Tag the release"), "release/localnet/v2");
+  console.log("  PASS  ADMIN upgrades; Published.toml records version 2; the release is tagged");
 
   // Until retirement both versions run. The earlier one keeps its own marker, so it retires nothing.
   const deposit = (pkg, payment) => [

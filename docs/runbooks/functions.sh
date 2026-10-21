@@ -243,3 +243,14 @@ upgrade_record() {
   fi
   printf 'deployments/%s/core/upgrade-%s.json\n' "${NETWORK}" "$((cap + 1))"
 }
+release_tag() {
+  local directory="${1:-packages/upshift_vault}" version
+  version=$(awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found && $1 == "version" { print $3 }' "${directory}/Published.toml" 2> /dev/null)
+  case "${version}" in
+    "" | *[!0-9]*)
+      echo "release_tag: ${directory}/Published.toml has no version for [published.${NETWORK:-<NETWORK unset>}]; record the publication first" >&2
+      return 1
+      ;;
+  esac
+  printf 'release/%s/v%s\n' "${NETWORK}" "${version}"
+}

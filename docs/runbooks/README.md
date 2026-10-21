@@ -92,6 +92,7 @@ deployments/<network>/
 | `build_tx <sender> <client command>...` | Writes the transaction's unsigned bytes to `tx.b64` and keeps them only if their simulation succeeds. The sender is an address or the name of a variable that holds one, such as `OWNER`. It stops on an unset sender or an argument that an unset variable left empty, and names what is not set. |
 | `allocation <vault> <address>` | Prints a PAS vault's allocation of an address, as bps and assets deposited. The address is given as `build_tx`'s sender is. An address with no entry reads zeros. |
 | `sign_tx <signer>` | Prints the signature of `tx.b64` by the signer's key in the client's keystore. The signer is given as `build_tx`'s sender is. |
+| `release_tag [<package dir>]` | Prints `release/<network>/v<version>`, the version being the one `Published.toml` records for `NETWORK`. The package is the core package unless given. It fails while the entry is missing. |
 | `upgrade_record` | Prints the record of the core package's next upgrade, and refuses while `Published.toml` lacks the last one. |
 | `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record`. |
 | `run_and_record <record> <command>...` | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event. |

@@ -91,7 +91,16 @@ sui client object "${UPGRADE_CAP}" --json | jq '{owner, policy: .content.policy,
 - `roles` lists each ProtocolAdmin and `CREATOR`'s VaultCreatorRole. `min_version` is `1`.
 - The UpgradeCap's owner is `ADMIN`, its `policy` `0` (compatible) and its `version` `1`.
 
-Commit `packages/upshift_vault/Published.toml` and `deployments/<network>`.
+## 6. Tag the release
+
+CI's `scripts/test_upgrade.mjs` checks that the code can upgrade from each network's latest release tag. Tag the commit that was published: it is still checked out, as the records are not committed yet.
+
+```sh
+git tag "$(release_tag)"
+git push origin "$(release_tag)"
+```
+
+`release_tag` prints `release/<network>/v1`. Then commit `packages/upshift_vault/Published.toml` and `deployments/<network>`.
 
 ## Fallback: publish from a deployer key
 

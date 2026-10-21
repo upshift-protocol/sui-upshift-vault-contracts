@@ -20,7 +20,8 @@
 //     build_tx writes tx.b64 only after a successful simulation and names an unset variable;
 //     settings prints what was decided; sign_tx signs with a key in the client's keystore or says
 //     what to do without one; load_ids reads and prints the IDs the successful records hold and
-//     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded.
+//     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded;
+//     release_tag names the release's tag from the recorded version, or fails.
 //   Pasted into an interactive zsh, a runbook's block reads its comments as comments.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -546,6 +547,25 @@ for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", "tru
     assert.notEqual(unrecorded.status, 0);
     assert.match(unrecorded.stderr, /the UpgradeCap is at version 2, but Published.toml records 1 for testnet/);
     console.log("  PASS  upgrade_record: the next upgrade's record, once the last one is recorded");
+
+    // release_tag names the tag from the version Published.toml records for NETWORK.
+    recordedAt(2);
+    assert.equal(load("release_tag").stdout, "release/testnet/v2\n");
+    assert.equal(load("NETWORK=localnet\nrelease_tag packages/upshift_vault").status, 1);
+    mkdirSync(join(ids, "packages/other"), { recursive: true });
+    writeFileSync(join(ids, "packages/other/Published.toml"), `${entry({ network: "mainnet", chain: MAINNET, at: SHARE, version: 1 })}\n`);
+    assert.equal(load("NETWORK=mainnet\nrelease_tag packages/other").stdout, "release/mainnet/v1\n");
+    for (const [command, message] of [
+      ["NETWORK=mainnet\nrelease_tag", /packages\/upshift_vault\/Published.toml has no version for \[published.mainnet\]; record the publication first/],
+      ["release_tag packages/missing", /packages\/missing\/Published.toml has no version for \[published.testnet\]/],
+      ["NETWORK=\nrelease_tag", /no version for \[published.<NETWORK unset>\]/],
+    ]) {
+      const refused = load(command);
+      assert.equal(refused.status, 1, command);
+      assert.equal(refused.stdout, "");
+      assert.match(refused.stderr, message);
+    }
+    console.log("  PASS  release_tag: release/<network>/v<version> from Published.toml, or an error");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

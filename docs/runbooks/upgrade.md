@@ -51,7 +51,7 @@ record_publication packages/upshift_vault "deployments/${NETWORK}/core/upgrade-$
 sui client verify-source packages/upshift_vault
 ```
 
-This network's entry gets the new `CORE` as `published-at` and `VERSION` as `version`; `original-id` and `upgrade-capability` stay. Expect `Source verification succeeded!`, and commit the file with the record.
+This network's entry gets the new `CORE` as `published-at` and `VERSION` as `version`; `original-id` and `upgrade-capability` stay. Expect `Source verification succeeded!`.
 
 ## 3. Switch callers to the new `CORE`
 
@@ -75,8 +75,19 @@ run_and_record "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" \
 sui client ptb --move-call "${OLD_CORE}::registry::assert_valid_version" "@${REGISTRY}" --dry-run
 ```
 
-- Through the new package it raises the Registry's minimum to the new marker. Check `MinVersionRaised` with the previous and the new minimum; a repeated call emits nothing. Commit the record.
+- Through the new package it raises the Registry's minimum to the new marker. Check `MinVersionRaised` with the previous and the new minimum; a repeated call emits nothing.
 - The last command shows that the earlier version now aborts in `versioning`.
+
+## 5. Tag the release
+
+CI's `scripts/test_upgrade.mjs` checks that the code can upgrade from each network's latest release tag. Tag the commit that was published, with it checked out and the records not yet committed. If the checkout moved on, name the commit: `git tag "$(release_tag)" <commit>`.
+
+```sh
+git tag "$(release_tag)"
+git push origin "$(release_tag)"
+```
+
+`release_tag` prints `release/<network>/v<version>`. Then commit `packages/upshift_vault/Published.toml` and the records in `deployments/<network>/core`.
 
 ## If the upgrade itself is wrong
 
