@@ -7,6 +7,7 @@ Procedures for the people who operate the Upshift vault contracts on Sui. Each r
 | [Initial publish](initial-publish.md) | Once per network: publish the core package and set up the protocol roles. |
 | [Create a vault](create-vault.md) | For each vault, Coin or PAS: publish its share currency, create the vault and configure it. |
 | [Upgrade](upgrade.md) | For each upgrade of the core package, and to retire earlier versions. |
+| [Register in MVR](mvr.md) | Once per network, before the first PAS vault: register the name `@upshiftfinance/vault` that PAS transfer templates use. |
 | [Routine operations](operations.md) | For each vault, as capital moves: send and return capital, report AUM, bring requests forward, finalize them and collect fees. |
 | [Settings and roles](settings.md) | When the Owner changes a vault's settings, fees, list or Owner, and when a protocol role changes hands. |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong, and to seize a PAS vault's shares. |
@@ -38,6 +39,7 @@ Each runbook sets the variables it uses. One address may hold several roles.
 | `NETWORK` | `mainnet` or `testnet`. |
 | `ADMIN` | Address with ProtocolAdminRole; it also holds the core package's UpgradeCap. |
 | `CREATOR` | Address with VaultCreatorRole. |
+| `NAME_OWNER` | Address that holds the `upshiftfinance.sui` SuiNS registration. |
 | `OWNER` | Address that owns a vault. |
 | `OPERATOR` | Address with OperatorRole on a vault. |
 | `CORE` | Latest core package ID. Call functions through it. |
