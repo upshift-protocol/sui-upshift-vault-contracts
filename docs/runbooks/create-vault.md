@@ -90,18 +90,19 @@ mkdir -p "deployments/${NETWORK}/vaults"
 mkdir "${VAULT_RECORDS}"
 ```
 
-The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, copy the template's manifest and source and give them the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. The block also sets the [constants](../../packages/upshift_share_template/README.md#configure-a-template) that stay fixed once published: `SYMBOL`, and `DECIMALS` read from the asset's Currency. On a later network the package is there already; skip to the build.
+The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, copy the template's manifest and source and give them the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. The block also sets the [constants](../../packages/upshift_share_template/README.md#configure-a-template) that stay fixed once published: `SYMBOL`, and `DECIMALS` read from the asset's Currency. On a later network the package is there already: `mkdir` fails and the block changes nothing. Go on to the build.
 
 ```sh
-mkdir "${SHARE_DIR}" && mkdir "${SHARE_DIR}/sources"
-cp packages/upshift_share_template/Move.toml packages/upshift_share_template/Move.lock "${SHARE_DIR}"
-cp packages/upshift_share_template/sources/share.move "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
-DECIMALS=$(sui client object "${ASSET_CURRENCY}" --json | jq -er '.content.decimals | floor')
-perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock"
-perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g;" \
-  -e "s/^const DECIMALS: u8 = \d+;/const DECIMALS: u8 = ${DECIMALS};/;" \
-  -e "s/^const SYMBOL: vector<u8> = b\"\w+\";/const SYMBOL: vector<u8> = b\"${SYMBOL}\";/;" \
-  "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
+mkdir "${SHARE_DIR}" \
+  && mkdir "${SHARE_DIR}/sources" \
+  && cp packages/upshift_share_template/Move.toml packages/upshift_share_template/Move.lock "${SHARE_DIR}" \
+  && cp packages/upshift_share_template/sources/share.move "${SHARE_DIR}/sources/${SHARE_MODULE}.move" \
+  && DECIMALS=$(sui client object "${ASSET_CURRENCY}" --json | jq -er '.content.decimals | floor') \
+  && perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock" \
+  && perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g;" \
+    -e "s/^const DECIMALS: u8 = \d+;/const DECIMALS: u8 = ${DECIMALS};/;" \
+    -e "s/^const SYMBOL: vector<u8> = b\"\w+\";/const SYMBOL: vector<u8> = b\"${SYMBOL}\";/;" \
+    "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
 ```
 
 Then set `NAME`, `DESCRIPTION` and `URL` at the top of `${SHARE_DIR}/sources/${SHARE_MODULE}.move`; the Owner can change these later. Check the constants and build:

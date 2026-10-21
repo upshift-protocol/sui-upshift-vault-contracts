@@ -344,6 +344,9 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     assert(constants.includes(`const SYMBOL: vector<u8> = b"${name}";`), constants);
     assert(constants.includes("const DECIMALS: u8 = 9;"), constants);
     await replaceIn(source, 'b"Upshift Share"', `b"${title}"`);
+    // Run again, as on a later network, the block stops at mkdir and leaves the package as it is.
+    await sh.block(creating("1. Prepare the share package", 1), { fails: /^mkdir/ });
+    assert((await readFile(source, "utf8")).includes(`b"${title}"`));
     await sh.block(creating("1. Prepare the share package", 2));
     const publishedShare = await sh.block(creating("2. Publish it immutable (`CREATOR`)"));
     assert.match(publishedShare.stdout, /Source verification succeeded/);
@@ -657,7 +660,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(await sh.value("CORE"), latest);
   assert.equal(await sh.value("OLD_CORE"), core);
   assert(upgraded.stdout.includes(`CORE=${latest}`), upgraded.stdout);
-  assert.match((await sh.run("upgrade_record")).stderr, /UpgradeCap is at version 2, but Published.toml records 1/);
+  // Run again before step 2, the block stops at upgrade_record and builds nothing.
+  const rerun = await sh.block(upgrading("1. Upgrade (`ADMIN`)"), { fails: /^RECORD=/ });
+  assert.match(rerun.failure.stderr, /UpgradeCap is at version 2, but Published.toml records 1/);
+  assert.doesNotMatch(rerun.stdout, /Dry run|build_tx/);
   assert.match((await sh.block(upgrading("2. Record the publication"))).stdout, /Source verification succeeded/);
   assert.equal((await succeeds("upgrade_record")).stdout.trim(), "deployments/localnet/core/upgrade-3.json");
   const publication = await readFile(join(corePath, "Published.toml"), "utf8");

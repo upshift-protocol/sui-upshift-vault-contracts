@@ -33,14 +33,14 @@ The UpgradeCap's owner is `ADMIN` and its `policy` `0`. `Published.toml`'s entry
 
 ```sh
 OLD_CORE="${CORE}"
-RECORD=$(upgrade_record)
-build_tx ADMIN upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}"
-SIGNATURE=$(sign_tx ADMIN)
-execute_and_record "${RECORD}" "${SIGNATURE}"
+RECORD=$(upgrade_record) \
+  && build_tx ADMIN upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
+  && SIGNATURE=$(sign_tx ADMIN) \
+  && execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids
 ```
 
-`upgrade_record` names the record after the next version. It refuses while `Published.toml` lacks the last upgrade, so that a rerun of this block before step 2 cannot upgrade twice. `load_ids` prints the new `CORE`; `ORIGINAL` does not change.
+`upgrade_record` names the record after the next version. It refuses while `Published.toml` lacks the last upgrade, and the block stops there, so that a rerun of this block before step 2 builds and signs no second upgrade. `load_ids` prints the new `CORE`; `ORIGINAL` does not change.
 
 ## 2. Record the publication
 
