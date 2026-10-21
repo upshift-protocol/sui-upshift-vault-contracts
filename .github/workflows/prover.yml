@@ -7,12 +7,14 @@ on:
       - specs/**
       - packages/upshift_vault/**
       - .github/workflows/prover.yml
+      - "!**/*.md"
   push:
     branches: [develop]
     paths:
       - specs/**
       - packages/upshift_vault/**
       - .github/workflows/prover.yml
+      - "!**/*.md"
 
 permissions:
   contents: read

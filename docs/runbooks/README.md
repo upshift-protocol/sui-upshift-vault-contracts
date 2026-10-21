@@ -2,13 +2,13 @@
 
 Procedures for the people who operate the Upshift vault contracts on Sui and sign with an MPC wallet. What each call does is in the [core package README](../../packages/upshift_vault/README.md); these pages give the order of the calls and what to check after each.
 
-| Runbook | Use it |
-|---|---|
-| [Initial publish](initial-publish.md) | Once per network: publish the core package and set up the protocol roles. |
-| [Create a vault](create-vault.md) | For each vault: publish its share currency, create the vault and configure it. |
-| [Upgrade](upgrade.md) | For each upgrade of the core package, and to retire earlier versions. |
-| [Routine operations](operations.md) | For each vault, as capital moves: send and return capital, report AUM, bring requests forward, finalize them and collect fees. |
-| [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong. |
+| Runbook                                   | Use it                                                                                                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| [Initial publish](initial-publish.md)     | Once per network: publish the core package and set up the protocol roles.                                                      |
+| [Create a vault](create-vault.md)         | For each vault: publish its share currency, create the vault and configure it.                                                 |
+| [Upgrade](upgrade.md)                     | For each upgrade of the core package, and to retire earlier versions.                                                          |
+| [Routine operations](operations.md)       | For each vault, as capital moves: send and return capital, report AUM, bring requests forward, finalize them and collect fees. |
+| [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong.                                                                              |
 
 [scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs these procedures on a local network and signs as an MPC wallet would. Run it after changing a runbook or the package. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 
@@ -16,22 +16,22 @@ Procedures for the people who operate the Upshift vault contracts on Sui and sig
 
 The commands read these variables. One MPC address may hold several roles.
 
-| Variable | Value |
-|---|---|
-| `NETWORK` | `mainnet` or `testnet`. |
-| `ADMIN` | MPC address with ProtocolAdminRole; it also holds the core package's UpgradeCap. |
-| `CREATOR` | MPC address with VaultCreatorRole. |
-| `OWNER` | MPC address that owns a vault. |
-| `OPERATOR` | MPC address with OperatorRole on a vault. |
-| `PAUSER` | Address with PauserRole on a vault, such as an alerting system. |
-| `CORE` | Latest core package ID. Call functions through it. |
-| `ORIGINAL` | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade. |
-| `REGISTRY` | The shared Registry. |
-| `UPGRADE_CAP` | The core package's UpgradeCap. |
-| `ASSET` | The deposit asset's coin type. |
-| `SYMBOL` | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`. |
-| `SHARE` | A vault's share type, `<share package ID>::share::SHARE`. |
-| `VAULT` | A shared Vault. |
+| Variable      | Value                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| `NETWORK`     | `mainnet` or `testnet`.                                                                            |
+| `ADMIN`       | MPC address with ProtocolAdminRole; it also holds the core package's UpgradeCap.                   |
+| `CREATOR`     | MPC address with VaultCreatorRole.                                                                 |
+| `OWNER`       | MPC address that owns a vault.                                                                     |
+| `OPERATOR`    | MPC address with OperatorRole on a vault.                                                          |
+| `PAUSER`      | Address with PauserRole on a vault, such as an alerting system.                                    |
+| `CORE`        | Latest core package ID. Call functions through it.                                                 |
+| `ORIGINAL`    | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade. |
+| `REGISTRY`    | The shared Registry.                                                                               |
+| `UPGRADE_CAP` | The core package's UpgradeCap.                                                                     |
+| `ASSET`       | The deposit asset's coin type.                                                                     |
+| `SYMBOL`      | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`.           |
+| `SHARE`       | A vault's share type, `<share package ID>::share::SHARE`.                                          |
+| `VAULT`       | A shared Vault.                                                                                    |
 
 The IDs come from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
 
@@ -62,15 +62,15 @@ deployments/<network>/
 
 Seven shell functions read and keep the records, and read the roles:
 
-| Function | Does |
-|---|---|
-| `published <record>` | Prints the package the transaction published. |
-| `created <type> <record>` | Prints the object it created whose type contains `<type>`. |
-| `emitted <type> <field> <record>` | Prints that field of the event whose type contains `<type>`. |
-| `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain. |
-| `run_and_record <record> <command>...` | Runs a client command that executes a transaction and keeps its output in the record. |
-| `execute_and_record <record> <signature>` | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing-with-the-mpc-wallet)). |
-| `roles <object>` | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
+| Function                                    | Does                                                                                                                                                      |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `published <record>`                        | Prints the package the transaction published.                                                                                                             |
+| `created <type> <record>`                   | Prints the object it created whose type contains `<type>`.                                                                                                |
+| `emitted <type> <field> <record>`           | Prints that field of the event whose type contains `<type>`.                                                                                              |
+| `record_publication <package dir> <record>` | Rewrites the package's `Published.toml` from a publish or upgrade. `NETWORK` names the entry, and the active environment must be its chain.               |
+| `run_and_record <record> <command>...`      | Runs a client command that executes a transaction and keeps its output in the record.                                                                     |
+| `execute_and_record <record> <signature>`   | Executes the signed `tx.b64` through `run_and_record` ([signing](#signing-with-the-mpc-wallet)).                                                          |
+| `roles <object>`                            | Prints who holds each role on a Vault or the Registry now, one `<role> <address>` line each. A pending Owner nominee follows the Owner with its deadline. |
 
 The first three fail unless exactly one object or event matches. `run_and_record` stops before executing when the record is empty, when the active environment is not `NETWORK` (mainnet and testnet by their chain ID, any other by the environment's name), or when the record is under `deployments/` and already holds a successful transaction, such as one left from the previous step. A failed transaction is kept too, and the step's rerun replaces it. Define the functions once per session, in the repository root:
 
