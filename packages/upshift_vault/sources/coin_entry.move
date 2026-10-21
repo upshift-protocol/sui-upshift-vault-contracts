@@ -18,6 +18,9 @@ use fun redeem_checked as Vault.redeem_checked;
 use fun share_vault as Vault.share_vault;
 use fun vault::new_coin as Registry.new_coin_vault;
 
+#[error(code = 0)]
+const EPasVault: vector<u8> = b"Vault holds PAS shares; use pas_entry";
+
 /// Create a Coin vault; share the returned object in the same PTB.
 /// Pending: creation authority and activation prerequisites.
 public fun create_vault<Asset, Share: key>(
@@ -44,9 +47,10 @@ public fun create_vault<Asset, Share: key>(
 }
 
 /// Share a newly created Coin vault in the creation PTB.
-/// Aborts for a retired version, so later code decides what an unshared vault must satisfy.
+/// Aborts for a retired version or a PAS vault, so later code decides what an unshared vault must satisfy.
 public fun share_vault<Asset, Share>(vault: Vault<Asset, Share>, registry: &Registry) {
     registry.assert_valid_version();
+    assert!(!vault.is_pas(), EPasVault);
     vault.share();
 }
 
@@ -86,6 +90,7 @@ public fun deposit<Asset, Share>(
     payment: Coin<Asset>,
     ctx: &mut TxContext,
 ): Coin<Share> {
+    assert!(!vault.is_pas(), EPasVault);
     vault.deposit_checked(registry, payment, 0, ctx)
 }
 
@@ -97,6 +102,7 @@ public fun redeem<Asset, Share>(
     shares: Coin<Share>,
     ctx: &mut TxContext,
 ): Coin<Asset> {
+    assert!(!vault.is_pas(), EPasVault);
     vault.redeem_checked(registry, shares, 0, ctx)
 }
 
@@ -108,6 +114,7 @@ public fun deposit_checked<Asset, Share>(
     min_shares_out: u64,
     ctx: &mut TxContext,
 ): Coin<Share> {
+    assert!(!vault.is_pas(), EPasVault);
     // A Coin deposit is paid by the sender and returns its shares to the same PTB.
     vault
         .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
@@ -122,6 +129,7 @@ public fun redeem_checked<Asset, Share>(
     min_assets_out: u64,
     ctx: &mut TxContext,
 ): Coin<Asset> {
+    assert!(!vault.is_pas(), EPasVault);
     vault
         .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
         .into_coin(ctx)
@@ -139,6 +147,7 @@ public fun request_withdrawal<Asset, Share>(
     clock: &Clock,
     ctx: &TxContext,
 ): WithdrawalRequest<Share> {
+    assert!(!vault.is_pas(), EPasVault);
     vault.request_withdrawal(
         registry,
         shares.into_balance(),
@@ -158,5 +167,6 @@ public fun cancel_withdrawal<Asset, Share>(
     request: WithdrawalRequest<Share>,
     ctx: &mut TxContext,
 ): Coin<Share> {
+    assert!(!vault.is_pas(), EPasVault);
     vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
 }

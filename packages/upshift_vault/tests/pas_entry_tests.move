@@ -4,7 +4,7 @@ module upshift_vault::pas_entry_tests;
 use pas::{namespace::{Self, Namespace}, policy::{Self, Policy}, templates::{Self, Templates}};
 use std::{type_name, u64, unit_test::{assert_eq, destroy}};
 use sui::{
-    balance::Balance,
+    balance::{Self, Balance},
     clock::{Self, Clock},
     coin::{Self, TreasuryCap},
     coin_registry::{Self, Currency, MetadataCap},
@@ -18,7 +18,7 @@ use upshift_vault::{
     fees,
     pas_entry::{Self, ShareClawbackApproval, ShareTransferApproval, ShareUnlockApproval},
     registry::{Self, Registry},
-    roles::{ProtocolAdminRole, VaultCreatorRole},
+    roles::{OwnerRole, ProtocolAdminRole, VaultCreatorRole},
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
     versioning
@@ -347,5 +347,119 @@ fun share_vault_aborts_for_a_retired_version() {
     let (mut env, vault, policy) = setup_pas_vault(config());
     env.retire_current_version();
     pas_entry::share_vault(vault, policy, &env.registry);
+    env.teardown();
+}
+
+// === Coin entries reject PAS vaults ===
+
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_share_vault_rejects_a_pas_vault() {
+    let (env, vault, policy) = setup_pas_vault(config());
+    coin_entry::share_vault(vault, &env.registry);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_deposit_rejects_a_pas_vault() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let payment = coin::mint_for_testing<TEST_ASSET>(1_000, env.scenario.ctx());
+    let shares = coin_entry::deposit(&mut vault, &env.registry, payment, env.scenario.ctx());
+    destroy(shares);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_deposit_checked_rejects_a_pas_vault() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let payment = coin::mint_for_testing<TEST_ASSET>(1_000, env.scenario.ctx());
+    let shares = coin_entry::deposit_checked(
+        &mut vault,
+        &env.registry,
+        payment,
+        0,
+        env.scenario.ctx(),
+    );
+    destroy(shares);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_redeem_rejects_a_pas_vault() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let shares = coin::mint_for_testing<TEST_SHARE>(1_000, env.scenario.ctx());
+    let assets = coin_entry::redeem(&mut vault, &env.registry, shares, env.scenario.ctx());
+    destroy(assets);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_redeem_checked_rejects_a_pas_vault() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let shares = coin::mint_for_testing<TEST_SHARE>(1_000, env.scenario.ctx());
+    let assets = coin_entry::redeem_checked(
+        &mut vault,
+        &env.registry,
+        shares,
+        0,
+        env.scenario.ctx(),
+    );
+    destroy(assets);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+/// No queue is attached, yet EPasVault comes first.
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_request_withdrawal_rejects_a_pas_vault() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let shares = coin::mint_for_testing<TEST_SHARE>(1_000, env.scenario.ctx());
+    let request = coin_entry::request_withdrawal(
+        &mut vault,
+        &env.registry,
+        shares,
+        1,
+        ALICE,
+        option::none(),
+        &env.clock,
+        env.scenario.ctx(),
+    );
+    destroy(request);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+fun coin_cancel_withdrawal_rejects_a_pas_vault() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    let request = vault.request_withdrawal(
+        &env.registry,
+        balance::create_for_testing<TEST_SHARE>(1_000),
+        OWNER,
+        1,
+        OWNER,
+        option::none(),
+        &env.clock,
+    );
+    let shares = coin_entry::cancel_withdrawal(
+        &mut vault,
+        &env.registry,
+        request,
+        env.scenario.ctx(),
+    );
+    destroy(shares);
+    destroy(vault);
+    destroy(policy);
     env.teardown();
 }
