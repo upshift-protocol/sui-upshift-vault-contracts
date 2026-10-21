@@ -4,6 +4,7 @@ module upshift_vault::pas_entry;
 
 use pas::{
     account::Account,
+    clawback_funds::{Self, ClawbackFunds},
     namespace::Namespace,
     policy::{Self, Policy},
     request::Request,
@@ -288,6 +289,56 @@ public fun cancel_withdrawal<Asset, Share>(
     assert!(vault.is_listed(request.owner()), ENotListed);
     let shares = vault.cancel_withdrawal(registry, request, ctx.sender());
     owner_account.deposit_balance(shares);
+}
+
+/// Move shares clawed back from an account into the Owner's own account. Allocations stay as
+/// they are and the shares are not burned.
+public fun clawback<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    auth: &Auth<Share, OwnerRole>,
+    policy: &Policy<Balance<Share>>,
+    mut request: Request<ClawbackFunds<Balance<Share>>>,
+    to: &Account,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(to.owner() == auth.addr(), EWrongAccount);
+    let from = request.data().owner();
+    request.approve(ShareClawbackApproval<Share>());
+    let shares = clawback_funds::resolve(request, policy);
+    events::emit_shares_seized<Asset, Share>(
+        object::id(vault),
+        from,
+        auth.addr(),
+        shares.value(),
+        option::none(),
+    );
+    to.deposit_balance(shares);
+}
+
+/// Cancel a withdrawal request of any owner, expired or not and listed or not, and move its
+/// shares into the Owner's own account. Allocations stay as they are.
+public fun seize_request<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    auth: &Auth<Share, OwnerRole>,
+    request: WithdrawalRequest<Share>,
+    to: &Account,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(to.owner() == auth.addr(), EWrongAccount);
+    let (from, request_id) = (request.owner(), object::id(&request));
+    let shares = vault.close_seized_request(registry, request);
+    events::emit_shares_seized<Asset, Share>(
+        object::id(vault),
+        from,
+        auth.addr(),
+        shares.value(),
+        option::some(request_id),
+    );
+    to.deposit_balance(shares);
 }
 
 /// Approve a transfer of shares between two listed addresses; the wallet resolves the request.

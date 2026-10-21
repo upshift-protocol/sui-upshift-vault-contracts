@@ -1156,8 +1156,28 @@ public(package) fun cancel_withdrawal<Asset, Share>(
 ): Balance<Share> {
     registry.assert_valid_version();
     vault.assert_own_request(&request);
+    assert!(sender == request.owner(), ENotRequestOwner);
+    vault.close_request_with_event(request)
+}
+
+/// Consume the request of any owner and return its escrow, for the Owner's seizure.
+/// The caller authorizes it; the request may be expired.
+public(package) fun close_seized_request<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+): Balance<Share> {
+    registry.assert_valid_version();
+    vault.assert_own_request(&request);
+    vault.close_request_with_event(request)
+}
+
+/// Shared body of cancellation and seizure: close the counters and emit WithdrawalCancelled.
+fun close_request_with_event<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    request: WithdrawalRequest<Share>,
+): Balance<Share> {
     let (owner, request_id) = (request.owner(), object::id(&request));
-    assert!(sender == owner, ENotRequestOwner);
     let shares = request.destroy();
     vault.close_request(shares.value());
     events::emit_withdrawal_cancelled<Asset, Share>(
