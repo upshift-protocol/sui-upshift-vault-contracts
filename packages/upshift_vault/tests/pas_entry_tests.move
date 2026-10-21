@@ -6,6 +6,7 @@ use pas::{
     namespace::{Self, Namespace},
     policy::{Self, Policy},
     request::Request,
+    send_funds,
     templates::{Self, Templates},
     unlock_funds::UnlockFunds
 };
@@ -1065,5 +1066,142 @@ fun finalize_rejects_a_delisted_owner() {
     ts::return_shared(account);
     destroy(vault);
     destroy(policy);
+    env.teardown();
+}
+
+// === Transfers ===
+
+/// A new shared account of `owner`, taken again in the next transaction of the current sender.
+fun open_account(env: &mut Env, owner: address): Account {
+    account::create_and_share(&mut env.namespace, owner);
+    let sender = env.scenario.ctx().sender();
+    env.scenario.next_tx(sender);
+    env.scenario.take_shared_by_id<Account>(env.namespace.account_address(owner).to_id())
+}
+
+/// The sender sends `amount` shares from `from` to `to`, approved by the vault.
+fun send(
+    env: &mut Env,
+    vault: &Vault<TEST_ASSET, TEST_SHARE>,
+    policy: &Policy<Balance<TEST_SHARE>>,
+    from: &mut Account,
+    to: &Account,
+    amount: u64,
+) {
+    let auth = account::new_auth(env.scenario.ctx());
+    let mut request = from.send_balance<TEST_SHARE>(&auth, to, amount, env.scenario.ctx());
+    pas_entry::approve_transfer(vault, &env.registry, &mut request);
+    send_funds::resolve_balance(request, policy);
+}
+
+#[test]
+fun approve_transfer_moves_shares_between_listed_holders() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    let mut from = env.fund(&mut vault, ALICE, 1_000);
+    let to = env.open_account(BOB);
+    env.send(&vault, &policy, &mut from, &to, 300);
+    ts::return_shared(from);
+    ts::return_shared(to);
+    env.scenario.next_tx(BOB);
+    let mut to = env
+        .scenario
+        .take_shared_by_id<Account>(env.namespace.account_address(BOB).to_id());
+    let unlocked = env.unlock(&mut to, 300);
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    assert_eq!(assets.value(), 300);
+    assert_eq!(vault.total_supply(), 700);
+    let (_, alice) = pas_entry::allocation(&vault, ALICE);
+    let (_, bob) = pas_entry::allocation(&vault, BOB);
+    assert_eq!(alice, 1_000);
+    assert_eq!(bob, 0);
+    destroy(assets);
+    ts::return_shared(to);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun approve_transfer_rejects_an_unlisted_recipient() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut from = env.fund(&mut vault, ALICE, 1_000);
+    let to = env.open_account(BOB);
+    env.send(&vault, &policy, &mut from, &to, 300);
+    ts::return_shared(from);
+    ts::return_shared(to);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun approve_transfer_rejects_an_unlisted_sender() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    let mut from = env.fund(&mut vault, ALICE, 1_000);
+    let to = env.open_account(BOB);
+    env.allow(&mut vault, ALICE, 0);
+    env.send(&vault, &policy, &mut from, &to, 300);
+    ts::return_shared(from);
+    ts::return_shared(to);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun approve_transfer_runs_while_paused() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    let mut from = env.fund(&mut vault, ALICE, 1_000);
+    let to = env.open_account(BOB);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.pause(&env.registry, &auth);
+    env.scenario.next_tx(ALICE);
+    assert_eq!(vault.paused(), true);
+    env.send(&vault, &policy, &mut from, &to, 300);
+    ts::return_shared(from);
+    ts::return_shared(to);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun approve_transfer_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    let mut from = env.fund(&mut vault, ALICE, 1_000);
+    let to = env.open_account(BOB);
+    env.retire_current_version();
+    env.send(&vault, &policy, &mut from, &to, 300);
+    ts::return_shared(from);
+    ts::return_shared(to);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun approve_transfer_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let vault = env.create_coin_vault(treasury, metadata);
+    env.scenario.next_tx(ALICE);
+    let mut from = env.open_account(ALICE);
+    let to = env.open_account(BOB);
+    let auth = account::new_auth(env.scenario.ctx());
+    let mut request = from.send_balance<TEST_SHARE>(&auth, &to, 0, env.scenario.ctx());
+    pas_entry::approve_transfer(&vault, &env.registry, &mut request);
+    destroy(request);
+    ts::return_shared(from);
+    ts::return_shared(to);
+    destroy(vault);
     env.teardown();
 }

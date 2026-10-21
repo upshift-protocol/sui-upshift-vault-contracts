@@ -7,6 +7,7 @@ use pas::{
     namespace::Namespace,
     policy::{Self, Policy},
     request::Request,
+    send_funds::SendFunds,
     templates::{PAS, Templates},
     unlock_funds::{Self, UnlockFunds}
 };
@@ -287,6 +288,21 @@ public fun cancel_withdrawal<Asset, Share>(
     assert!(vault.is_listed(request.owner()), ENotListed);
     let shares = vault.cancel_withdrawal(registry, request, ctx.sender());
     owner_account.deposit_balance(shares);
+}
+
+/// Approve a transfer of shares between two listed addresses; the wallet resolves the request.
+/// Allocations stay as they are, and transfers run while the vault is paused.
+/// Aborts when the sender or the recipient is not listed.
+public fun approve_transfer<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    registry: &Registry,
+    request: &mut Request<SendFunds<Balance<Share>>>,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(vault.is_listed(request.data().sender()), ENotListed);
+    assert!(vault.is_listed(request.data().recipient()), ENotListed);
+    request.approve(ShareTransferApproval<Share>());
 }
 
 /// Whether the vault was created with a PAS policy.
