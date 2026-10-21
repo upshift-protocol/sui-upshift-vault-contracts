@@ -1,7 +1,12 @@
 #[test_only]
 module upshift_vault::pas_entry_tests;
 
-use pas::{namespace::{Self, Namespace}, policy::{Self, Policy}, templates::{Self, Templates}};
+use pas::{
+    account::{Self, Account},
+    namespace::{Self, Namespace},
+    policy::{Self, Policy},
+    templates::{Self, Templates}
+};
 use std::{type_name, u64, unit_test::{assert_eq, destroy}};
 use sui::{
     balance::{Self, Balance},
@@ -14,9 +19,10 @@ use sui::{
 };
 use upshift_vault::{
     coin_entry,
-    events::{Self, PasVaultCreated, VaultCreated},
+    events::{Self, AllocationUpdated, Deposited, DepositedSet, PasVaultCreated, VaultCreated},
     fees,
     pas_entry::{Self, ShareClawbackApproval, ShareTransferApproval, ShareUnlockApproval},
+    pas_state,
     registry::{Self, Registry},
     roles::{OwnerRole, ProtocolAdminRole, VaultCreatorRole},
     vault::{Self, Vault},
@@ -28,6 +34,7 @@ const ADMIN: address = @0xA;
 const OWNER: address = @0xB;
 const OPERATOR: address = @0xC;
 const ALICE: address = @0xD;
+const BOB: address = @0xE;
 
 const DECIMALS: u8 = 6;
 const MS_PER_DAY: u64 = 86_400_000;
@@ -461,5 +468,216 @@ fun coin_cancel_withdrawal_rejects_a_pas_vault() {
     destroy(shares);
     destroy(vault);
     destroy(policy);
+    env.teardown();
+}
+
+// === List settings and deposit ===
+
+/// The Owner sets the address's allocation; the next sender is ALICE.
+fun allow(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>, addr: address, bps: u64) {
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_allowed(vault, &env.registry, &auth, addr, bps);
+    env.scenario.next_tx(ALICE);
+}
+
+/// The current sender pays `amount` assets into the receiver's account.
+fun pas_deposit(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    receiver: &Account,
+    amount: u64,
+) {
+    let payment = coin::mint_for_testing<TEST_ASSET>(amount, env.scenario.ctx());
+    pas_entry::deposit(vault, &env.registry, payment, receiver, 0, env.scenario.ctx());
+}
+
+/// A PAS vault with the given deposit cap.
+fun setup_capped(
+    deposit_cap: u64,
+): (Env, Vault<TEST_ASSET, TEST_SHARE>, Policy<Balance<TEST_SHARE>>) {
+    let mut config = config();
+    config.deposit_cap = deposit_cap;
+    setup_pas_vault(config)
+}
+
+#[test]
+fun set_allowed_lists_and_emits() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_allowed(&mut vault, &env.registry, &auth, ALICE, 5_000);
+    assert_eq!(pas_entry::is_listed(&vault, ALICE), true);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 5_000);
+    assert_eq!(deposited, 0);
+    assert_eq!(
+        event::events_by_type<AllocationUpdated<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::allocation_updated_for_testing(object::id(&vault), ALICE, 5_000)],
+    );
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun set_allowed_to_zero_keeps_deposited() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.pas_deposit(&mut vault, &account, 100);
+    env.allow(&mut vault, ALICE, 0);
+    assert_eq!(pas_entry::is_listed(&vault, ALICE), false);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 0);
+    assert_eq!(deposited, 100);
+    env.allow(&mut vault, ALICE, 5_000);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 5_000);
+    assert_eq!(deposited, 100);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_state::EInvalidBps)]
+fun set_allowed_above_full_aborts() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_001);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun set_deposited_overwrites_and_emits() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 5_000);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 42);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 5_000);
+    assert_eq!(deposited, 42);
+    assert_eq!(
+        event::events_by_type<DepositedSet<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::deposited_set_for_testing(object::id(&vault), ALICE, 42)],
+    );
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENoAllocation)]
+fun set_deposited_unknown_address_aborts() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 42);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun deposit_counts_against_the_receiver() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.pas_deposit(&mut vault, &account, 1_000);
+    assert_eq!(vault.total_supply(), 1_000);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 10_000);
+    assert_eq!(deposited, 1_000);
+    let deposits = event::events_by_type<Deposited<TEST_ASSET, TEST_SHARE>>();
+    assert_eq!(deposits.length(), 1);
+    assert_eq!(
+        deposits[0],
+        events::deposited_for_testing(object::id(&vault), ALICE, ALICE, 1_000, 1_000, 1_000, 1_000),
+    );
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun deposit_counts_the_receiver_not_the_payer() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.scenario.next_tx(BOB);
+    env.pas_deposit(&mut vault, &account, 1_000);
+    let (_, alice) = pas_entry::allocation(&vault, ALICE);
+    let (_, bob) = pas_entry::allocation(&vault, BOB);
+    assert_eq!(alice, 1_000);
+    assert_eq!(bob, 0);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun deposit_rejects_an_unlisted_payer() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.scenario.next_tx(BOB);
+    env.pas_deposit(&mut vault, &account, 1_000);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun deposit_rejects_an_unlisted_receiver() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let account = account::create(&mut env.namespace, BOB);
+    env.pas_deposit(&mut vault, &account, 1_000);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_state::EAboveAllocation)]
+fun deposit_above_allocation_aborts() {
+    let (mut env, mut vault, policy) = setup_capped(1_000_000);
+    env.allow(&mut vault, ALICE, 5_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.pas_deposit(&mut vault, &account, 500_001);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun deposit_at_the_allocation_is_accepted() {
+    let (mut env, mut vault, policy) = setup_capped(1_000_000);
+    env.allow(&mut vault, ALICE, 5_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.pas_deposit(&mut vault, &account, 500_000);
+    let (_, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(deposited, 500_000);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun deposit_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let mut vault = env.create_coin_vault(treasury, metadata);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.pas_deposit(&mut vault, &account, 1_000);
+    destroy(account);
+    destroy(vault);
     env.teardown();
 }

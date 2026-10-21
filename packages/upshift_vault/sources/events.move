@@ -185,6 +185,20 @@ public struct PasVaultCreated<phantom Asset, phantom Share> has copy, drop {
     policy_id: ID,
 }
 
+/// Emitted when the Owner sets an address's allocation in basis points of the deposit cap.
+public struct AllocationUpdated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    addr: address,
+    bps: u64,
+}
+
+/// Emitted when the Owner overwrites the assets counted as deposited by an address.
+public struct DepositedSet<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    addr: address,
+    deposited: u64,
+}
+
 public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     owner: address,
@@ -528,6 +542,14 @@ public(package) fun emit_pas_vault_created<Asset, Share>(vault_id: ID, policy_id
     event::emit(PasVaultCreated<Asset, Share> { vault_id, policy_id });
 }
 
+public(package) fun emit_allocation_updated<Asset, Share>(vault_id: ID, addr: address, bps: u64) {
+    event::emit(AllocationUpdated<Asset, Share> { vault_id, addr, bps });
+}
+
+public(package) fun emit_deposited_set<Asset, Share>(vault_id: ID, addr: address, deposited: u64) {
+    event::emit(DepositedSet<Asset, Share> { vault_id, addr, deposited });
+}
+
 public(package) fun emit_change_scheduled<Asset, Share>(
     vault_id: ID,
     action: String,
@@ -634,6 +656,24 @@ public fun pas_vault_created_for_testing<Asset, Share>(
     policy_id: ID,
 ): PasVaultCreated<Asset, Share> {
     PasVaultCreated { vault_id, policy_id }
+}
+
+#[test_only]
+public fun allocation_updated_for_testing<Asset, Share>(
+    vault_id: ID,
+    addr: address,
+    bps: u64,
+): AllocationUpdated<Asset, Share> {
+    AllocationUpdated { vault_id, addr, bps }
+}
+
+#[test_only]
+public fun deposited_set_for_testing<Asset, Share>(
+    vault_id: ID,
+    addr: address,
+    deposited: u64,
+): DepositedSet<Asset, Share> {
+    DepositedSet { vault_id, addr, deposited }
 }
 
 #[test_only]

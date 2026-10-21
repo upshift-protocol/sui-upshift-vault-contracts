@@ -1024,6 +1024,12 @@ public(package) fun deposit<Asset, Share>(
     assert!(shares >= min_shares_out, ESlippageExceeded);
     assert!(shares > 0, EZeroShares);
 
+    if (vault.is_pas()) {
+        // The receiver's allocation limits what it deposits, whoever pays.
+        let mut allocation = vault.allocation(receiver);
+        allocation.record_deposit(assets, vault.deposit_cap);
+        vault.set_allocation(receiver, allocation);
+    };
     vault.idle.join(payment);
     let minted = vault.borrow_treasury_cap_mut().mint_balance(shares);
     events::emit_deposited<Asset, Share>(

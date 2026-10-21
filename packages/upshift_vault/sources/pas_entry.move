@@ -2,20 +2,25 @@
 /// The shares of a PAS vault stay in PAS accounts, so their transfers need the approvals below.
 module upshift_vault::pas_entry;
 
-use pas::{namespace::Namespace, policy::{Self, Policy}, templates::{PAS, Templates}};
+use pas::{
+    account::Account,
+    namespace::Namespace,
+    policy::{Self, Policy},
+    templates::{PAS, Templates}
+};
 use ptb::ptb;
 use std::type_name;
 use sui::{
     balance::Balance,
     clock::Clock,
-    coin::TreasuryCap,
+    coin::{Coin, TreasuryCap},
     coin_registry::{Currency, MetadataCap}
 };
 use upshift_vault::{
     auth::Auth,
     events,
     registry::Registry,
-    roles::VaultCreatorRole,
+    roles::{OwnerRole, VaultCreatorRole},
     vault::{Self, Vault},
     vault_params::VaultParams
 };
@@ -32,6 +37,10 @@ const PAS_MIN_VERSION: u64 = 2;
 const EPasNotActive: vector<u8> = b"Earlier package versions must be retired before PAS vaults";
 #[error(code = 1)]
 const ENotPasVault: vector<u8> = b"Vault has no PAS policy";
+#[error(code = 2)]
+const ENotListed: vector<u8> = b"Address is not listed for this vault";
+#[error(code = 4)]
+const ENoAllocation: vector<u8> = b"Address has no allocation";
 
 /// Approval of a transfer of Share from a PAS account.
 public struct ShareTransferApproval<phantom Share>() has drop;
@@ -153,6 +162,66 @@ public fun create_vault_and_share<Asset, Share: key>(
     let (vault_id, policy_id) = (object::id(&vault), object::id(&policy));
     share_vault(vault, policy, registry);
     (vault_id, policy_id)
+}
+
+/// Set the address's allocation to `bps` basis points of the deposit cap; zero removes it from
+/// the list but keeps the assets it has deposited. Aborts above 10,000 basis points.
+public fun set_allowed<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+    addr: address,
+    bps: u64,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    // An address without an entry starts from a zero allocation.
+    let mut allocation = vault.allocation(addr);
+    allocation.set_bps(bps);
+    vault.set_allocation(addr, allocation);
+    events::emit_allocation_updated<Asset, Share>(object::id(vault), addr, bps);
+}
+
+/// Overwrite the assets counted as deposited by an address that has an allocation.
+public fun set_deposited<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+    addr: address,
+    deposited: u64,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(vault.has_allocation(addr), ENoAllocation);
+    let mut allocation = vault.allocation(addr);
+    allocation.set_deposited(deposited);
+    vault.set_allocation(addr, allocation);
+    events::emit_deposited_set<Asset, Share>(object::id(vault), addr, deposited);
+}
+
+/// Deposit assets paid by the sender into the receiver's PAS account; the shares stay there.
+/// Both the sender and the receiver must be listed. The deposit counts against the receiver's
+/// allocation. Aborts below min_shares_out.
+public fun deposit<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    receiver: &Account,
+    min_shares_out: u64,
+    ctx: &TxContext,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(vault.is_listed(ctx.sender()), ENotListed);
+    assert!(vault.is_listed(receiver.owner()), ENotListed);
+    let shares = vault.deposit(
+        registry,
+        payment.into_balance(),
+        ctx.sender(),
+        receiver.owner(),
+        min_shares_out,
+    );
+    receiver.deposit_balance(shares);
 }
 
 /// Whether the vault was created with a PAS policy.
