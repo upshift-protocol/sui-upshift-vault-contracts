@@ -16,8 +16,10 @@
 //   Price and fees: a vault's share price is read with the Registry; the math behind it and the
 //     fee math stay inside.
 //   Withdrawal request: another package cannot take out its escrow or put it in an object.
+//   PAS: another package cannot forge an approval witness or reach the PAS state, but can call
+//     approve_transfer and read an allocation.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT, runCommand } from "./lib/sui_localnet.mjs";
@@ -30,12 +32,18 @@ const REJECTED = {
   "no copy": "EC05001", // ability constraint not satisfied
   "no store": "EC05001",
   "no key": "EC05001",
+  "private constructor": "EC04001", // a struct is packed only in its own module
 };
+// The same pas dependency as packages/upshift_vault/Move.toml, so a case can name PAS types.
+const PAS_DEPENDENCY = (await readFile(join(ROOT, "packages/upshift_vault/Move.toml"), "utf8"))
+  .split("\n").find((line) => line.startsWith("pas = ")) + "\n";
 const imports = `module auth_type_checks::checks;
 use upshift_vault::{
     auth::{Self, Auth},
     coin_entry,
     fees::{Self, FeeParams},
+    pas_entry,
+    pas_state,
     registry::{Self, Registry},
     roles::{Roles, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
@@ -133,6 +141,48 @@ public struct StoredParams has store { params: FeeParams }
 public struct Holder<phantom S> has key { id: UID, request: WithdrawalRequest<S> }
 `, "no store"],
   ],
+  PAS: [
+    ["pack ShareTransferApproval", `public fun forge<S>(): pas_entry::ShareTransferApproval<S> {
+    pas_entry::ShareTransferApproval()
+}
+`, "private constructor"],
+    ["pack ShareUnlockApproval", `public fun forge<S>(): pas_entry::ShareUnlockApproval<S> {
+    pas_entry::ShareUnlockApproval()
+}
+`, "private constructor"],
+    ["pack ShareClawbackApproval", `public fun forge<S>(): pas_entry::ShareClawbackApproval<S> {
+    pas_entry::ShareClawbackApproval()
+}
+`, "private constructor"],
+    ["vault::attach_policy_cap", `public fun attach<A, S>(vault: &mut Vault<A, S>, cap: pas::policy::PolicyCap<sui::balance::Balance<S>>) {
+    vault::attach_policy_cap(vault, cap)
+}
+`, "package-only"],
+    ["vault::set_allocation", `public fun set<A, S>(vault: &mut Vault<A, S>, allocation: pas_state::Allocation) {
+    vault::set_allocation(vault, @0xA, allocation)
+}
+`, "package-only"],
+    ["vault::close_seized_request", `public fun close<A, S>(vault: &mut Vault<A, S>, registry: &Registry, request: WithdrawalRequest<S>): sui::balance::Balance<S> {
+    vault::close_seized_request(vault, registry, request)
+}
+`, "package-only"],
+    ["pas_state::record_deposit", `public fun record(allocation: &mut pas_state::Allocation) {
+    pas_state::record_deposit(allocation, 1, 1)
+}
+`, "package-only"],
+    ["pas_entry::approve_transfer", `public fun approve<A, S>(
+    vault: &Vault<A, S>,
+    registry: &Registry,
+    request: &mut pas::request::Request<pas::send_funds::SendFunds<sui::balance::Balance<S>>>,
+) {
+    pas_entry::approve_transfer(vault, registry, request)
+}
+`, null],
+    ["pas_entry::allocation", `public fun read<A, S>(vault: &Vault<A, S>): (u64, u64) {
+    pas_entry::allocation(vault, @0xA)
+}
+`, null],
+  ],
 };
 const width = Math.max(...Object.values(groups).flat().map(([tried]) => tried.length));
 
@@ -148,7 +198,8 @@ try {
       await writeFile(join(packagePath, "Move.toml"),
         '[package]\nname = "auth_type_checks"\nedition = "2024"\n'
         + '[dependencies]\nupshift_vault = { local = '
-        + JSON.stringify(join(ROOT, "packages/upshift_vault")) + " }\n",
+        + JSON.stringify(join(ROOT, "packages/upshift_vault")) + " }\n"
+        + PAS_DEPENDENCY,
       );
       await writeFile(join(packagePath, "sources/checks.move"), "#[allow(unused_use)]\n" + imports + body);
       const result = await runCommand([
