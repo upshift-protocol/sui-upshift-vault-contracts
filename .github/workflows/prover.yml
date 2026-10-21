@@ -31,6 +31,7 @@ jobs:
     env:
       PROVER_REV: 949d14419515038d341d440e9c01c0737adf2ff0
       SUI_FRAMEWORK_REV: a30b3efcfaa333241c1864581753128eedc5dbf1
+      PAS_REV: 3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be
       BOOGIE_REV: b104805d9070f99a0b494b7760f82a274926c171
       RUST_TOOLCHAIN: 1.99.0
       Z3_VERSION: 5.1.0
@@ -81,7 +82,7 @@ jobs:
         run: echo "$Z3_SHA256  $RUNNER_TEMP/z3.zip" | sha256sum --check
       - if: steps.cache.outputs.cache-hit != 'true'
         run: unzip -j "$RUNNER_TEMP/z3.zip" "z3-$Z3_VERSION-x64-glibc-2.39/bin/z3" -d ~/.sui-prover/z3
-      # The spec library and the Sui framework fork, cloned where and as the prover clones them.
+      # The spec library, the Sui framework fork and PAS (a dependency of the core), cloned where and as the prover clones them.
       # Finding them there, it uses them as they are; otherwise it clones their branch heads.
       - if: steps.cache.outputs.cache-hit != 'true'
         run: >-
@@ -95,6 +96,12 @@ jobs:
           ~/.move/https___github_com_asymptotic-code_sui_git_next
       - if: steps.cache.outputs.cache-hit != 'true'
         run: git -C ~/.move/https___github_com_asymptotic-code_sui_git_next checkout --detach "$SUI_FRAMEWORK_REV"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          git clone --filter=tree:0 https://github.com/MystenLabs/pas.git
+          ~/.move/https___github_com_MystenLabs_pas_git_3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git -C ~/.move/https___github_com_MystenLabs_pas_git_3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be checkout --detach "$PAS_REV"
       # Saved before verifying, so that a failing spec does not mean a cold build every run.
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

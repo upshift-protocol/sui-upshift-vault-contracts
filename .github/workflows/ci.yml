@@ -104,8 +104,10 @@ jobs:
       matrix:
         script: ${{ fromJSON(needs.list-scripts.outputs.scripts) }}
     steps:
+      # The upgrade rehearsal archives the commit of version 1.
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
