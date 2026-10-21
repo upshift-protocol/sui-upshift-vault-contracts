@@ -1,6 +1,20 @@
 #!/usr/bin/env node
-// Check scripts/published_toml.jq, which the runbooks use to rewrite Published.toml from a recorded
-// publish or upgrade, on transactions shaped as `sui client execute-signed-tx --json` prints them.
+// Check the runbooks' shell tooling without a network: scripts/published_toml.jq, which rewrites
+// Published.toml from a recorded publish or upgrade, and the functions that docs/runbooks/README.md
+// defines. The records are made up, shaped as `sui client execute-signed-tx --json` prints them,
+// and a stand-in `sui` on PATH answers the functions' calls.
+//   published_toml.jq: a first publish, a second network and upgrades change only that network's
+//     entry; a file in an older key order keeps its notes and other entries, and the entry is
+//     rewritten in the current key order; an immutable package has no upgrade-capability, and
+//     another environment takes its chain from Move.toml; a failed or non-publishing record, a
+//     wrong network, chain, version, client or UpgradeCap is refused.
+//   Shell functions, in bash and in zsh when installed: published, created and emitted read one ID
+//     or fail; roles lists the Owner, its nominee, then the other holders, and fails past 50
+//     holders, for an object without roles or one it cannot read; record_publication writes
+//     Published.toml and leaves it as it was on a refusal; execute_and_record keeps each record and
+//     never overwrites a successful one; run_and_record executes nothing when NETWORK is not the
+//     client's, and keeps a transaction the client executes itself the same way.
+//   Pasting the block into an interactive zsh defines the functions without errors.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -117,15 +131,16 @@ function refused(record, options, message) {
   assert.match(stderr, message);
 }
 
+console.log(
+  "check_published_toml: published_toml.jq and the runbooks' shell functions, with a stand-in sui.",
+);
+console.log("\npublished_toml.jq");
 const first = accepted(publish);
 assert.equal(first, `${HEADER}\n${entry({ at: CORE, version: 1 })}\n`);
 const both = accepted(publish, { network: "mainnet", chain: MAINNET, current: first });
 assert.equal(
   both,
   `${first}\n${entry({ network: "mainnet", chain: MAINNET, at: CORE, version: 1 })}\n`,
-);
-console.log(
-  "PASS first publication: an entry with the UpgradeCap, then a second network's entry after it",
 );
 
 const upgraded = accepted(upgrade(UPGRADED, 2), { current: both, sui: "sui 1.82.1-0a1b2c3d" });
@@ -143,9 +158,7 @@ assert.equal(
 );
 const again = accepted(upgrade(LATEST, 3), { current: upgraded });
 assert(again.includes(entry({ at: LATEST, version: 3 })), again);
-console.log(
-  "PASS upgrade: only this network's entry changes; the original ID and the UpgradeCap stay",
-);
+console.log("  PASS  publish, second network, upgrade: only that network's entry changes");
 
 // A file with notes and the older key order, as some clients wrote it.
 const annotated =
@@ -158,7 +171,7 @@ assert(
   kept.includes(`# Testnet note\n${entry({ at: UPGRADED, version: 2 })}\n\n# Mainnet note\n`),
   kept,
 );
-console.log("PASS upgrade: notes, other entries and an older key order are kept");
+console.log("  PASS  an older file: notes and other entries kept, the entry rewritten");
 
 const share = accepted(
   transaction(published(SHARE, 1), {
@@ -179,9 +192,7 @@ assert.equal(
     cap: null,
   })}\n`,
 );
-console.log(
-  "PASS immutable package: no upgrade-capability; another environment takes its own chain",
-);
+console.log("  PASS  immutable package: no upgrade-capability");
 
 refused({ ...publish, effects: { status: { status: "failure" } } }, {}, /did not succeed/);
 refused(transaction(), {}, /published 0 packages/);
@@ -219,7 +230,7 @@ refused(
 refused(publish, { network: "localnet", chain: "0f1e2d3d" }, /chain 0f1e2d3d, not localnet/);
 refused(publish, { sui: "sui" }, /no version in "sui"/);
 console.log(
-  "PASS refusals: a failed or non-publishing transaction, a wrong network, chain, version, client or UpgradeCap",
+  "  PASS  bad records refused: failed, wrong network, chain, version, client or UpgradeCap",
 );
 
 // Stands in for the client: the chain, environment and version that the functions ask for, and
@@ -296,6 +307,7 @@ const functions = await runbookFunctions();
 for (const shell of ["bash", "zsh"].filter(
   (name) => spawnSync(name, ["-c", "true"]).status === 0,
 )) {
+  console.log(`\nShell functions in ${shell}`);
   const directory = mkdtempSync(join(tmpdir(), "upshift-published-"));
   try {
     const bin = join(directory, "bin");
@@ -366,6 +378,7 @@ for (const shell of ["bash", "zsh"].filter(
       assert.notEqual(failed.status, 0, read);
       assert.match(failed.stderr, message);
     }
+    console.log("  PASS  published, created, emitted: one ID from a record, or an error");
 
     // roles prints the Owner, its pending nominee, then the other holders in order.
     const deadline = new Date(Math.floor(NOMINATED_UNTIL / 1000) * 1000)
@@ -394,6 +407,7 @@ for (const shell of ["bash", "zsh"].filter(
     rmSync(reads);
     assert.equal(run(`roles ${id("0")}`).stdout, "");
     assert.equal(readFileSync(reads, "utf8"), "object\n");
+    console.log("  PASS  roles: the Owner, its nominee, then the other holders, or an error");
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
@@ -407,6 +421,9 @@ for (const shell of ["bash", "zsh"].filter(
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /version 1 does not follow version 2/);
     assert.equal(readFileSync(toml, "utf8"), current);
+    console.log(
+      "  PASS  record_publication: writes Published.toml; a refused record changes nothing",
+    );
 
     // execute_and_record runs where tx.b64 is, as the signing steps do.
     const calls = join(directory, "calls");
@@ -445,6 +462,7 @@ for (const shell of ["bash", "zsh"].filter(
     assert.equal(execute(scratch).stdout.trim(), "true");
     assert.equal(execute(scratch).stdout.trim(), "true");
     assert.equal(executions(), 5);
+    console.log("  PASS  execute_and_record: keeps each record; never overwrites a successful one");
     // A NETWORK that is not the client's stops before the transaction executes: mainnet and testnet
     // by their chain, any other by the active environment's name.
     for (const [network, message] of [
@@ -473,22 +491,24 @@ for (const shell of ["bash", "zsh"].filter(
     );
     assert.deepEqual(JSON.parse(readFileSync(handover, "utf8")), publish);
     assert.equal(executions(), 7);
+    console.log(
+      "  PASS  run_and_record: another network executes nothing; a direct execution is kept once",
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-  console.log(
-    `PASS ${shell}: the runbooks' functions read and keep records and read the roles; a refused record leaves its file as it was, and another network executes nothing`,
-  );
 }
 
 // Pasted into an interactive zsh, where `#` starts no comment by default, the block defines the
-// functions without errors.
+// functions without errors. Run from a terminal, the line editor would read the terminal instead
+// of this input, so +Z turns it off; +o promptsp keeps the prompt's padding off the terminal too.
 if (spawnSync("zsh", ["-c", "true"]).status === 0) {
-  const pasted = spawnSync("zsh", ["-f", "-i"], {
+  console.log("\nPasting into an interactive zsh");
+  const pasted = spawnSync("zsh", ["-f", "-i", "+Z", "+o", "promptsp"], {
     input: `${functions}\nwhence -w published created emitted record_publication run_and_record execute_and_record roles\nexit\n`,
     encoding: "utf8",
   });
   assert.doesNotMatch(pasted.stderr, /command not found|parse error/, pasted.stderr);
   assert.equal(pasted.stdout.match(/: function/g)?.length, 7, pasted.stdout);
-  console.log("PASS zsh: the functions paste into an interactive shell without errors");
+  console.log("  PASS  the functions paste without errors");
 }

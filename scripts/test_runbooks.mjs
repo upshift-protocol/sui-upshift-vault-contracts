@@ -1,7 +1,23 @@
 #!/usr/bin/env node
-// Follow the runbooks in docs/runbooks on an isolated local Sui network. Each step a runbook gives
-// to an MPC wallet is serialized by the client, signed by a key the client does not hold and then
-// executed, so the commands are the ones an operator runs against Testnet or Mainnet.
+// Follow the runbooks in docs/runbooks on a temporary local Sui network with its own keys; the
+// user's wallet and the public networks are never used. Each step a runbook gives to an MPC wallet
+// is serialized by the client, signed by a key the client does not hold and then executed, so the
+// commands are the ones an operator runs against Testnet or Mainnet.
+//   initial-publish.md: the MPC publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap;
+//     the records give the IDs and Published.toml; in the fallback, a deployer key hands the
+//     Registry and the UpgradeCap to the MPC in one transaction, and record_publication leaves the
+//     Published.toml that the client wrote itself; a rerun or another network publishes nothing.
+//   create-vault.md: an immutable share package and its currency, a vault created by the MPC and
+//     set up by the Owner; then creation and setup in one transaction, where the share's metadata
+//     still changes.
+//   operations.md: capital out and back, gains reported and performance fees charged, a request
+//     brought forward and finalized by an address with no role, fees collected; the events add up
+//     to the vault's ledger.
+//   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
+//     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
+//   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; the
+//     Owner hands the vault to a new MPC, after which the old Owner's Auth aborts; serializing does
+//     not simulate, which is why the runbooks dry-run first.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -260,6 +276,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     );
 
   // === initial-publish.md ===
+  console.log("\ninitial-publish.md");
   const corePath = join(temporary, "core");
   await packageCopy(join(ROOT, "packages/upshift_vault"), corePath, chainId);
   const dryRun = await admin.dryRun("publish", corePath);
@@ -307,9 +324,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   ]);
   // An object that does not exist fails instead of listing no one.
   await assert.rejects(read.roles(`0x${"e".repeat(64)}`));
-  console.log(
-    "PASS initial-publish: the MPC publishes, holds ProtocolAdmin, VaultCreator and the UpgradeCap; the records give the IDs and Published.toml",
-  );
+  console.log("  PASS  the MPC publishes and holds ProtocolAdmin, VaultCreator and the UpgradeCap");
+  console.log("  PASS  the records give the IDs and Published.toml; verify-source succeeds");
 
   // The fallback for a wallet that cannot sign a publish: a deployer key publishes and hands
   // everything over in one transaction.
@@ -376,11 +392,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--gas-budget",
     GAS_BUDGET,
   );
-  console.log(
-    "PASS initial-publish fallback: a deployer key hands the Registry and the UpgradeCap over at once; the client's Published.toml stays; a rerun or another network publishes nothing",
-  );
+  console.log("  PASS  fallback: a deployer key hands everything to the MPC in one transaction");
+  console.log("  PASS  fallback: a rerun or another network publishes nothing");
 
   // === create-vault.md ===
+  console.log("\ncreate-vault.md");
   // The deposit asset: another currency from the template, minted to the user.
   const assetPath = join(temporary, "asset");
   await copyPackage(join(ROOT, "packages/upshift_share_template"), assetPath);
@@ -592,6 +608,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const [{ vault_id: createdId, owner: vaultOwner }] = emitted(vaultCreated, core, "VaultCreated");
   assert.equal(vaultId, createdId);
   assert.equal(vaultOwner, owner.address);
+  console.log("  PASS  the share package is immutable; the MPC creates the vault");
 
   // The Owner sets the vault up in one transaction.
   const ownerAuth = (pkg) => [
@@ -629,9 +646,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     ["OwnerRole", owner.address],
     ["OperatorRole", operator.address],
   ]);
-  console.log(
-    "PASS create-vault: immutable share package, currency and vault created by the MPC, set up by the Owner",
-  );
+  console.log("  PASS  the Owner sets the vault up in one transaction");
 
   // When CREATOR is also OWNER, steps 4 and 5 are one transaction: the vault is shared after the
   // Owner's calls. The share package is immutable, yet its name, description and icon change.
@@ -694,11 +709,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(renamed.name, "Upshift Vault 2 Share");
   assert.equal(renamed.icon_url, "https://example.com/v2.png");
   assert.equal(renamed.symbol, "UPV2");
-  console.log(
-    "PASS create-vault: steps 4 and 5 in one transaction; the immutable share's metadata changes",
-  );
+  console.log("  PASS  steps 4 and 5 in one transaction; the share's metadata still changes");
 
   // === operations.md ===
+  console.log("\noperations.md");
   // The routine on the vault created in one transaction, which has a queue and a performance fee.
   // Every transaction that changes its ledger is kept, so that its events can be added up as an
   // indexer would.
@@ -848,6 +862,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     ),
   );
   assert.equal(emitted(returned, core, "OperatorDeposited")[0].deployed_aum, "0");
+  console.log("  PASS  capital out and back, gains reported, performance fees charged");
 
   // An address with no role finalizes; the payout is the shares' value after the gains and fees.
   const finalized = await kept(client(...finalize));
@@ -896,6 +911,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     emitted(fees, core, "FeesCollected").map(({ paid, remaining }) => [paid, remaining]),
     [[String(BigInt(managementFee) + BigInt(redemptionFee)), "0"]],
   );
+  console.log("  PASS  a request brought forward, then finalized by anyone; fees collected");
 
   // The events add up to the vault's ledger, and the share balance changes to the shares held.
   const ledger = foldLedger(changes, core, routine.id);
@@ -913,9 +929,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     .filter((change) => change.coinType === routine.share)
     .reduce((sum, change) => sum + BigInt(change.amount), 0n);
   assert.equal(shares, ledger.supply - ledger.pending);
-  console.log(
-    "PASS operations: capital out, gains reported and charged, a request brought forward and finalized after the capital returned, fees collected; the events add up to the ledger",
-  );
+  console.log("  PASS  the events add up to the vault's ledger");
 
   const deposit = (pkg, payment) => [
     "ptb",
@@ -954,6 +968,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
 
   // === upgrade.md ===
+  console.log("\nupgrade.md");
   // The upgrade does what the PAS release will: it adds a dependency, a module and a dynamic
   // field on a vault that already exists, and raises the compatibility marker.
   const dependencyPath = join(temporary, "dependency");
@@ -1028,6 +1043,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
   await verifySource(corePath);
+  console.log("  PASS  the MPC upgrades; Published.toml records version 2");
 
   // Until retirement both versions run. The earlier one keeps its own marker, so it retires nothing.
   await client(...deposit(core, await mint(DEPOSIT)));
@@ -1065,6 +1081,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     /already holds a successful transaction/,
   );
   assert.deepEqual(JSON.parse(await readFile(retireRecord, "utf8")), retired);
+  console.log("  PASS  a rerun of the retirement keeps the record of the raise");
   assert.deepEqual(emitted(await retire(latest), core, "MinVersionRaised"), []);
   assert.equal((await client("object", upgradeCap.objectId)).content.version, "2");
   const old = await admin.dryRun(
@@ -1092,11 +1109,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     fields.some((field) => field.name.name === `${latest}::extension::ExtensionKey`),
     JSON.stringify(fields.map((field) => field.name)),
   );
-  console.log(
-    "PASS upgrade: a new module, dependency and dynamic field on an existing vault; retirement stops the old version",
-  );
+  console.log("  PASS  retirement stops the earlier package; the new module works on an old vault");
 
   // === incident-response.md ===
+  console.log("\nincident-response.md");
   // A compromised Operator under-reports deployed AUM; the Owner pauses and revokes it.
   await operator.run(
     ...operatorCall(latest, "operator_update_aum", String((DEPLOYED * 96n) / 100n), CLOCK),
@@ -1148,9 +1164,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(recovered.aum_limits.increase_bps, AUM_INCREASE_BPS);
   assert.equal(recovered.aum_limits.cumulative_decrease_bps, "500");
   await client(...deposit(latest, blocked));
-  console.log(
-    "PASS incident-response: pause and revoke, then correct AUM and reopen in one transaction",
-  );
+  console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");
 
   // The Owner hands the vault to a new MPC address, which accepts within 24 hours.
   await owner.run(
@@ -1187,7 +1201,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "--serialize-unsigned-transaction",
   ]);
   assert.equal(unsigned.status, 0, unsigned.stdout + unsigned.stderr);
-  console.log("PASS incident-response: Owner handover to a new MPC address");
+  console.log("  PASS  the Owner hands the vault to a new MPC");
 }
 
+console.log(
+  "test_runbooks: the runbooks on a temporary local Sui network, signed as an MPC wallet signs.",
+);
 await withLocalNetwork("upshift-runbooks-", verifyRunbooks);
