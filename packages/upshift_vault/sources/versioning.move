@@ -18,7 +18,7 @@ public(package) fun new(): Versioning {
 /// Expand the package compatibility marker at the call site.
 /// Increment only when earlier code must stop running.
 public macro fun breaking_version(): u64 {
-    1
+    2
 }
 
 /// Return whether the supplied compatibility version is at or above the minimum.
