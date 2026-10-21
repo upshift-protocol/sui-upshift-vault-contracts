@@ -75,7 +75,7 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-- The assets that the address may deposit in all are at most `ceil(deposit_cap × bps / 10,000)`. At 10,000 bps, and when the deposit cap is 0, there is no per-address limit.
+- The assets that the address may deposit in all are at most `ceil(deposit_cap × bps / 10,000)`. At 10,000 bps there is no per-address limit. A deposit cap of 0 closes deposits, so the limit never applies then.
 - A deposit counts against its receiver, not its payer. A redemption lowers the holder's count by the gross assets.
 - Bps 0 removes the address from the list but keeps the amount it has used; listing it again restores that amount.
 - A new vault's list is empty, which blocks every user flow. List the first addresses right after creation, one `set_allowed` call each in the same transaction.

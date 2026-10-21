@@ -152,7 +152,7 @@ With an account already, set `OWNER_ACCOUNT` to its object ID instead.
 **From an account.** The clawback request is created from the holder's account and resolved by the vault in the same transaction:
 
 ```sh
-HOLDER_ACCOUNT=0x...              # the PAS Account object of the holder
+HOLDER_ACCOUNT=0x...              # the PAS Account object of the holder, see below
 SHARES=1000000                    # share base units to take
 build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
@@ -166,10 +166,12 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
+To find the holder's Account ID, open the holder's deposit transaction in an explorer and take the shared `Account` among its input objects, or search for the `Account` object whose owner is the holder.
+
 **From a pending request**, expired or not, whether its owner is listed or not:
 
 ```sh
-REQUEST=0x...                     # the WithdrawalRequest object
+REQUEST=0x...                     # the shared WithdrawalRequest object of the request to seize
 build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \

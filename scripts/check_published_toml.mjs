@@ -191,7 +191,7 @@ const allocated = (addr, bps, deposited) => ({
   name: { name: `${CORE}::pas_state::AllocationKey` },
   fieldObject: { json: { name: { pos0: addr }, value: { bps, deposited } } },
 });
-const VAULT_TYPE =`${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
+const VAULT_TYPE = `${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
 const withRoles = (objectId, owner, pendingOwner, bag) => ({
   objectId, objType: VAULT_TYPE,
   content: { roles: { members: { id: bag, size: "2" }, owner, pending_owner: pendingOwner } },

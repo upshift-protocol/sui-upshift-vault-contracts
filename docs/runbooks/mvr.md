@@ -13,7 +13,7 @@ MVR follows later upgrades through the UpgradeCap, so no step is needed per upgr
 
 ## Before you start
 
-- [ ] The core package is published on the network ([initial publish](initial-publish.md)), and its records are in `deployments/<network>/core`.
+- [ ] The core package is published on the network you run the step on ([initial publish](initial-publish.md)), and its records are in `deployments/<network>/core`. Steps 2 and 4 on mainnet need only the testnet records and may run before the mainnet publish (see Order).
 - [ ] `ADMIN` holds the UpgradeCap and SUI for gas. `NAME_OWNER` holds the `upshiftfinance.sui` NFT and SUI for gas. Keys are in the client's keystore, or the wallets can sign ([signing](README.md#signing)).
 - [ ] The Sui CLI is 1.81.1 or later. It resolves `@mvr/...` call targets on mainnet and testnet.
 
@@ -90,8 +90,8 @@ build_tx ADMIN ptb \
   --move-call 0x2::object::id_from_address "@${TESTNET_INFO}" --assign info_id \
   --move-call '0x1::option::some<0x2::object::ID>' info_id --assign some_info \
   --move-call '0x1::option::some<address>' "@${TESTNET_PACKAGE}" --assign some_package \
-  --move-call '0x1::option::none<0x2::object::ID>' --assign no_git \
-  --move-call @mvr/core::app_info::new some_info some_package no_git --assign app_info \
+  --move-call '0x1::option::none<0x2::object::ID>' --assign no_upgrade_cap \
+  --move-call @mvr/core::app_info::new some_info some_package no_upgrade_cap --assign app_info \
   --move-call @mvr/core::move_registry::set_network "@${MVR_REGISTRY}" "@${APP_CAP}" '"4c78adac"' app_info
 SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"

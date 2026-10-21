@@ -17,7 +17,7 @@ import {
 } from "./lib/sui_localnet.mjs";
 
 // The develop commit the Coin release is built from; replace it with the mainnet release's commit.
-const V1_COMMIT = "3669d53";
+const V1_COMMIT = "3669d53df3f3df38941685fb8e2bc002c2850f40";
 const GAS_BUDGET = "500000000";
 const CLOCK = "@0x6";
 const COIN_REGISTRY = "@0xC";
@@ -184,7 +184,11 @@ async function verifyUpgrade({ client, reject, temporary }) {
     .endsWith(`::pas_entry::ShareTransferApproval<${pasShare.type.slice(2)}>`));
   assert.equal(approval.length, 1, JSON.stringify(fields.map(({ fieldObject }) => fieldObject.json.name)));
   const templateCommand = Buffer.from(approval[0].fieldObject.json.value.pos1, "base64").toString("latin1");
-  for (const part of [PAS_PACKAGE_NAME, "pas_entry", "approve_transfer", vaultId.slice(2)]) {
+  const typeArguments = [asset.type, pasShare.type].map((type) => type.slice(2));
+  for (const part of [
+    PAS_PACKAGE_NAME, "pas_entry", "approve_transfer", vaultId.slice(2), registryId.slice(2),
+    ...typeArguments,
+  ]) {
     assert(templateCommand.includes(part), `template command has no ${part}`);
   }
   assert(fields.every(({ fieldObject }) => !/Unlock|Clawback/.test(fieldObject.json.name)));
