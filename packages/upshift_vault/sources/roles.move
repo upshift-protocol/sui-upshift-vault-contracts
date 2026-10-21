@@ -67,6 +67,8 @@ public struct VaultCreatorRole has drop {}
 public struct OwnerRole has drop {}
 /// Role for moving vault capital, reporting deployed AUM and expediting withdrawal requests.
 public struct OperatorRole has drop {}
+/// Role for pausing a vault, held by alerting systems; unpausing remains with the Owner.
+public struct PauserRole has drop {}
 
 /// Create role state with one vault Owner, or no Owner for protocol scope.
 public(package) fun new(owner: Option<address>, ctx: &mut TxContext): Roles {
@@ -159,6 +161,12 @@ public(package) fun accept_owner(roles: &mut Roles, sender: address, now_ms: u64
     assert!(now_ms <= nomination.expires_at_ms, ENominationExpired);
     roles.owner = option::some(sender);
     roles.pending_owner = option::none();
+}
+
+/// Whether Role may pause a vault: the Owner or a Pauser.
+public(package) fun can_pause<Role: drop>(): bool {
+    is_owner_role<Role>() ||
+        type_name::with_original_ids<Role>() == type_name::with_original_ids<PauserRole>()
 }
 
 fun is_owner_role<Role: drop>(): bool {

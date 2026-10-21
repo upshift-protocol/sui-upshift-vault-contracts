@@ -49,7 +49,7 @@ use upshift_vault::{
     },
     fees::{Self, Collector},
     registry::{Self, Registry},
-    roles::{Self, OperatorRole, OwnerRole, ProtocolAdminRole, VaultCreatorRole},
+    roles::{Self, OperatorRole, OwnerRole, PauserRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
     timelock,
     vault::{Self, Vault},
@@ -77,6 +77,8 @@ const OTHER_SUBACCOUNT: address = @0x12;
 /// Fee recipients.
 const COLLECTOR: address = @0x13;
 const OTHER_COLLECTOR: address = @0x14;
+/// Alerting system the Owner grants PauserRole.
+const PAUSER: address = @0x15;
 
 const DECIMALS: u8 = 6;
 /// Par price for a 6-decimal share.
@@ -359,6 +361,14 @@ fun redeem_checked(
 /// Issue Owner authorization, leaving OWNER as the sender.
 fun owner_auth(env: &mut Env, vault: &Vault<TEST_ASSET, TEST_SHARE>): Auth<TEST_SHARE, OwnerRole> {
     env.scenario.next_tx(OWNER);
+    vault.auth(&env.registry, env.scenario.ctx())
+}
+
+/// The Owner grants PAUSER the Pauser role; PAUSER is the next sender.
+fun pauser_auth(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>): Auth<TEST_SHARE, PauserRole> {
+    let auth = env.owner_auth(vault);
+    vault.grant_pauser(&env.registry, &auth, PAUSER);
+    env.scenario.next_tx(PAUSER);
     vault.auth(&env.registry, env.scenario.ctx())
 }
 
@@ -1816,6 +1826,104 @@ fun revoking_the_operator_role_through_a_retired_version_is_rejected() {
     abort
 }
 
+// === Pauser management ===
+
+#[test]
+fun owner_grants_the_pauser_role_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.grant_pauser(&env.registry, &auth, PAUSER);
+    assert!(vault.roles().has_role<PauserRole>(PAUSER));
+    assert!(!vault.roles().has_role<OperatorRole>(PAUSER));
+    assert_eq!(
+        event::events_by_type<RoleGranted>(),
+        vector[
+            events::role_granted_for_testing(
+                object::id(&vault),
+                type_name::with_original_ids<PauserRole>(),
+                PAUSER,
+            ),
+        ],
+    );
+
+    env.scenario.next_tx(OWNER);
+    vault.grant_pauser(&env.registry, &auth, PAUSER);
+    assert_eq!(event::events_by_type<RoleGranted>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = roles::EZeroAddress, location = roles)]
+fun zero_address_cannot_be_granted_the_pauser_role() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    vault.grant_pauser(&env.registry, &auth, @0x0);
+    abort
+}
+
+#[test]
+fun owner_revokes_the_pauser_role_with_one_event() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _pauser = env.pauser_auth(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.revoke_pauser(&env.registry, &auth, PAUSER);
+    assert!(!vault.roles().has_role<PauserRole>(PAUSER));
+    assert_eq!(
+        event::events_by_type<RoleRevoked>(),
+        vector[
+            events::role_revoked_for_testing(
+                object::id(&vault),
+                type_name::with_original_ids<PauserRole>(),
+                PAUSER,
+            ),
+        ],
+    );
+
+    env.scenario.next_tx(OWNER);
+    vault.revoke_pauser(&env.registry, &auth, PAUSER);
+    assert_eq!(event::events_by_type<RoleRevoked>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun revoked_pauser_cannot_get_authorization() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _pauser = env.pauser_auth(&mut vault);
+    let auth = env.owner_auth(&vault);
+    vault.revoke_pauser(&env.registry, &auth, PAUSER);
+    env.scenario.next_tx(PAUSER);
+    let _auth: Auth<TEST_SHARE, PauserRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun owner_cannot_get_pauser_authorization() {
+    let (mut env, vault) = setup_vault(config());
+    env.scenario.next_tx(OWNER);
+    let _auth: Auth<TEST_SHARE, PauserRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun granting_the_pauser_role_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.grant_pauser(&env.registry, &auth, PAUSER);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun revoking_the_pauser_role_through_a_retired_version_is_rejected() {
+    let (mut env, mut vault) = setup_vault(config());
+    let _pauser = env.pauser_auth(&mut vault);
+    let auth = env.owner_auth(&vault);
+    env.retire_current_version();
+    vault.revoke_pauser(&env.registry, &auth, PAUSER);
+    abort
+}
+
 // === Owner handover ===
 
 /// The Owner nominates `nominee` at the current test time; ALICE is the next sender.
@@ -2120,6 +2228,44 @@ fun repeated_pause_and_unpause_change_nothing_and_emit_nothing() {
     assert_eq!(event::events_by_type<Paused<TEST_ASSET, TEST_SHARE>>().length(), 0);
     destroy(vault);
     env.teardown();
+}
+
+#[test]
+fun pauser_pauses_with_one_event_and_the_owner_unpauses() {
+    let (mut env, mut vault) = setup_vault(config());
+    let pauser = env.pauser_auth(&mut vault);
+    vault.pause(&env.registry, &pauser);
+    assert!(vault.paused());
+    assert_eq!(event::events_by_type<Paused<TEST_ASSET, TEST_SHARE>>().length(), 1);
+
+    env.scenario.next_tx(PAUSER);
+    vault.pause(&env.registry, &pauser);
+    assert_eq!(event::events_by_type<Paused<TEST_ASSET, TEST_SHARE>>().length(), 0);
+
+    let owner = env.owner_auth(&vault);
+    vault.unpause(&env.registry, &owner);
+    assert!(!vault.paused());
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun pauser_cannot_get_owner_authorization_to_unpause() {
+    let (mut env, mut vault) = setup_vault(config());
+    let pauser = env.pauser_auth(&mut vault);
+    vault.pause(&env.registry, &pauser);
+    env.scenario.next_tx(PAUSER);
+    let _auth: Auth<TEST_SHARE, OwnerRole> = vault.auth(&env.registry, env.scenario.ctx());
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::ENotPauser, location = vault)]
+fun operator_cannot_pause() {
+    let (mut env, mut vault) = setup_vault(config());
+    env.scenario.next_tx(OPERATOR);
+    let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
+    vault.pause(&env.registry, &operator);
+    abort
 }
 
 #[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]

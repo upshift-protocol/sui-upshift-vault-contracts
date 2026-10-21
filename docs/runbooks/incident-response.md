@@ -1,12 +1,14 @@
 # Incident response
 
-The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner, and code is fixed by an upgrade. Variables and signing: [Runbooks](README.md).
+The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner or Pauser, and code is fixed by an upgrade. Variables and signing: [Runbooks](README.md).
 
 ## What each role can do
 
 | Who | Call | Effect |
 |---|---|---|
-| Owner | `pause` | Blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, Owner settings, capital movement and reports that do not raise AUM continue. |
+| Owner, Pauser | `pause` | Blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, Owner settings, capital movement and reports that do not raise AUM continue. |
+| Owner | `unpause` | Reopens the vault. A Pauser cannot. |
+| Owner | `grant_pauser`, `revoke_pauser` | Give or take PauserRole, for an alerting system that should only pause. |
 | Owner | `revoke_operator` | Takes OperatorRole away from the next transaction on. |
 | Owner | `deregister_subaccount` | Stops further capital to that address. Capital already there stays in deployed AUM. |
 | Owner | `set_aum_limits`, `set_aum_cumulative_limits` | Narrow or widen the report bounds, at most 10,000 bps each. |
@@ -16,7 +18,7 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 | ProtocolAdmin | `revoke_vault_creator`, `revoke_protocol_admin` | Remove protocol roles. The last ProtocolAdmin cannot be revoked. |
 | UpgradeCap holder | upgrade, then anyone retires | Replace the code and stop earlier versions for every vault ([upgrade](upgrade.md)). |
 
-Only a vault's Owner can pause it; no protocol role can. Keep each Owner's signing path ready. Each vault has a directory under `deployments/<network>/vaults`, and its current Owner is `roles.owner` on the vault object.
+Only a vault's Owner or Pauser can pause it; no protocol role can. Only the Owner can unpause. Keep each Owner's signing path ready. Each vault has a directory under `deployments/<network>/vaults`, and its current Owner is `roles.owner` on the vault object.
 
 ## First steps
 
@@ -31,6 +33,22 @@ Every Owner call below takes the same authorization, written once per transactio
 --assign owner_auth
 ```
 
+## A Pauser pauses
+
+`pause` takes the caller's role as its third type argument: `OwnerRole` for the Owner, `PauserRole` for a Pauser — MPC or alerting key `PAUSER`:
+
+```sh
+sui client ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::PauserRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign pauser_auth \
+  --move-call "${CORE}::vault::pause<${ASSET},${SHARE},${ORIGINAL}::roles::PauserRole>" \
+    "@${VAULT}" "@${REGISTRY}" pauser_auth \
+  --sender "@${PAUSER}" --serialize-unsigned-transaction > tx.b64
+```
+
+Check `Paused`. The Owner then follows the case below that fits and unpauses. If the Pauser key itself is compromised, the Owner unpauses and calls `revoke_pauser` in one transaction.
+
 ## An Operator key is compromised
 
 An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward. It cannot pay itself.
@@ -42,7 +60,8 @@ An Operator can send idle capital only to registered subaccounts, report AUM wit
      --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
        "@${VAULT}" "@${REGISTRY}" \
      --assign owner_auth \
-     --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth \
+     --move-call "${CORE}::vault::pause<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+       "@${VAULT}" "@${REGISTRY}" owner_auth \
      --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
        "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}" \
      --sender "@${OWNER}" --serialize-unsigned-transaction > tx.b64

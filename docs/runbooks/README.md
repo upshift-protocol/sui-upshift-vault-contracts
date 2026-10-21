@@ -23,6 +23,7 @@ The commands read these variables. One MPC address may hold several roles.
 | `CREATOR` | MPC address with VaultCreatorRole. |
 | `OWNER` | MPC address that owns a vault. |
 | `OPERATOR` | MPC address with OperatorRole on a vault. |
+| `PAUSER` | Address with PauserRole on a vault, such as an alerting system. |
 | `CORE` | Latest core package ID. Call functions through it. |
 | `ORIGINAL` | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade. |
 | `REGISTRY` | The shared Registry. |

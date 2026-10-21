@@ -15,9 +15,10 @@
 //     to the vault's ledger.
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
 //     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
-//   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; the
-//     Owner hands the vault to a new MPC, after which the old Owner's Auth aborts; serializing does
-//     not simulate, which is why the runbooks dry-run first.
+//   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; a
+//     Pauser pauses but cannot unpause; the Owner hands the vault to a new MPC, after which the
+//     old Owner's Auth aborts; serializing does not simulate, which is why the runbooks dry-run
+//     first.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -186,6 +187,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const owner = await wallet("owner-mpc");
   const successor = await wallet("successor-mpc");
   const operator = await wallet("operator-mpc");
+  const pauser = await wallet("pauser-mpc");
   const verifySource = async (path) => assert.match(
     await command([...clientArgs, "verify-source", path]), /Source verification succeeded/,
   );
@@ -681,7 +683,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await operator.run(...operatorCall(latest, "operator_update_aum", String(DEPLOYED * 96n / 100n), CLOCK));
   const contained = await owner.run(
     "ptb", ...ownerAuth(latest),
-    ...ownerCall(latest, "pause"),
+    "--move-call", `${latest}::vault::pause<${assetType},${shareType},${core}::roles::OwnerRole>`,
+    `@${vaultId}`, `@${registryId}`, "owner_auth",
     ...ownerCall(latest, "revoke_operator", `@${operator.address}`),
   );
   assert.equal(emitted(contained, core, "Paused").length, 1);
@@ -715,6 +718,27 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(recovered.aum_limits.cumulative_decrease_bps, "500");
   await client(...deposit(latest, blocked));
   console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");
+
+  // An alerting system holds only PauserRole: it pauses, and only the Owner reopens.
+  await owner.run("ptb", ...ownerAuth(latest), ...ownerCall(latest, "grant_pauser", `@${pauser.address}`));
+  const guarded = await pauser.run(
+    "ptb",
+    "--move-call", `${latest}::vault::auth<${assetType},${shareType},${core}::roles::PauserRole>`,
+    `@${vaultId}`, `@${registryId}`, "--assign", "pauser_auth",
+    "--move-call", `${latest}::vault::pause<${assetType},${shareType},${core}::roles::PauserRole>`,
+    `@${vaultId}`, `@${registryId}`, "pauser_auth",
+  );
+  assert.equal(emitted(guarded, core, "Paused").length, 1);
+  assert.equal((await vault()).paused, true);
+  const pauserReopens = await pauser.dryRun("ptb", ...ownerAuth(latest), ...ownerCall(latest, "unpause"));
+  assert.match(pauserReopens.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
+  await owner.run(
+    "ptb", ...ownerAuth(latest),
+    ...ownerCall(latest, "unpause"),
+    ...ownerCall(latest, "revoke_pauser", `@${pauser.address}`),
+  );
+  assert.equal((await vault()).paused, false);
+  console.log("  PASS  a Pauser pauses; only the Owner unpauses");
 
   // The Owner hands the vault to a new MPC address, which accepts within 24 hours.
   await owner.run("ptb", ...ownerAuth(latest), ...ownerCall(latest, "nominate_owner", `@${successor.address}`, CLOCK));
