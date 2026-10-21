@@ -131,18 +131,30 @@ const groups = {
     ],
   ],
   Pause: [
-    ["pause, Pauser Auth", `public fun stop<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, PauserRole>) {
+    [
+      "pause, Pauser Auth",
+      `public fun stop<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, PauserRole>) {
     vault::pause(vault, registry, proof)
 }
-`, null],
-    ["pause, Registry Auth", `public fun stop<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<Registry, OwnerRole>) {
+`,
+      null,
+    ],
+    [
+      "pause, Registry Auth",
+      `public fun stop<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<Registry, OwnerRole>) {
     vault::pause(vault, registry, proof)
 }
-`, "wrong scope"],
-    ["unpause, Pauser Auth", `public fun reopen<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, PauserRole>) {
+`,
+      "wrong scope",
+    ],
+    [
+      "unpause, Pauser Auth",
+      `public fun reopen<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, PauserRole>) {
     vault::unpause(vault, registry, proof)
 }
-`, "wrong role"],
+`,
+      "wrong role",
+    ],
   ],
   "Vault creation": [
     [

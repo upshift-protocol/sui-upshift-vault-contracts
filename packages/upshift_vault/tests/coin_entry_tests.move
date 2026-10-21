@@ -365,7 +365,10 @@ fun owner_auth(env: &mut Env, vault: &Vault<TEST_ASSET, TEST_SHARE>): Auth<TEST_
 }
 
 /// The Owner grants PAUSER the Pauser role; PAUSER is the next sender.
-fun pauser_auth(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>): Auth<TEST_SHARE, PauserRole> {
+fun pauser_auth(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+): Auth<TEST_SHARE, PauserRole> {
     let auth = env.owner_auth(vault);
     vault.grant_pauser(&env.registry, &auth, PAUSER);
     env.scenario.next_tx(PAUSER);

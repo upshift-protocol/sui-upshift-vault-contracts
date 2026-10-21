@@ -8,7 +8,7 @@ use upshift_vault::roles::{
     OperatorRole,
     PauserRole,
     ProtocolAdminRole,
-    VaultCreatorRole
+    VaultCreatorRole,
 };
 
 #[test]
