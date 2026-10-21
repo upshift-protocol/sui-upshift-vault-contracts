@@ -209,7 +209,7 @@ flowchart LR
 - The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A `deposit_cap` of 0 closes deposits, so the limit never applies then. A withdrawal lowers the holder's deposited amount by the gross assets.
 - Finalization pays only a listed owner to a listed payout.
 - A delisted address keeps its deposited amount.
-- The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The [MVR runbook](../../docs/runbooks/mvr.md) registers the name.
+- The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The name is registered once per network, before the first PAS vault ([create a vault](../../docs/runbooks/create-vault.md)).
 
 ## Roles and authorization
 

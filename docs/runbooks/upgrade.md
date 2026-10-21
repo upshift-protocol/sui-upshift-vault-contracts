@@ -7,7 +7,7 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 - **Raise the marker or not.** Raise `versioning::breaking_version!()` when earlier versions must stop: a security fix, a change to accounting rules, or a release that earlier code cannot handle. The PAS release raises it to 2, and PAS vault creation aborts with `EPasNotActive` until the Registry's minimum is 2: retire (step 4) right after the PAS release, before the first PAS vault. Without a raised marker, earlier versions keep running.
 - **Compatibility.** No module, public function or struct may be removed, and no public signature or struct layout may change. Modules, functions, types, dependencies and dynamic fields on existing objects may be added. The CLI rejects an incompatible upgrade before anything is signed.
 - **Who switches to the new package ID.** Front ends, keepers, indexers and integrators such as Fluid. With a raised marker, anything still calling an earlier version stops at step 4. The PAS release raises it, so every caller of Coin vaults moves to the new package ID too.
-- **MVR.** PAS vaults' transfer templates name the package through the [Move Registry](mvr.md), which follows upgrades by itself. On a network that has PAS vaults, retire only once MVR returns the new `CORE` ([check](mvr.md#5-check)). The first PAS release upgrade has no PAS vaults yet, so there is nothing to wait for.
+- **MVR.** PAS vaults' transfer templates name the package as `@upshiftfinance/vault` in the Move Registry, which follows upgrades by itself. On a network that has PAS vaults, retire only once MVR returns the new `CORE` (step 4). The first PAS release upgrade has no PAS vaults yet, so there is nothing to wait for.
 
 ## Before you start
 
@@ -64,7 +64,7 @@ Both versions run now. Switch every caller before step 4.
 
 Step 3 can take days, so this block reads `VERSION` and `OLD_CORE` again. It needs no role: the client's active address sends it.
 
-On a network that has PAS vaults, first run [mvr.md's check](mvr.md#5-check) and continue once it prints `ok`. Retiring earlier than that stops share transfers from wallets until MVR catches up. After the PAS release upgrade, retire before creating the first PAS vault.
+On a network that has PAS vaults, first check that MVR returns the new `CORE`, and wait until it does: `curl -s "https://${NETWORK}.mvr.mystenlabs.com/v1/resolution/@upshiftfinance/vault"`. Retiring earlier than that stops share transfers from wallets until MVR catches up. After the PAS release upgrade, retire before creating the first PAS vault.
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')

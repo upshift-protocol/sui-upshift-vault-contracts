@@ -15,6 +15,8 @@ The last column of each table says what can change after creation. The Owner mak
 
 A PAS vault with an empty list blocks every user flow: `OWNER` lists addresses right after creation (step 5).
 
+Before the first PAS vault on a network, register the package in the [Move Registry](https://docs.sui.io/sui-stack/mvr/move-registry) for that network under exactly `@upshiftfinance/vault`, the name the vault's transfer template uses. Until then, wallets cannot build share transfers. MVR follows later upgrades by itself.
+
 **The currencies.**
 
 | Item | Rule | After creation |
