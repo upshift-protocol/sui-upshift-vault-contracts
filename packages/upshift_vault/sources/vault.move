@@ -131,6 +131,8 @@ const ERegulatedShare: vector<u8> = b"Share currency must not be regulated";
 const EInvalidOwner: vector<u8> = b"Owner must not be the vault or Registry address";
 #[error(code = 34)]
 const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed 18";
+#[error(code = 35)]
+const ENotListed: vector<u8> = b"Address is not listed for this vault";
 
 // === Types ===
 
@@ -957,6 +959,8 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
     let (owner, payout) = (request.owner(), request.payout());
+    // A PAS vault pays only listed addresses, and the check precedes the burn and the payout.
+    if (vault.is_pas()) assert!(vault.is_listed(owner) && vault.is_listed(payout), ENotListed);
     let burned = request.shares();
     // Valued and capped at the price and cap of this moment, not those of the request.
     let assets = vault.assets_for(burned);
@@ -969,6 +973,7 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     let request_id = object::id(&request);
     vault.borrow_treasury_cap_mut().supply_mut().decrease_supply(request.destroy());
     vault.close_request(burned);
+    vault.release_allocation(owner, assets);
     // The caller may not be the recipient, so the payout goes to the address balance.
     vault.idle.split(assets).send_funds(payout);
     events::emit_withdrawal_finalized<Asset, Share>(
@@ -1069,6 +1074,7 @@ public(package) fun redeem<Asset, Share>(
     assert!(net <= vault.idle.value(), EInsufficientLiquidity);
 
     vault.borrow_treasury_cap_mut().supply_mut().decrease_supply(shares);
+    vault.release_allocation(holder, gross);
     let payout = vault.idle.split(net);
     // The fee stays in idle and is netted out of NAV until it is collected.
     vault.total_collectable_fees = vault.total_collectable_fees + fee;
@@ -1383,6 +1389,16 @@ public(package) fun set_allocation<Asset, Share>(
         *df::borrow_mut(&mut vault.id, key) = allocation;
     } else {
         df::add(&mut vault.id, key, allocation);
+    }
+}
+
+/// Lower the deposited assets of an address that has an allocation in a PAS vault, stopping at
+/// zero. An address without an entry gets none, so a withdrawal never creates one.
+fun release_allocation<Asset, Share>(vault: &mut Vault<Asset, Share>, addr: address, assets: u64) {
+    if (vault.is_pas() && vault.has_allocation(addr)) {
+        let mut allocation = vault.allocation(addr);
+        allocation.record_withdrawal(assets);
+        vault.set_allocation(addr, allocation);
     }
 }
 

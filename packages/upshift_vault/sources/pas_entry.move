@@ -6,7 +6,9 @@ use pas::{
     account::Account,
     namespace::Namespace,
     policy::{Self, Policy},
-    templates::{PAS, Templates}
+    request::Request,
+    templates::{PAS, Templates},
+    unlock_funds::{Self, UnlockFunds}
 };
 use ptb::ptb;
 use std::type_name;
@@ -22,7 +24,8 @@ use upshift_vault::{
     registry::Registry,
     roles::{OwnerRole, VaultCreatorRole},
     vault::{Self, Vault},
-    vault_params::VaultParams
+    vault_params::VaultParams,
+    withdrawal::WithdrawalRequest
 };
 
 use fun vault::new_coin as Registry.new_coin_vault;
@@ -39,6 +42,8 @@ const EPasNotActive: vector<u8> = b"Earlier package versions must be retired bef
 const ENotPasVault: vector<u8> = b"Vault has no PAS policy";
 #[error(code = 2)]
 const ENotListed: vector<u8> = b"Address is not listed for this vault";
+#[error(code = 3)]
+const EWrongAccount: vector<u8> = b"Account belongs to another owner than the request";
 #[error(code = 4)]
 const ENoAllocation: vector<u8> = b"Address has no allocation";
 
@@ -222,6 +227,66 @@ public fun deposit<Asset, Share>(
         min_shares_out,
     );
     receiver.deposit_balance(shares);
+}
+
+/// Redeem unlocked shares of a listed holder for assets paid to the sender, who must be listed
+/// too: an object's account is unlocked by whoever holds the object. The holder's deposited
+/// assets fall by the gross assets. Aborts below min_assets_out.
+public fun redeem<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    policy: &Policy<Balance<Share>>,
+    mut request: Request<UnlockFunds<Balance<Share>>>,
+    min_assets_out: u64,
+    ctx: &mut TxContext,
+): Coin<Asset> {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    let holder = request.data().owner();
+    assert!(vault.is_listed(holder), ENotListed);
+    assert!(vault.is_listed(ctx.sender()), ENotListed);
+    request.approve(ShareUnlockApproval<Share>());
+    let shares = unlock_funds::resolve(request, policy);
+    vault.redeem(registry, shares, holder, ctx.sender(), min_assets_out).into_coin(ctx)
+}
+
+/// Escrow unlocked shares of a listed owner in a withdrawal request paid out to a listed address.
+/// Aborts unless the vault has a withdrawal queue.
+public fun request_withdrawal<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    policy: &Policy<Balance<Share>>,
+    mut request: Request<UnlockFunds<Balance<Share>>>,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    clock: &Clock,
+): WithdrawalRequest<Share> {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    let owner = request.data().owner();
+    assert!(vault.is_listed(owner), ENotListed);
+    assert!(vault.is_listed(payout), ENotListed);
+    request.approve(ShareUnlockApproval<Share>());
+    let shares = unlock_funds::resolve(request, policy);
+    vault.request_withdrawal(registry, shares, owner, request_id, payout, finalizer, clock)
+}
+
+/// Cancel a request of the sender and return its shares to the owner's account.
+/// Aborts for an account of another owner, or when the owner is not listed.
+public fun cancel_withdrawal<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    owner_account: &Account,
+    ctx: &TxContext,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(owner_account.owner() == request.owner(), EWrongAccount);
+    assert!(vault.is_listed(request.owner()), ENotListed);
+    let shares = vault.cancel_withdrawal(registry, request, ctx.sender());
+    owner_account.deposit_balance(shares);
 }
 
 /// Whether the vault was created with a PAS policy.

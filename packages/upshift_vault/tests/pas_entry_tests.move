@@ -5,13 +5,15 @@ use pas::{
     account::{Self, Account},
     namespace::{Self, Namespace},
     policy::{Self, Policy},
-    templates::{Self, Templates}
+    request::Request,
+    templates::{Self, Templates},
+    unlock_funds::UnlockFunds
 };
 use std::{type_name, u64, unit_test::{assert_eq, destroy}};
 use sui::{
     balance::{Self, Balance},
     clock::{Self, Clock},
-    coin::{Self, TreasuryCap},
+    coin::{Self, Coin, TreasuryCap},
     coin_registry::{Self, Currency, MetadataCap},
     event,
     test_scenario::{Self as ts, Scenario},
@@ -19,7 +21,16 @@ use sui::{
 };
 use upshift_vault::{
     coin_entry,
-    events::{Self, AllocationUpdated, Deposited, DepositedSet, PasVaultCreated, VaultCreated},
+    events::{
+        Self,
+        AllocationUpdated,
+        Deposited,
+        DepositedSet,
+        PasVaultCreated,
+        VaultCreated,
+        WithdrawalCancelled,
+        WithdrawalFinalized,
+    },
     fees,
     pas_entry::{Self, ShareClawbackApproval, ShareTransferApproval, ShareUnlockApproval},
     pas_state,
@@ -27,7 +38,8 @@ use upshift_vault::{
     roles::{OwnerRole, ProtocolAdminRole, VaultCreatorRole},
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
-    versioning
+    versioning,
+    withdrawal::WithdrawalRequest
 };
 
 const ADMIN: address = @0xA;
@@ -35,6 +47,7 @@ const OWNER: address = @0xB;
 const OPERATOR: address = @0xC;
 const ALICE: address = @0xD;
 const BOB: address = @0xE;
+const PAYOUT: address = @0xF;
 
 const DECIMALS: u8 = 6;
 const MS_PER_DAY: u64 = 86_400_000;
@@ -679,5 +692,378 @@ fun deposit_rejects_a_coin_vault() {
     env.pas_deposit(&mut vault, &account, 1_000);
     destroy(account);
     destroy(vault);
+    env.teardown();
+}
+
+// === Redeem, request, cancel and finalize ===
+
+/// The sender pays `amount` assets into a new account of `owner`; the account is shared and
+/// taken again in the next transaction, which makes its balance withdrawable.
+fun fund(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    owner: address,
+    amount: u64,
+): Account {
+    let account = account::create(&mut env.namespace, owner);
+    env.pas_deposit(vault, &account, amount);
+    account.share();
+    let sender = env.scenario.ctx().sender();
+    env.scenario.next_tx(sender);
+    env.scenario.take_shared_by_id<Account>(env.namespace.account_address(owner).to_id())
+}
+
+/// Unlock `amount` shares from the account with the sender's authority.
+fun unlock(
+    env: &mut Env,
+    account: &mut Account,
+    amount: u64,
+): Request<UnlockFunds<Balance<TEST_SHARE>>> {
+    let auth = account::new_auth(env.scenario.ctx());
+    account.unlock_balance<TEST_SHARE>(&auth, amount, env.scenario.ctx())
+}
+
+/// The Owner attaches the withdrawal queue; the next sender is ALICE.
+fun attach_queue(env: &mut Env, vault: &mut Vault<TEST_ASSET, TEST_SHARE>) {
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    env.scenario.next_tx(ALICE);
+}
+
+/// The sender escrows `amount` shares of the account in request 1, paid out to PAYOUT.
+fun request(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    policy: &Policy<Balance<TEST_SHARE>>,
+    account: &mut Account,
+    amount: u64,
+): WithdrawalRequest<TEST_SHARE> {
+    let unlocked = env.unlock(account, amount);
+    pas_entry::request_withdrawal(
+        vault,
+        &env.registry,
+        policy,
+        unlocked,
+        1,
+        PAYOUT,
+        option::none(),
+        &env.clock,
+    )
+}
+
+/// Redeem an unlocked request as the sender and return the assets.
+fun redeem(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    policy: &Policy<Balance<TEST_SHARE>>,
+    unlocked: Request<UnlockFunds<Balance<TEST_SHARE>>>,
+): Coin<TEST_ASSET> {
+    pas_entry::redeem(vault, &env.registry, policy, unlocked, 0, env.scenario.ctx())
+}
+
+/// Past the cooldown of a request made at the start.
+fun pass_cooldown(env: &mut Env) {
+    env.clock.set_for_testing(START_MS + MS_PER_DAY);
+}
+
+#[test]
+fun redeem_burns_and_lowers_deposited() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let unlocked = env.unlock(&mut account, 400);
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    assert_eq!(assets.value(), 400);
+    assert_eq!(vault.total_supply(), 600);
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 10_000);
+    assert_eq!(deposited, 600);
+    destroy(assets);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun redeem_stops_deposited_at_zero() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 100);
+    env.scenario.next_tx(ALICE);
+    let unlocked = env.unlock(&mut account, 400);
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    let (_, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(deposited, 0);
+    destroy(assets);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun redeem_rejects_a_delisted_holder() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    env.allow(&mut vault, ALICE, 0);
+    let unlocked = env.unlock(&mut account, 400);
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    destroy(assets);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun redeem_from_an_object_account_needs_the_sender_listed() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let mut uid = object::new(env.scenario.ctx());
+    let owner = uid.to_address();
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, owner, 10_000);
+    let mut account = env.fund(&mut vault, owner, 1_000);
+    env.scenario.next_tx(BOB);
+    let auth = account::new_auth_as_object(&mut uid);
+    let unlocked = account.unlock_balance<TEST_SHARE>(&auth, 400, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    destroy(assets);
+    uid.delete();
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun redeem_from_an_object_account_with_the_sender_listed() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let mut uid = object::new(env.scenario.ctx());
+    let owner = uid.to_address();
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, owner, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    let mut account = env.fund(&mut vault, owner, 1_000);
+    env.scenario.next_tx(BOB);
+    let auth = account::new_auth_as_object(&mut uid);
+    let unlocked = account.unlock_balance<TEST_SHARE>(&auth, 400, env.scenario.ctx());
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    assert_eq!(assets.value(), 400);
+    let (_, held) = pas_entry::allocation(&vault, owner);
+    let (_, bob) = pas_entry::allocation(&vault, BOB);
+    assert_eq!(held, 600);
+    assert_eq!(bob, 0);
+    destroy(assets);
+    uid.delete();
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun request_withdrawal_escrows_from_the_account() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    assert_eq!(request.owner(), ALICE);
+    assert_eq!(request.shares(), 300);
+    assert_eq!(request.payout(), PAYOUT);
+    assert_eq!(vault.pending_shares(), 300);
+    destroy(request);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun request_withdrawal_rejects_an_unlisted_payout() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    destroy(request);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun request_withdrawal_rejects_a_delisted_owner() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    env.allow(&mut vault, ALICE, 0);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    destroy(request);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun cancel_returns_shares_to_the_owner_account() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    let request_id = object::id(&request);
+    pas_entry::cancel_withdrawal(&mut vault, &env.registry, request, &account, env.scenario.ctx());
+    assert_eq!(vault.pending_shares(), 0);
+    assert_eq!(
+        event::events_by_type<WithdrawalCancelled<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_cancelled_for_testing(
+                object::id(&vault),
+                request_id,
+                ALICE,
+                300,
+                1_000,
+                1_000,
+            ),
+        ],
+    );
+    ts::return_shared(account);
+    env.scenario.next_tx(ALICE);
+    let mut account = env
+        .scenario
+        .take_shared_by_id<Account>(env.namespace.account_address(ALICE).to_id());
+    let unlocked = env.unlock(&mut account, 1_000);
+    let again = pas_entry::request_withdrawal(
+        &mut vault,
+        &env.registry,
+        &policy,
+        unlocked,
+        2,
+        PAYOUT,
+        option::none(),
+        &env.clock,
+    );
+    assert_eq!(vault.pending_shares(), 1_000);
+    destroy(again);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun cancel_rejects_a_delisted_owner() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    env.allow(&mut vault, ALICE, 0);
+    pas_entry::cancel_withdrawal(&mut vault, &env.registry, request, &account, env.scenario.ctx());
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::EWrongAccount)]
+fun cancel_rejects_another_owners_account() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    let other = account::create(&mut env.namespace, PAYOUT);
+    pas_entry::cancel_withdrawal(&mut vault, &env.registry, request, &other, env.scenario.ctx());
+    destroy(other);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun finalize_lowers_the_owner_deposited() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    let request_id = object::id(&request);
+    env.pass_cooldown();
+    vault.finalize_withdrawal(&env.registry, request, &env.clock, env.scenario.ctx());
+    let (bps, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(bps, 10_000);
+    assert_eq!(deposited, 700);
+    let (_, payout_deposited) = pas_entry::allocation(&vault, PAYOUT);
+    assert_eq!(payout_deposited, 0);
+    assert_eq!(
+        event::events_by_type<WithdrawalFinalized<TEST_ASSET, TEST_SHARE>>(),
+        vector[
+            events::withdrawal_finalized_for_testing(
+                object::id(&vault),
+                request_id,
+                ALICE,
+                PAYOUT,
+                300,
+                300,
+                700,
+                700,
+            ),
+        ],
+    );
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotListed)]
+fun finalize_rejects_a_delisted_payout() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    env.allow(&mut vault, PAYOUT, 0);
+    env.pass_cooldown();
+    vault.finalize_withdrawal(&env.registry, request, &env.clock, env.scenario.ctx());
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotListed)]
+fun finalize_rejects_a_delisted_owner() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    env.allow(&mut vault, ALICE, 0);
+    env.pass_cooldown();
+    vault.finalize_withdrawal(&env.registry, request, &env.clock, env.scenario.ctx());
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
     env.teardown();
 }
