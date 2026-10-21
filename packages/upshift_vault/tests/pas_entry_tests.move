@@ -789,6 +789,25 @@ fun redeem_burns_and_lowers_deposited() {
 }
 
 #[test]
+fun redeem_releases_the_gross_allocation() {
+    let mut config = config();
+    config.instant_redemption_fee_bps = 1_000;
+    let (mut env, mut vault, policy) = setup_pas_vault(config);
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let unlocked = env.unlock(&mut account, 400);
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    assert_eq!(assets.value(), 360);
+    let (_, deposited) = pas_entry::allocation(&vault, ALICE);
+    assert_eq!(deposited, 600);
+    destroy(assets);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
 fun redeem_stops_deposited_at_zero() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.allow(&mut vault, ALICE, 10_000);
