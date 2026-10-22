@@ -1,0 +1,12 @@
+# Prettier also skips what .gitignore lists: build/, traces/, coverage, Pub.*.toml,
+# specs/Move.lock, specs/output/ and the prover logs.
+
+# Written by the Sui CLI.
+**/Move.lock
+**/Published.toml
+
+# Transaction records the runbooks write from the Sui CLI's JSON output.
+deployments/
+
+# The Move plugin's parser does not know the Sui Prover's spec syntax.
+specs/sources/

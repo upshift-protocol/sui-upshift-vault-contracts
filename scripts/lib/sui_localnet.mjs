@@ -14,15 +14,17 @@ export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // the CLI asks whether to create one, so it would not run on a fresh machine.
 const suiConfig = mkdtempSync(join(tmpdir(), "upshift-sui-config-"));
 writeFileSync(join(suiConfig, "sui.keystore"), "[]");
-writeFileSync(join(suiConfig, "client.yaml"),
-  `keystore:\n  File: ${JSON.stringify(join(suiConfig, "sui.keystore"))}\n`
-  + "envs: []\nactive_env: ~\nactive_address: ~\n",
+writeFileSync(
+  join(suiConfig, "client.yaml"),
+  `keystore:\n  File: ${JSON.stringify(join(suiConfig, "sui.keystore"))}\n` +
+    "envs: []\nactive_env: ~\nactive_address: ~\n",
 );
 process.env.SUI_CONFIG_DIR = suiConfig;
 process.on("exit", () => rmSync(suiConfig, { recursive: true, force: true }));
 
 // The CLI renders an executed abort as its module, function and named error constant.
-const ABORT = /aborted within function '0x[0-9a-f]+::(\w+)::\w+' at line \d+\. Aborted with error code \d+ --'(\w+)'/;
+const ABORT =
+  /aborted within function '0x[0-9a-f]+::(\w+)::\w+' at line \d+\. Aborted with error code \d+ --'(\w+)'/;
 
 // Commands still running, so an interrupt can stop them before removing their files.
 const running = new Set();
@@ -30,18 +32,27 @@ const running = new Set();
 // Argument arrays go directly to the executable; no shell expansion is involved.
 export function runCommand(args, timeout = 180_000) {
   return new Promise((resolve, reject) => {
-    const child = execFile(args[0], args.slice(1), {
-      encoding: "utf8", timeout, maxBuffer: 16 * 1024 * 1024,
-    }, (error, stdout, stderr) => {
-      running.delete(child);
-      if (error && typeof error.code !== "number") {
-        reject(new Error(`Command could not complete: ${args.join(" ")}\n${stdout}${stderr}`, {
-          cause: error,
-        }));
-      } else {
-        resolve({ status: error?.code ?? 0, stdout, stderr });
-      }
-    });
+    const child = execFile(
+      args[0],
+      args.slice(1),
+      {
+        encoding: "utf8",
+        timeout,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        running.delete(child);
+        if (error && typeof error.code !== "number") {
+          reject(
+            new Error(`Command could not complete: ${args.join(" ")}\n${stdout}${stderr}`, {
+              cause: error,
+            }),
+          );
+        } else {
+          resolve({ status: error?.code ?? 0, stdout, stderr });
+        }
+      },
+    );
     // A command that asks a question then reads the end of input instead of waiting for it.
     child.stdin.end();
     running.add(child);
@@ -49,16 +60,22 @@ export function runCommand(args, timeout = 180_000) {
 }
 
 function stopCommands() {
-  return Promise.all([...running].map((child) => {
-    const closed = new Promise((resolve) => child.once("close", resolve));
-    child.kill("SIGKILL");
-    return exitedWithin(closed, 5_000);
-  }));
+  return Promise.all(
+    [...running].map((child) => {
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      child.kill("SIGKILL");
+      return exitedWithin(closed, 5_000);
+    }),
+  );
 }
 
 export async function command(args) {
   const result = await runCommand(args);
-  assert.equal(result.status, 0, `Command failed: ${args.join(" ")}\n${result.stdout}${result.stderr}`);
+  assert.equal(
+    result.status,
+    0,
+    `Command failed: ${args.join(" ")}\n${result.stdout}${result.stderr}`,
+  );
   return result.stdout;
 }
 
@@ -115,24 +132,32 @@ async function availablePort() {
     server.listen(0, "127.0.0.1", resolve);
   });
   const { port } = server.address();
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await new Promise((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
   return port;
 }
 
 async function waitForNode(url, node, clientBase) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    assert(node.exitCode === null && node.signalCode === null, "Local Sui node exited before readiness");
+    assert(
+      node.exitCode === null && node.signalCode === null,
+      "Local Sui node exited before readiness",
+    );
     try {
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          jsonrpc: "2.0", id: 1, method: "sui_getLatestCheckpointSequenceNumber", params: [],
+          jsonrpc: "2.0",
+          id: 1,
+          method: "sui_getLatestCheckpointSequenceNumber",
+          params: [],
         }),
         signal: AbortSignal.timeout(2_000),
       });
-      if (response.ok && "result" in await response.json()) {
+      if (response.ok && "result" in (await response.json())) {
         // The CLI's gRPC index can lag JSON-RPC during startup.
         const ready = await runCommand([...clientBase, "gas"], 2_000);
         if (ready.status === 0) return;
@@ -150,7 +175,9 @@ async function exitedWithin(closed, timeout) {
   try {
     return await Promise.race([
       closed.then(() => true),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeout); }),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), timeout);
+      }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -168,7 +195,7 @@ async function stopNode(node, closed) {
     }
   };
   signal("SIGTERM");
-  if (!await exitedWithin(closed, 15_000)) {
+  if (!(await exitedWithin(closed, 15_000))) {
     signal("SIGKILL");
     assert(await exitedWithin(closed, 5_000), "Local Sui node did not stop");
   }
@@ -181,17 +208,21 @@ export async function withLocalNetwork(prefix, verify) {
   let closed;
   let log;
   let cleanupPromise;
-  const cleanup = () => cleanupPromise ??= (async () => {
-    try {
-      await stopNode(node, closed);
-    } finally {
-      await log?.close();
-      await rm(temporary, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    }
-  })();
+  const cleanup = () =>
+    (cleanupPromise ??= (async () => {
+      try {
+        await stopNode(node, closed);
+      } finally {
+        await log?.close();
+        await rm(temporary, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      }
+    })());
   // Exit with the signal's status even if stopping or removing something fails.
   const exitAfterCleanup = (status) => () => {
-    void stopCommands().then(cleanup).catch(console.error).finally(() => process.exit(status));
+    void stopCommands()
+      .then(cleanup)
+      .catch(console.error)
+      .finally(() => process.exit(status));
   };
   const onInterrupt = exitAfterCleanup(130);
   const onTerminate = exitAfterCleanup(143);
@@ -208,17 +239,19 @@ export async function withLocalNetwork(prefix, verify) {
     const generated = await readFile(config, "utf8");
     const address = generated.match(/^active_address: "?(0x[0-9a-f]+)"?$/m)?.[1];
     assert(address, "Generated client config has no active address");
-    await writeFile(config,
-      `keystore:\n  File: ${JSON.stringify(join(network, "sui.keystore"))}\n`
-      + `envs:\n  - alias: localnet\n    rpc: ${JSON.stringify(url)}\n`
-      + `active_env: localnet\nactive_address: ${JSON.stringify(address)}\n`,
+    await writeFile(
+      config,
+      `keystore:\n  File: ${JSON.stringify(join(network, "sui.keystore"))}\n` +
+        `envs:\n  - alias: localnet\n    rpc: ${JSON.stringify(url)}\n` +
+        `active_env: localnet\nactive_address: ${JSON.stringify(address)}\n`,
     );
     const base = ["sui", "client", "--client.config", config, "--client.env", "localnet", "--json"];
     // PTB has its own --json flag; setting both flags emits two JSON values.
     const argumentsFor = (args) => [...(args[0] === "ptb" ? base.slice(0, -1) : base), ...args];
     const client = async (...args) => {
       const value = JSON.parse(await command(argumentsFor(args)));
-      if (value.effects) assert.equal(value.effects.status.status, "success", JSON.stringify(value.effects.status));
+      if (value.effects)
+        assert.equal(value.effects.status.status, "success", JSON.stringify(value.effects.status));
       return value;
     };
     // The transaction must execute and abort with exactly `module::EConstant`.
@@ -232,9 +265,11 @@ export async function withLocalNetwork(prefix, verify) {
 
     log = await open(join(temporary, "node.log"), "w");
     // Pass the directory: given a file, the CLI keeps node state in ~/.sui/sui_config instead.
-    node = spawn("sui", [
-      "start", "--network.config", network, "--fullnode-rpc-port", String(port),
-    ], { stdio: ["ignore", log.fd, log.fd], detached: process.platform !== "win32" });
+    node = spawn(
+      "sui",
+      ["start", "--network.config", network, "--fullnode-rpc-port", String(port)],
+      { stdio: ["ignore", log.fd, log.fd], detached: process.platform !== "win32" },
+    );
     closed = new Promise((resolve) => node.once("close", resolve));
     await new Promise((resolve, rejectSpawn) => {
       node.once("spawn", resolve);

@@ -8,33 +8,33 @@ The last column of each table says what can change after creation. The Owner mak
 
 **The currencies.**
 
-| Item | Rule | After creation |
-|---|---|---|
-| Deposit asset `ASSET` | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed. |
-| Share symbol `SYMBOL` | Uppercase letters and digits, starting with a letter, such as `UPUSDC`. It also names the share's type on chain, `<package ID>::upusdc::UPUSDC`, and the vault's records. | Fixed. |
-| Share decimals | The asset's decimals, at most 18. | Fixed. |
-| Share name, description, icon URL | | `update_metadata`. |
+| Item                              | Rule                                                                                                                                                                                     | After creation     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Deposit asset `ASSET`             | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed.             |
+| Share symbol `SYMBOL`             | Uppercase letters and digits, starting with a letter, such as `UPUSDC`. It also names the share's type on chain, `<package ID>::upusdc::UPUSDC`, and the vault's records.                | Fixed.             |
+| Share decimals                    | The asset's decimals, at most 18.                                                                                                                                                        | Fixed.             |
+| Share name, description, icon URL |                                                                                                                                                                                          | `update_metadata`. |
 
 **The vault**, one variable per argument of `vault_params::new` and `fees::new_params`. Amounts are in asset base units.
 
-| Variable | Rule | After creation |
-|---|---|---|
-| `OWNER` | Not the vault's or the Registry's address. | `nominate_owner`, then the nominee's `accept_owner` within 24 hours. |
-| `OPERATOR` | Granted OperatorRole. | `grant_operator`, `revoke_operator`. |
-| `MIN_DEPOSIT` | | `set_min_deposit`. |
-| `DEPOSIT_CAP` | Across the vault. | `update_limits`. |
-| `MAX_DEPOSIT_AMOUNT` | Per call. At least 1. | `update_limits`. |
-| `MAX_WITHDRAWAL_AMOUNT` | Per call, gross. At least 1. | `update_limits`. Pending requests use the new value. |
-| `AUM_INCREASE_LIMIT_BPS`, `AUM_DECREASE_LIMIT_BPS` | Per report. At most 10,000. | `set_aum_limits`. |
-| `COOLDOWN_MS` | At most 30 days. `0` means no wait. | `set_cooldown`, for requests made afterwards. |
-| `FULFILLMENT_WINDOW_MS` | At most 90 days. `0` means no expiry. | `set_fulfillment_window`, for requests made afterwards. |
-| `TIMELOCK_DELAY_MS` | For management-fee changes. At most 30 days. | Fixed. |
-| `MANAGEMENT_FEE_BPS` | Annual. At most 10,000. | `schedule_management_fee_change`, then `execute_management_fee_change` after `TIMELOCK_DELAY_MS` and within 14 days. |
-| `PERFORMANCE_FEE_RATE` | Millionths. At most 1,000,000. | `update_performance_fee`, at once. Gains not yet charged use the new rate. |
-| `INSTANT_REDEMPTION_FEE_BPS` | At most 10,000. | `update_instant_redemption_fee`, from the next redemption. |
-| `WATERMARK_WINDOW_MS` | At most 365 days. | Fixed. |
-| `FEE_RECIPIENT` | Receives every fee to begin with. | `update_fee_collectors`, `update_performance_fee_collectors`. |
-| `SUBACCOUNT` | An address the Operators may send capital to. | `register_subaccount`, `deregister_subaccount`. |
+| Variable                                           | Rule                                          | After creation                                                                                                       |
+| -------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`                                            | Not the vault's or the Registry's address.    | `nominate_owner`, then the nominee's `accept_owner` within 24 hours.                                                 |
+| `OPERATOR`                                         | Granted OperatorRole.                         | `grant_operator`, `revoke_operator`.                                                                                 |
+| `MIN_DEPOSIT`                                      |                                               | `set_min_deposit`.                                                                                                   |
+| `DEPOSIT_CAP`                                      | Across the vault.                             | `update_limits`.                                                                                                     |
+| `MAX_DEPOSIT_AMOUNT`                               | Per call. At least 1.                         | `update_limits`.                                                                                                     |
+| `MAX_WITHDRAWAL_AMOUNT`                            | Per call, gross. At least 1.                  | `update_limits`. Pending requests use the new value.                                                                 |
+| `AUM_INCREASE_LIMIT_BPS`, `AUM_DECREASE_LIMIT_BPS` | Per report. At most 10,000.                   | `set_aum_limits`.                                                                                                    |
+| `COOLDOWN_MS`                                      | At most 30 days. `0` means no wait.           | `set_cooldown`, for requests made afterwards.                                                                        |
+| `FULFILLMENT_WINDOW_MS`                            | At most 90 days. `0` means no expiry.         | `set_fulfillment_window`, for requests made afterwards.                                                              |
+| `TIMELOCK_DELAY_MS`                                | For management-fee changes. At most 30 days.  | Fixed.                                                                                                               |
+| `MANAGEMENT_FEE_BPS`                               | Annual. At most 10,000.                       | `schedule_management_fee_change`, then `execute_management_fee_change` after `TIMELOCK_DELAY_MS` and within 14 days. |
+| `PERFORMANCE_FEE_RATE`                             | Millionths. At most 1,000,000.                | `update_performance_fee`, at once. Gains not yet charged use the new rate.                                           |
+| `INSTANT_REDEMPTION_FEE_BPS`                       | At most 10,000.                               | `update_instant_redemption_fee`, from the next redemption.                                                           |
+| `WATERMARK_WINDOW_MS`                              | At most 365 days.                             | Fixed.                                                                                                               |
+| `FEE_RECIPIENT`                                    | Receives every fee to begin with.             | `update_fee_collectors`, `update_performance_fee_collectors`.                                                        |
+| `SUBACCOUNT`                                       | An address the Operators may send capital to. | `register_subaccount`, `deregister_subaccount`.                                                                      |
 
 The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)).
 
@@ -133,11 +133,11 @@ load_ids "${SYMBOL}"
 
 This does not freeze the share's metadata. It lives in the `Currency<SHARE>` object, and a change needs the `MetadataCap`, which the vault holds from step 4 on:
 
-| Field | After the publish |
-|---|---|
-| Name, description, icon URL | The Owner changes them with `vault::update_metadata`. |
-| Symbol, decimals | Fixed. The CoinRegistry has no call that changes them, whatever happens to the package. |
-| Regulated (deny list) | Never. A currency becomes regulated only while it is created, and vault creation rejects a regulated share. |
+| Field                       | After the publish                                                                                           |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Name, description, icon URL | The Owner changes them with `vault::update_metadata`.                                                       |
+| Symbol, decimals            | Fixed. The CoinRegistry has no call that changes them, whatever happens to the package.                     |
+| Regulated (deny list)       | Never. A currency becomes regulated only while it is created, and vault creation rejects a regulated share. |
 
 Of the CoinRegistry calls, only `new_currency` must come from the share's own module, and step 3 makes it once. An immutable package loses nothing else.
 

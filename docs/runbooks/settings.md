@@ -43,18 +43,18 @@ execute_and_record result.json "${SIGNATURE}"
 
 Each call takes `"@${VAULT}" "@${REGISTRY}" owner_auth`, then:
 
-| Call | Then | Check |
-|---|---|---|
-| `update_limits` | Deposit cap, maximum deposit, maximum withdrawal | `ConfigUpdated` |
-| `set_min_deposit` | Amount | `ConfigUpdated` |
-| `set_cooldown`, `set_fulfillment_window` | Milliseconds | `ConfigUpdated` |
-| `set_aum_limits`, `set_aum_cumulative_limits` | Increase bps, decrease bps | `ConfigUpdated` |
-| `update_instant_redemption_fee` | bps | `ConfigUpdated` |
-| `attach_withdrawal_queue`, `detach_withdrawal_queue` | | `QueueAttached`, `QueueDetached` |
-| `register_subaccount`, `deregister_subaccount` | Address | `SubaccountRegistered`, `SubaccountDeregistered` |
-| `grant_operator`, `revoke_operator` | Address | `RoleGranted`, `RoleRevoked` |
-| `pause`, `unpause` | | `Paused`, `Unpaused` |
-| `expedite_withdrawal` | `"@${REQUEST}"` `@0x6` | `WithdrawalExpedited` |
+| Call                                                 | Then                                             | Check                                            |
+| ---------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------ |
+| `update_limits`                                      | Deposit cap, maximum deposit, maximum withdrawal | `ConfigUpdated`                                  |
+| `set_min_deposit`                                    | Amount                                           | `ConfigUpdated`                                  |
+| `set_cooldown`, `set_fulfillment_window`             | Milliseconds                                     | `ConfigUpdated`                                  |
+| `set_aum_limits`, `set_aum_cumulative_limits`        | Increase bps, decrease bps                       | `ConfigUpdated`                                  |
+| `update_instant_redemption_fee`                      | bps                                              | `ConfigUpdated`                                  |
+| `attach_withdrawal_queue`, `detach_withdrawal_queue` |                                                  | `QueueAttached`, `QueueDetached`                 |
+| `register_subaccount`, `deregister_subaccount`       | Address                                          | `SubaccountRegistered`, `SubaccountDeregistered` |
+| `grant_operator`, `revoke_operator`                  | Address                                          | `RoleGranted`, `RoleRevoked`                     |
+| `pause`, `unpause`                                   |                                                  | `Paused`, `Unpaused`                             |
+| `expedite_withdrawal`                                | `"@${REQUEST}"` `@0x6`                           | `WithdrawalExpedited`                            |
 
 `ConfigUpdated` names the call in `action`.
 
