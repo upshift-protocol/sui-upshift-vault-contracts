@@ -7,6 +7,7 @@ on:
       - specs/Move.toml
       - specs/sources/**
       - packages/upshift_vault/Move.*
+      - packages/upshift_vault/Published.toml
       - packages/upshift_vault/sources/**
       - .github/workflows/prover.yml
       - "!**/*.md"
@@ -16,6 +17,7 @@ on:
       - specs/Move.toml
       - specs/sources/**
       - packages/upshift_vault/Move.*
+      - packages/upshift_vault/Published.toml
       - packages/upshift_vault/sources/**
       - .github/workflows/prover.yml
       - "!**/*.md"
