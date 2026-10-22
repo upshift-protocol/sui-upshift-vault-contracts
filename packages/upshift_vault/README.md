@@ -40,17 +40,17 @@ flowchart TB
 - **Total assets**: idle capital + deployed AUM − collectable fees, never below zero.
 - **Share price**: total assets divided by the shares outstanding, escrowed shares included. Par while none are outstanding.
 
-| Call | Caller | Idle capital | Deployed AUM | Collectable fees | Share price |
-|---|---|---|---|---|---|
-| Deposit | anyone | + assets | | | unchanged |
-| Instant redemption | holder | − net payout | | + fee | unchanged |
-| Finalize | see [Queued withdrawals](#queued-withdrawals) | − payout | | | unchanged |
-| `operator_withdraw` | Operator | − amount | + amount | | unchanged |
-| `operator_deposit` | Operator | + amount | − amount | | unchanged |
-| `operator_update_aum` | Operator | | = reported value | | moves with the report |
-| `charge_management_fee` | anyone | | | + fee | falls by the fee |
-| `charge_performance_fees` | anyone | − fee | | | falls by the fee |
-| `collect_fees` | anyone | − collected | | − collected | unchanged |
+| Call                      | Caller                                        | Idle capital | Deployed AUM     | Collectable fees | Share price           |
+| ------------------------- | --------------------------------------------- | ------------ | ---------------- | ---------------- | --------------------- |
+| Deposit                   | anyone                                        | + assets     |                  |                  | unchanged             |
+| Instant redemption        | holder                                        | − net payout |                  | + fee            | unchanged             |
+| Finalize                  | see [Queued withdrawals](#queued-withdrawals) | − payout     |                  |                  | unchanged             |
+| `operator_withdraw`       | Operator                                      | − amount     | + amount         |                  | unchanged             |
+| `operator_deposit`        | Operator                                      | + amount     | − amount         |                  | unchanged             |
+| `operator_update_aum`     | Operator                                      |              | = reported value |                  | moves with the report |
+| `charge_management_fee`   | anyone                                        |              |                  | + fee            | falls by the fee      |
+| `charge_performance_fees` | anyone                                        | − fee        |                  |                  | falls by the fee      |
+| `collect_fees`            | anyone                                        | − collected  |                  | − collected      | unchanged             |
 
 - Conversions round in the vault's favor, so "unchanged" means never lower for the other holders.
 - A request and a cancellation move shares only.
@@ -76,13 +76,13 @@ flowchart TD
     cancel --> hold
 ```
 
-| Step | Call | Takes | Returns |
-|---|---|---|---|
-| Deposit | `coin_entry::deposit` | asset Coin | share Coin |
-| Instant redemption | `coin_entry::redeem` | share Coin | asset Coin, net of the fee |
-| Withdrawal request | `coin_entry::request_withdrawal` | share Coin, request ID, payout address, optional finalizer | the request, to share in the same PTB |
-| Finalize | `vault::finalize_withdrawal` | the request | nothing: the assets go to the payout's address balance |
-| Cancel | `coin_entry::cancel_withdrawal` | the request | share Coin |
+| Step               | Call                             | Takes                                                      | Returns                                                |
+| ------------------ | -------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------ |
+| Deposit            | `coin_entry::deposit`            | asset Coin                                                 | share Coin                                             |
+| Instant redemption | `coin_entry::redeem`             | share Coin                                                 | asset Coin, net of the fee                             |
+| Withdrawal request | `coin_entry::request_withdrawal` | share Coin, request ID, payout address, optional finalizer | the request, to share in the same PTB                  |
+| Finalize           | `vault::finalize_withdrawal`     | the request                                                | nothing: the assets go to the payout's address balance |
+| Cancel             | `coin_entry::cancel_withdrawal`  | the request                                                | share Coin                                             |
 
 ## Withdrawal request lifecycle
 
@@ -170,14 +170,14 @@ Anyone may charge and collect, also while paused. Fees go to the recipients' add
 
 The Owner sets these, also while paused. A call that changes nothing emits no event, except `set_aum_cumulative_limits`.
 
-| Call | Sets |
-|---|---|
-| `update_limits` | `deposit_cap` and the two per-call maximums (at least 1) |
-| `set_min_deposit` | Minimum deposit, not checked against the maximum |
-| `set_cooldown`, `set_fulfillment_window` | Up to 30 and 90 days, for requests made afterwards. `0` means no wait and no expiry |
-| `set_aum_limits`, `set_aum_cumulative_limits` | Report bounds. Setting the cumulative bounds closes the 24-hour window |
-| `attach_withdrawal_queue`, `detach_withdrawal_queue` | Queued requests or instant redemption. Detaching keeps pending requests |
-| `update_metadata` | Share name, description and icon |
+| Call                                                 | Sets                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `update_limits`                                      | `deposit_cap` and the two per-call maximums (at least 1)                            |
+| `set_min_deposit`                                    | Minimum deposit, not checked against the maximum                                    |
+| `set_cooldown`, `set_fulfillment_window`             | Up to 30 and 90 days, for requests made afterwards. `0` means no wait and no expiry |
+| `set_aum_limits`, `set_aum_cumulative_limits`        | Report bounds. Setting the cumulative bounds closes the 24-hour window              |
+| `attach_withdrawal_queue`, `detach_withdrawal_queue` | Queued requests or instant redemption. Detaching keeps pending requests             |
+| `update_metadata`                                    | Share name, description and icon                                                    |
 
 A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
 
@@ -196,15 +196,15 @@ flowchart LR
     account -- "clawback, seize_request" --> owner(["Owner's<br/>PAS account"])
 ```
 
-| Call | Caller | Effect |
-|---|---|---|
-| `create_vault`, `create_vault_and_share` | VaultCreator | Create the vault and its PAS Policy, and register the transfer template. Needs the Registry's minimum version to be at least 2. |
-| `set_allowed`, `set_deposited` | Owner | Set an address's allocation, or overwrite the assets counted as deposited by it. |
-| `deposit` | listed payer | Pay into a listed receiver's account. The deposit counts against the receiver's allocation. |
-| `redeem`, `request_withdrawal` | listed holder | Take unlocked shares. Both the holder and the receiver of the assets must be listed. |
-| `cancel_withdrawal` | request owner | Return the shares to the owner's account. A delisted owner cannot cancel. |
-| `approve_transfer` | PAS transfer | Approve a transfer when sender and recipient are listed. Runs while paused. |
-| `clawback`, `seize_request` | Owner | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned. |
+| Call                                     | Caller        | Effect                                                                                                                          |
+| ---------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `create_vault`, `create_vault_and_share` | VaultCreator  | Create the vault and its PAS Policy, and register the transfer template. Needs the Registry's minimum version to be at least 2. |
+| `set_allowed`, `set_deposited`           | Owner         | Set an address's allocation, or overwrite the assets counted as deposited by it.                                                |
+| `deposit`                                | listed payer  | Pay into a listed receiver's account. The deposit counts against the receiver's allocation.                                     |
+| `redeem`, `request_withdrawal`           | listed holder | Take unlocked shares. Both the holder and the receiver of the assets must be listed.                                            |
+| `cancel_withdrawal`                      | request owner | Return the shares to the owner's account. A delisted owner cannot cancel.                                                       |
+| `approve_transfer`                       | PAS transfer  | Approve a transfer when sender and recipient are listed. Runs while paused.                                                     |
+| `clawback`, `seize_request`              | Owner         | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned.                     |
 
 - The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A `deposit_cap` of 0 closes deposits, so the limit never applies then. A withdrawal lowers the holder's deposited amount by the gross assets.
 - Finalization pays only a listed owner to a listed payout.
@@ -213,12 +213,12 @@ flowchart LR
 
 ## Roles and authorization
 
-| Role | Scope | Responsibility |
-|---|---|---|
-| ProtocolAdminRole | Registry | Manage protocol roles. Upgrades need the UpgradeCap. |
-| VaultCreatorRole | Registry | Create vaults. |
-| OwnerRole | Vault's Share type | Configure the vault and manage Operators. |
-| OperatorRole | Vault's Share type | Move capital, report AUM and expedite withdrawal requests. |
+| Role              | Scope              | Responsibility                                             |
+| ----------------- | ------------------ | ---------------------------------------------------------- |
+| ProtocolAdminRole | Registry           | Manage protocol roles. Upgrades need the UpgradeCap.       |
+| VaultCreatorRole  | Registry           | Create vaults.                                             |
+| OwnerRole         | Vault's Share type | Configure the vault and manage Operators.                  |
+| OperatorRole      | Vault's Share type | Move capital, report AUM and expedite withdrawal requests. |
 
 ```mermaid
 flowchart TB
@@ -276,11 +276,11 @@ Each version carries a marker, `versioning::breaking_version!()`, and the Regist
 
 The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 
-| Point in time | Registry minimum | Earlier package (marker 1) | New package (marker 2) |
-|---|---|---|---|
-| After initial publication | 1 | runs | — |
-| After the upgrade with marker 2 | 1 | runs | runs |
-| After retirement through the new package | 2 | aborts | runs |
+| Point in time                            | Registry minimum | Earlier package (marker 1) | New package (marker 2) |
+| ---------------------------------------- | ---------------- | -------------------------- | ---------------------- |
+| After initial publication                | 1                | runs                       | —                      |
+| After the upgrade with marker 2          | 1                | runs                       | runs                   |
+| After retirement through the new package | 2                | aborts                     | runs                   |
 
 - Anyone may call `retire_older_versions`. It raises the minimum to the marker of the package called and never lowers it.
 - Earlier code runs until that call, so switch front ends to the new package ID at upgrade time.
@@ -288,23 +288,23 @@ The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 
 ## Modules
 
-| Module | Responsibility |
-|---|---|
-| [registry](sources/registry.move) | Shared Registry, protocol roles and version retirement. |
-| [versioning](sources/versioning.move) | Minimum compatibility marker. |
-| [roles](sources/roles.move) | Role membership and two-step Owner handover. |
-| [auth](sources/auth.move) | Transaction-scoped `Auth<Scope, Role>` values. |
-| [share_math](sources/share_math.move) | NAV, share conversion and pricing. |
-| [fees](sources/fees.move) | Fee parameters, calculations and accrual state. |
-| [aum_limits](sources/aum_limits.move) | Bounds on AUM reports and their 24-hour window. |
-| [timelock](sources/timelock.move) | Scheduled changes. |
-| [withdrawal](sources/withdrawal.move) | Withdrawal requests with escrowed shares. |
-| [vault_params](sources/vault_params.move) | Vault creation inputs. |
-| [vault](sources/vault.move) | Vault state, accounting and administration. |
-| [coin_entry](sources/coin_entry.move) | Entry points for Coin shares. |
-| [pas_entry](sources/pas_entry.move) | Entry points for PAS shares. |
-| [pas_state](sources/pas_state.move) | Per-address allocations of a PAS vault. |
-| [events](sources/events.move) | Event types and emitters. |
+| Module                                    | Responsibility                                          |
+| ----------------------------------------- | ------------------------------------------------------- |
+| [registry](sources/registry.move)         | Shared Registry, protocol roles and version retirement. |
+| [versioning](sources/versioning.move)     | Minimum compatibility marker.                           |
+| [roles](sources/roles.move)               | Role membership and two-step Owner handover.            |
+| [auth](sources/auth.move)                 | Transaction-scoped `Auth<Scope, Role>` values.          |
+| [share_math](sources/share_math.move)     | NAV, share conversion and pricing.                      |
+| [fees](sources/fees.move)                 | Fee parameters, calculations and accrual state.         |
+| [aum_limits](sources/aum_limits.move)     | Bounds on AUM reports and their 24-hour window.         |
+| [timelock](sources/timelock.move)         | Scheduled changes.                                      |
+| [withdrawal](sources/withdrawal.move)     | Withdrawal requests with escrowed shares.               |
+| [vault_params](sources/vault_params.move) | Vault creation inputs.                                  |
+| [vault](sources/vault.move)               | Vault state, accounting and administration.             |
+| [coin_entry](sources/coin_entry.move)     | Entry points for Coin shares.                           |
+| [pas_entry](sources/pas_entry.move)       | Entry points for PAS shares.                            |
+| [pas_state](sources/pas_state.move)       | Per-address allocations of a PAS vault.                 |
+| [events](sources/events.move)             | Event types and emitters.                               |
 
 ## Build and test
 
