@@ -198,30 +198,6 @@ fun params_reject_a_watermark_window_above_one_year() {
 // === Calculations ===
 
 #[test]
-fun management_fee_is_annualized_and_rounds_down() {
-    let assets = 1_000_000_000_000;
-    assert_eq!(fees::management_fee(assets, 200, MS_PER_YEAR), 20_000_000_000);
-    assert_eq!(fees::management_fee(assets, 200, MS_PER_YEAR / 2), 10_000_000_000);
-    // 1e12 * 200 * 86,400,000 / 3.1536e14 = 54,794,520.54...
-    assert_eq!(fees::management_fee(assets, 200, MS_PER_DAY), 54_794_520);
-    // Less than one base unit accrues in a millisecond.
-    assert_eq!(fees::management_fee(assets, 200, 1), 0);
-    assert_eq!(fees::management_fee(assets, 0, MS_PER_YEAR), 0);
-    assert_eq!(fees::management_fee(0, 200, MS_PER_YEAR), 0);
-    assert_eq!(fees::management_fee(assets, 200, 0), 0);
-}
-
-#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
-fun management_fee_above_u64_aborts() {
-    fees::management_fee(u64::max_value!() as u128, 10_000, 2 * MS_PER_YEAR);
-}
-
-#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
-fun management_fee_product_above_u128_aborts() {
-    fees::management_fee(u64::max_value!() as u128, u64::max_value!(), u64::max_value!());
-}
-
-#[test]
 fun performance_fee_charges_the_gain_above_the_watermark() {
     // Watermark value of the supply: 1.0 * 1,000,000 shares = 1,000,000 assets.
     assert_eq!(fees::performance_fee(1_200_000, 1_000_000, PAR, 6, 200_000), 40_000);
@@ -421,6 +397,31 @@ fun capped_accrual_clears_the_remainder() {
 }
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun accrual_above_u64_aborts() {
+    let mut state = new_state();
+    state.set_management_fee_bps(10_000);
+    // Half a year at 100% on four times u64's maximum is twice that maximum.
+    state.accrue_management_fee(4 * (u64::max_value!() as u128), 1_000 + MS_PER_YEAR / 2);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun accrual_whose_product_overflows_u128_aborts() {
+    let mut state = new_state();
+    // u128's maximum times the 2% rate does not fit u128.
+    state.accrue_management_fee(u128::max_value!(), 2_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun accrual_whose_product_with_the_elapsed_time_overflows_u128_aborts() {
+    let mut state = new_state();
+    // The amount times the 2% rate fits u128; that times one second does not.
+    state.accrue_management_fee(u128::max_value!() / 10_000, 2_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun accrual_whose_carried_remainder_overflows_u128_aborts() {
     let mut state = new_state();
     assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
@@ -437,9 +438,12 @@ fun accrual_every_second_collects_what_one_accrual_would() {
     1_000u64.do!(|second| {
         total = total + state.accrue_management_fee(1_000_000_000, 2_000 + second * 1_000);
     });
-    assert_eq!(total, fees::management_fee(1_000_000_000, 200, 1_000_000));
+    // One accrual over the same 1,000 seconds.
+    let mut once = new_state();
+    assert_eq!(total, once.accrue_management_fee(1_000_000_000, 1_001_000));
     assert_eq!(total, 634);
     destroy(state);
+    destroy(once);
 }
 
 #[test]
