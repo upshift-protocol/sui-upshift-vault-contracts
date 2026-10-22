@@ -13,11 +13,12 @@
 //     holders, for an object without roles or one it cannot read; record_publication writes
 //     Published.toml, says what it wrote and leaves it as it was on a refusal; execute_and_record keeps each record,
 //     never overwrites a successful one, prints its events, shows what the client printed instead
-//     of a transaction and executes nothing without a signature; run_and_record executes nothing
-//     when NETWORK is not the client's, and keeps a transaction the client executes itself the same
-//     way;
-//     build_tx writes tx.b64 only after a successful simulation and names an unset variable;
-//     settings prints what was decided; sign_tx signs with a key in the client's keystore or says
+//     of a transaction, executes nothing without a signature and removes the bytes once they
+//     reached the chain; run_and_record executes nothing when NETWORK is not the client's, and keeps
+//     a transaction the client executes itself the same way;
+//     build_tx writes tx.b64 only after a successful simulation, names an unset variable and builds
+//     nothing on another network; settings prints what was decided; asset_decimals reads a
+//     Currency's decimals only for its asset; sign_tx signs with a key in the client's keystore or says
 //     what to do without one; load_ids reads and prints the IDs the successful records hold and
 //     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded.
 //   Pasted into an interactive zsh, a runbook's block reads its comments as comments.
@@ -307,6 +308,7 @@ const withRoles = (objectId, owner, pendingOwner, bag) => ({
 const NOMINATED_UNTIL = 1792146001234;
 // A vault's settings, as `settings` prints them, and the vault around them.
 const VAULT = `0x${"12".repeat(32)}`;
+const ASSET_CURRENCY = `0x${"35".repeat(32)}`;
 const SETTINGS = {
   paused: false,
   queue_attached: true,
@@ -349,6 +351,12 @@ const OBJECTS = {
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
   // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
   [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
+  // A deposit asset's Currency: the framework's address short, the asset's in full.
+  [ASSET_CURRENCY]: {
+    objectId: ASSET_CURRENCY,
+    objType: `0x2::coin_registry::Currency<0x${"0".repeat(62)}ab::usdc::USDC>`,
+    content: { decimals: 6 },
+  },
   [VAULT]: {
     objectId: VAULT,
     objType: VAULT_TYPE,
@@ -502,8 +510,10 @@ for (const shell of ["bash", "zsh"].filter(
 
     // execute_and_record runs where tx.b64 is, as the signing steps do.
     const calls = join(directory, "calls");
-    writeFileSync(join(directory, "tx.b64"), "AAAA");
-    const recorded = (command, result = publish) => {
+    const bytes = join(directory, "tx.b64");
+    // Each run starts from bytes that build_tx would have written.
+    const recorded = (command, result = publish, { built = true } = {}) => {
+      if (built) writeFileSync(bytes, "AAAA");
       const executed = join(directory, "executed.json");
       writeFileSync(executed, typeof result === "string" ? result : JSON.stringify(result));
       return run(command, { cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls } });
@@ -516,6 +526,8 @@ for (const shell of ["bash", "zsh"].filter(
     assert.equal(saved.status, 0, saved.stderr);
     assert.equal(saved.stdout.trim(), "success");
     assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), publish);
+    // Bytes that reached the chain are gone, so that no later step executes them again.
+    assert(!existsSync(bytes));
     // No name, or a name left from a step that succeeded, stops before the transaction executes.
     for (const [path, message] of [
       ["", /name the record/],
@@ -524,6 +536,7 @@ for (const shell of ["bash", "zsh"].filter(
       const stopped = execute(path, upgrade(UPGRADED, 2));
       assert.notEqual(stopped.status, 0);
       assert.match(stopped.stderr, message);
+      assert(existsSync(bytes));
     }
     assert.equal(executions(), 1);
     assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), publish);
@@ -532,6 +545,7 @@ for (const shell of ["bash", "zsh"].filter(
     const grant = join(directory, "deployments/testnet/core/grant-vault-creator.json");
     assert.notEqual(execute(grant, failure).status, 0);
     assert.deepEqual(JSON.parse(readFileSync(grant, "utf8")), failure);
+    assert(!existsSync(bytes));
     assert.equal(execute(grant).stdout.trim(), "success");
     const scratch = join(directory, "result.json");
     assert.equal(execute(scratch).stdout.trim(), "success");
@@ -542,6 +556,8 @@ for (const shell of ["bash", "zsh"].filter(
     const rejected = execute(upgraded, "Invalid generic signature\n");
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /the client printed no transaction: Invalid generic signature/);
+    // Bytes the chain never saw stay, to be signed again.
+    assert(existsSync(bytes));
     assert.equal(execute(upgraded).stdout.trim(), "success");
     // No signature, or no bytes, stops before anything executes, and so does a record whose path
     // lost its directory to an unset variable.
@@ -550,11 +566,15 @@ for (const shell of ["bash", "zsh"].filter(
       recorded(`execute_and_record ${quote(scratch)} ''`).stderr,
       /no signature; SIGNATURE is not set/,
     );
-    rmSync(join(directory, "tx.b64"));
-    assert.match(execute(scratch).stderr, /no tx\.b64 here; build_tx did not write one/);
-    writeFileSync(join(directory, "tx.b64"), "AAAA");
+    rmSync(bytes);
+    assert.match(
+      recorded(`execute_and_record ${quote(scratch)} SIG`, publish, { built: false }).stderr,
+      /no tx\.b64 here; build_tx did not write one/,
+    );
     assert.equal(executions(), 7);
-    console.log("  PASS  execute_and_record: keeps each record; never overwrites a successful one");
+    console.log(
+      "  PASS  execute_and_record: keeps each record, never overwrites a successful one, removes executed bytes",
+    );
     // A NETWORK that is not the client's stops before the transaction executes: mainnet and testnet
     // by their chain, any other by the active environment's name.
     for (const [network, message] of [
@@ -620,6 +640,10 @@ for (const shell of ["bash", "zsh"].filter(
         /"::vault::pause" lacks a value\. Not set now: .*CORE/,
       ],
       [`build_tx ${id("3")} ptb --move-call 0x2::m::f "@"`, /"@" lacks a value/],
+      [
+        `NETWORK=mainnet\n${ptb}`,
+        /build_tx: the active environment is chain 4c78adac, not mainnet/,
+      ],
       [`build_tx ${id("3")} ptb --move-call "::vault::pause<${id("1")}::a::A,>"`, /lacks a value/],
     ]) {
       const stopped = build(command, "success");
@@ -684,6 +708,19 @@ for (const shell of ["bash", "zsh"].filter(
     });
     assert.notEqual(run(`settings ${id("0")}`).status, 0);
     console.log("  PASS  settings: the vault's settings, or an error");
+
+    // asset_decimals reads the decimals only from the asset's own Currency, in either address form.
+    assert.equal(output(`asset_decimals ${ASSET_CURRENCY} 0xab::usdc::USDC`), "6");
+    assert.equal(output(`asset_decimals ${ASSET_CURRENCY} 0x00ab::usdc::USDC`), "6");
+    for (const [object, asset] of [
+      [ASSET_CURRENCY, "0xab::usdt::USDT"],
+      [VAULT, "0xab::usdc::USDC"],
+    ]) {
+      const refused = run(`asset_decimals ${object} ${asset}`);
+      assert.notEqual(refused.status, 0, object);
+      assert.match(refused.stderr, /is a .*, not 0x2::coin_registry::Currency<0xab::/);
+    }
+    console.log("  PASS  asset_decimals: a Currency's decimals, only for the asset's Currency");
 
     // sign_tx signs tx.b64 with a key in the client's keystore, and says what to do without one.
     const sign = (command) => run(command, { cwd: signing, env: { STUB_KEY: id("3") } });

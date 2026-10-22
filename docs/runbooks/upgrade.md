@@ -32,7 +32,6 @@ The UpgradeCap's owner is `ADMIN` and its `policy` `0`. `Published.toml`'s entry
 ## 1. Upgrade (`ADMIN`)
 
 ```sh
-OLD_CORE="${CORE}"
 RECORD=$(upgrade_record) \
   && build_tx ADMIN upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
   && SIGNATURE=$(sign_tx ADMIN) \
@@ -61,7 +60,7 @@ Both versions run now. Switch every caller before step 4.
 
 ## 4. Retire earlier versions (any address), only if the marker was raised
 
-Step 3 can take days, so this block reads `VERSION` and `OLD_CORE` again. It needs no role: the client's active address sends it.
+Step 3 can take days, so this block reads `VERSION` and `OLD_CORE` from the UpgradeCap and the records. It needs no role: the client's active address sends it.
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')

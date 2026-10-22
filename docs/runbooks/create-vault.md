@@ -90,27 +90,32 @@ mkdir -p "deployments/${NETWORK}/vaults"
 mkdir "${VAULT_RECORDS}"
 ```
 
-The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, copy the template's manifest and source and give them the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. The block also sets the [constants](../../packages/upshift_share_template/README.md#configure-a-template) that stay fixed once published: `SYMBOL`, and `DECIMALS` read from the asset's Currency. On a later network the package is there already: `mkdir` fails and the block changes nothing. Go on to the build.
+The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, the block copies the template's manifest and source and gives them the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. It also sets the [constants](../../packages/upshift_share_template/README.md#configure-a-template) that stay fixed once published: `SYMBOL`, and `DECIMALS` read from the asset's Currency once `asset_decimals` has checked that `ASSET_CURRENCY` is the Currency of `ASSET`. It makes the package in `${SHARE_DIR}.new` and moves it to `SHARE_DIR` only when every command succeeded, so that a rerun after a failure starts again. On a later network the package is there already: the block stops at its first command and changes nothing. Go on to the build.
 
 ```sh
-mkdir "${SHARE_DIR}" \
-  && mkdir "${SHARE_DIR}/sources" \
-  && cp packages/upshift_share_template/Move.toml packages/upshift_share_template/Move.lock "${SHARE_DIR}" \
-  && cp packages/upshift_share_template/sources/share.move "${SHARE_DIR}/sources/${SHARE_MODULE}.move" \
-  && DECIMALS=$(sui client object "${ASSET_CURRENCY}" --json | jq -er '.content.decimals | floor') \
-  && perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}/Move.toml" "${SHARE_DIR}/Move.lock" \
+[ ! -e "${SHARE_DIR}" ] \
+  && DECIMALS=$(asset_decimals "${ASSET_CURRENCY}" "${ASSET}") \
+  && rm -rf "${SHARE_DIR}.new" \
+  && mkdir -p "${SHARE_DIR}.new/sources" \
+  && cp packages/upshift_share_template/Move.toml packages/upshift_share_template/Move.lock "${SHARE_DIR}.new" \
+  && cp packages/upshift_share_template/sources/share.move "${SHARE_DIR}.new/sources/${SHARE_MODULE}.move" \
+  && perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}.new/Move.toml" "${SHARE_DIR}.new/Move.lock" \
   && perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g;" \
     -e "s/^const DECIMALS: u8 = \d+;/const DECIMALS: u8 = ${DECIMALS};/;" \
     -e "s/^const SYMBOL: vector<u8> = b\"\w+\";/const SYMBOL: vector<u8> = b\"${SYMBOL}\";/;" \
-    "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
+    "${SHARE_DIR}.new/sources/${SHARE_MODULE}.move" \
+  && mv "${SHARE_DIR}.new" "${SHARE_DIR}"
 ```
 
 Then set `NAME`, `DESCRIPTION` and `URL` at the top of `${SHARE_DIR}/sources/${SHARE_MODULE}.move`; the Owner can change these later. Check the constants and build:
 
 ```sh
 grep '^const' "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
-sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}"
+grep -qx "const DECIMALS: u8 = $(asset_decimals "${ASSET_CURRENCY}" "${ASSET}");" "${SHARE_DIR}/sources/${SHARE_MODULE}.move" \
+  && sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}"
 ```
+
+The build runs only when `DECIMALS` is this network's asset's: a vault needs the same decimals for its share and asset, and a later network publishes the source the first one set. If they differ, the symbol cannot serve this network's asset; choose another.
 
 ## 2. Publish it immutable (`CREATOR`)
 
@@ -276,4 +281,4 @@ sui client ptb \
   --sender "@${HOLDER}" --dry-run
 ```
 
-Expect `execution status: success`. Commit `${VAULT_RECORDS}` and `${SHARE_DIR}`.
+Expect `execution status: success`. Format `${SHARE_DIR}` as the [repository README](../../README.md#formatting) says, since CI checks it, then commit `${VAULT_RECORDS}` and `${SHARE_DIR}`.
