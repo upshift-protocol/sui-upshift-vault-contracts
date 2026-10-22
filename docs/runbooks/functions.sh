@@ -10,6 +10,8 @@ published() { jq -r '[.objectChanges[] | select(.type == "published") | .package
 created() { jq -r --arg type "$1" '[.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId] | if length == 1 then .[0] else error("\(length) created objects of type \($type)") end' "$2"; }
 succeeded() { jq -e '.effects.status.status == "success"' "$1" > /dev/null 2>&1; }
 emitted() { jq -r --arg type "$1" --arg field "$2" '[.events[]? | select(.type | contains($type)) | .parsedJson[$field]] | if length == 1 then .[0] else error("\(length) events of type \($type)") end' "$3"; }
+# The lines of a Published.toml's entry for NETWORK.
+_entry() { awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found' "$1"; }
 record_publication() {
   local toml current
   current=$(cat "$1/Published.toml" 2>/dev/null)
@@ -22,46 +24,58 @@ record_publication() {
   fi
   printf '%s\n' "$toml" > "$1/Published.toml" || return 1
   echo "record_publication: $1/Published.toml, [published.${NETWORK}]:"
-  awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found && /^(published-at|version) /' "$1/Published.toml"
+  _entry "$1/Published.toml" | grep -E '^(published-at|version) '
 }
-run_and_record() {
-  local record="$1" chain
-  shift
-  if [ -z "${record}" ]; then
-    echo "run_and_record: name the record" >&2
-    return 1
-  fi
-  if [ "$(dirname "${record}")" = / ]; then
-    echo "run_and_record: ${record} is at the filesystem root; a variable in its path is not set" >&2
-    return 1
-  fi
+# Whether NETWORK is the client's active environment: mainnet and testnet by their chain, any other
+# by the environment's name. $1 names the caller in the message.
+_on_network() {
+  local chain
   chain=$(sui client chain-identifier --format hex) || return 1
   case "${NETWORK}:${chain}" in
     mainnet:35834a8a | testnet:4c78adac) ;;
     mainnet:* | testnet:*)
-      echo "run_and_record: the active environment is chain ${chain}, not ${NETWORK}" >&2
+      echo "$1: the active environment is chain ${chain}, not ${NETWORK}" >&2
       return 1
       ;;
     *)
       if [ "$(sui client active-env)" != "${NETWORK}" ]; then
-        echo "run_and_record: NETWORK is \"${NETWORK}\", not the active environment" >&2
+        echo "$1: NETWORK is \"${NETWORK}\", not the active environment" >&2
         return 1
       fi
       ;;
   esac
-  case "${record}" in
+}
+# Whether a transaction may be kept in the record $2: it is named, on NETWORK, and not a step that
+# succeeded already.
+_recordable() {
+  if [ -z "$2" ]; then
+    echo "$1: name the record" >&2
+    return 1
+  fi
+  if [ "$(dirname "$2")" = / ]; then
+    echo "$1: $2 is at the filesystem root; a variable in its path is not set" >&2
+    return 1
+  fi
+  _on_network "$1" || return 1
+  case "$2" in
     *deployments/*)
-      if succeeded "${record}"; then
-        echo "run_and_record: ${record} already holds a successful transaction" >&2
+      if succeeded "$2"; then
+        echo "$1: $2 already holds a successful transaction" >&2
         return 1
       fi
       ;;
   esac
+}
+run_and_record() {
+  local record="$1"
+  shift
+  _recordable run_and_record "${record}" || return 1
   mkdir -p "$(dirname "${record}")" \
     && "$@" | tee "${record}" \
     | jq -Rrn '[inputs] | join("\n") | . as $text | (fromjson? // null) | if type != "object" then error("the client printed no transaction: \($text)") elif .effects.status.status == "success" then "success", (.events[]? | "\(.type | sub("<.*"; "") | split("::") | last)\t\(.parsedJson | tojson)") else error("the transaction failed: \(.effects.status | tojson)") end'
 }
 execute_and_record() {
+  local code
   if [ ! -s tx.b64 ]; then
     echo "execute_and_record: no tx.b64 here; build_tx did not write one" >&2
     return 1
@@ -70,7 +84,12 @@ execute_and_record() {
     echo "execute_and_record: no signature; SIGNATURE is not set" >&2
     return 1
   fi
+  _recordable execute_and_record "$1" || return 1
   run_and_record "$1" sui client execute-signed-tx --tx-bytes "$(cat tx.b64)" --signatures "$2" --json
+  code=$?
+  # Bytes that reached the chain cannot run again, so the next step builds its own.
+  if jq -e .effects "$1" > /dev/null 2>&1; then rm -f tx.b64; fi
+  return "${code}"
 }
 # An address given as such, or by the name of the variable that holds it, such as OWNER.
 _address() {
@@ -105,7 +124,7 @@ _unset() {
     eval "value=\${${name}-}"
     [ -n "${value}" ] || names="${names}${names:+, }${name}"
   done
-  printf '%s\n' "${names:-none of the IDs and addresses}"
+  printf '%s\n' "${names:-none of the IDs and addresses, so a value of the step itself is missing}"
 }
 build_tx() {
   local sender subcommand="$2" result errors arg
@@ -121,6 +140,7 @@ build_tx() {
         ;;
     esac
   done
+  _on_network build_tx || return 1
   if [ "${subcommand}" = ptb ]; then sender="@${sender}"; fi
   if ! errors=$(sui client "${subcommand}" "$@" --sender "${sender}" --serialize-unsigned-transaction 2>&1 > tx.b64); then
     printf '%s\n' "${errors}" >&2
@@ -143,6 +163,14 @@ build_tx() {
       ;;
   esac
   echo "build_tx: wrote tx.b64, the bytes it simulated. Sign them, then run execute_and_record."
+}
+# The decimals of an asset's Currency, once the object is shown to be the Currency of that asset.
+asset_decimals() {
+  sui client object "$1" --json | jq -er --arg asset "$2" '
+    def short: gsub("0x0+(?=[0-9a-fA-F])"; "0x");
+    ("0x2::coin_registry::Currency<\($asset)>" | short) as $type
+    | if (.objType | short) == $type then .content.decimals | floor
+      else error("\(.objectId) is a \(.objType), not \($type)") end'
 }
 settings() {
   sui client object "$1" --json \
@@ -236,7 +264,7 @@ load_ids() {
 upgrade_record() {
   local cap recorded
   cap=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.version') || return 1
-  recorded=$(awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found && $1 == "version" { print $3 }' packages/upshift_vault/Published.toml 2> /dev/null)
+  recorded=$(_entry packages/upshift_vault/Published.toml 2> /dev/null | awk '$1 == "version" { print $3 }')
   if [ "${recorded}" != "${cap}" ]; then
     echo "upgrade_record: the UpgradeCap is at version ${cap}, but Published.toml records ${recorded:-no version} for ${NETWORK}; record the last upgrade first" >&2
     return 1

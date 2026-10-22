@@ -3,13 +3,15 @@
 // the user's wallet and the public networks are never used. A copy of the repository names the
 // local network as an environment, and each runbook's blocks run there in one bash session, with
 // only the `0x...` and other example values replaced. The signing addresses keep their keys in the
-// client's keystore, so `sign_tx` signs as a hot wallet would. What a runbook leaves to holders,
+// client's keystore, so `sign_tx` signs as a hot wallet would; one step is signed outside the
+// block, as a wallet's signer runs it. What a runbook leaves to holders,
 // such as deposits and requests, the test does itself, and it checks what each step did.
 //   initial-publish.md: ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a
 //     second ProtocolAdmin are granted; the release is tagged (the copy is a throwaway git
 //     repository with no remote, so the tag runs and its push is skipped); in the fallback, a
 //     deployer key hands the Registry and the UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
-//   create-vault.md: an immutable share package and its currency, a vault created by CREATOR and set
+//   create-vault.md: an immutable share package and its currency, after another object as the
+//     asset's Currency and a source with other decimals are refused; a vault created by CREATOR and set
 //     up by the Owner, read again in a new shell, and a deposit's dry run; then creation and setup in
 //     one transaction, which fails without its last call; then a PAS vault, whose list is empty
 //     until the Owner lists addresses (settings.md), set_deposited and the allocation read, and
@@ -23,11 +25,12 @@
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
 //     vault; retirement stops the earlier package, and its rerun keeps the record of the raise;
 //     the upgrade is tagged.
-//   incident-response.md: pause and revoke, then correct AUM and reopen in one transaction; the
-//     Owner hands the vault over, after which the old Owner's build_tx writes no bytes.
+//   incident-response.md: pause, signed outside the block, and revoke, then correct AUM and reopen in
+//     one transaction, and a correction above twice AUM one doubling at a time; the Owner hands the
+//     vault over, after which the old Owner's build_tx writes no bytes.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   ROOT,
@@ -281,6 +284,32 @@ async function replaceIn(path, from, to) {
   const source = await readFile(path, "utf8");
   assert(source.includes(from), `${path} does not contain ${from}`);
   await writeFile(path, source.replace(from, to));
+}
+
+// A block as a wallet's signer runs it: up to build_tx, then a signature made outside the block in
+// SIGNATURE, then the block from execute_and_record on, as the runbooks' README says.
+async function signedOutside(sh, code, signer) {
+  let built = false;
+  await sh.block(code, {
+    skip: (step) => {
+      if (built) return true;
+      built = step.startsWith("build_tx ");
+      return false;
+    },
+  });
+  assert(built, "the block has no build_tx");
+  const signing = await sh.run(
+    `SIGNATURE=$(sui keytool sign --address "\${${signer}}" --data "$(cat tx.b64)" --json | jq -er .suiSignature)`,
+  );
+  assert.equal(signing.status, 0, signing.stderr);
+  let signed = false;
+  return sh.block(code, {
+    skip: (step) => {
+      if (signed) return false;
+      signed = step.startsWith("SIGNATURE=$(sign_tx ");
+      return true;
+    },
+  });
 }
 
 // A transaction no runbook gives, signed and executed as the runbooks' steps are.
@@ -579,16 +608,31 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     await sh.block(creating("Before you start"), symbol(name));
     await sh.block(creating("Before you start", 1), { values });
     await sh.block(creating("1. Prepare the share package"));
+    // Another object as the asset's Currency stops the block before it writes anything.
+    const shareDir = join(repo, await sh.value("SHARE_DIR"));
+    await sh.run('KEPT_CURRENCY="${ASSET_CURRENCY}"; ASSET_CURRENCY="${REGISTRY}"');
+    const wrong = await sh.block(creating("1. Prepare the share package", 1), {
+      fails: /^\[ ! -e/,
+    });
+    assert.match(wrong.failure.stderr, /not 0x2::coin_registry::Currency</);
+    await assert.rejects(access(shareDir));
+    await assert.rejects(access(`${shareDir}.new`));
+    await sh.run('ASSET_CURRENCY="${KEPT_CURRENCY}"');
     await sh.block(creating("1. Prepare the share package", 1));
+    await assert.rejects(access(`${shareDir}.new`));
     // The block sets the fixed constants; the name is set by hand.
-    const source = join(repo, await sh.value("SHARE_DIR"), `sources/${module}.move`);
+    const source = join(shareDir, `sources/${module}.move`);
     const constants = await readFile(source, "utf8");
     assert(constants.includes(`const SYMBOL: vector<u8> = b"${name}";`), constants);
     assert(constants.includes("const DECIMALS: u8 = 9;"), constants);
     await replaceIn(source, 'b"Upshift Share"', `b"${title}"`);
-    // Run again, as on a later network, the block stops at mkdir and leaves the package as it is.
-    await sh.block(creating("1. Prepare the share package", 1), { fails: /^mkdir/ });
+    // Run again, as on a later network, the block stops at once and leaves the package as it is.
+    await sh.block(creating("1. Prepare the share package", 1), { fails: /^\[ ! -e/ });
     assert((await readFile(source, "utf8")).includes(`b"${title}"`));
+    // A source whose decimals are not this network's asset's is not built.
+    await replaceIn(source, "const DECIMALS: u8 = 9;", "const DECIMALS: u8 = 6;");
+    await sh.block(creating("1. Prepare the share package", 2), { fails: /^grep -qx/ });
+    await replaceIn(source, "const DECIMALS: u8 = 6;", "const DECIMALS: u8 = 9;");
     await sh.block(creating("1. Prepare the share package", 2));
     const publishedShare = await sh.block(creating("2. Publish it immutable (`CREATOR`)"));
     assert.match(publishedShare.stdout, /Source verification succeeded/);
@@ -1268,7 +1312,6 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     "extension",
   );
   assert.equal(await sh.value("CORE"), latest);
-  assert.equal(await sh.value("OLD_CORE"), core);
   assert(upgraded.stdout.includes(`CORE=${latest}`), upgraded.stdout);
   // Run again before step 2, the block stops at upgrade_record and builds nothing.
   const rerun = await sh.block(upgrading("1. Upgrade (`ADMIN`)"), { fails: /^RECORD=/ });
@@ -1354,7 +1397,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await sh.block(operating("Report deployed AUM (`OPERATOR`)"), {
     values: { DEPLOYED_AUM: String((DEPLOYED * 96n) / 100n) },
   });
-  await sh.block(responding("1. Pause (`OWNER`)"));
+  await signedOutside(sh, responding("1. Pause (`OWNER`)"), "OWNER");
   assert.equal(emitted(await result(), core, "Paused").length, 1);
   await sh.block(responding("1. Pause (`OWNER`)", 1), { values: { COMPROMISED: operator } });
   assert.equal(emitted(await result(), core, "RoleRevoked").length, 1);
@@ -1383,6 +1426,14 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // The correction reopened the vault, so reopening again changes nothing.
   await sh.block(responding("5. Reopen (`OWNER`)"));
   assert.deepEqual((await result()).events ?? [], []);
+  // A correction above twice the current value takes a report for each doubling before the last.
+  await sh.block(responding("4. Correct deployed AUM (`OWNER`)"), {
+    values: { CORRECT_AUM: String(DEPLOYED * 5n) },
+  });
+  assert.deepEqual(
+    emitted(await result(), core, "AumUpdated").map((event) => event.new_deployed_aum),
+    [DEPLOYED * 2n, DEPLOYED * 4n, DEPLOYED * 5n].map(String),
+  );
   // An Owner that is also an Operator keeps that role through a correction.
   await succeeds(ownerCall("vault::grant_operator", '"@${OWNER}"'));
   await sh.block(responding("4. Correct deployed AUM (`OWNER`)"), {

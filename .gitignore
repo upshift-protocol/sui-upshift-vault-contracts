@@ -11,3 +11,5 @@ sui-prover.log.*
 /tx.b64
 /dry-run.txt
 /result.json
+# A share package that create-vault's step 1 was making when it stopped.
+/packages/*.new/

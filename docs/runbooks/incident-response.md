@@ -79,6 +79,13 @@ read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BP
 REVOKE=(--move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}")
 HELD=$(roles "${VAULT}" | jq '.owner as $owner | any(.roles.OperatorRole[]?; . == $owner)')
 case "${HELD}" in true) REVOKE=() ;; false) ;; *) REVOKE=("") ;; esac
+AUM=$(sui client object "${VAULT}" --json | jq -er '.content.deployed_aum')
+case "${AUM}" in "" | *[!0-9]*) RAISE=("") ;; *) RAISE=() ;; esac
+while [ "${AUM:-0}" -gt 0 ] && [ "$((AUM * 2))" -lt "${CORRECT_AUM}" ]; do AUM=$((AUM * 2)); RAISE+=( \
+  --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth 10000 10000 \
+  --move-call "${CORE}::vault::operator_update_aum<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" operator_auth "${AUM}" @0x6); done
 build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
@@ -91,6 +98,7 @@ build_tx OWNER ptb \
   --move-call "${CORE}::vault::unpause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth \
   --move-call "${CORE}::vault::set_aum_limits<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 10000 10000 \
+  "${RAISE[@]}" \
   --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth 10000 10000 \
   --move-call "${CORE}::vault::operator_update_aum<${ASSET},${SHARE}>" \
@@ -106,9 +114,10 @@ settings "${VAULT}"
 ```
 
 - `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that the vault's Owner held the role before. If `roles` fails, `REVOKE` is an empty argument and `build_tx` refuses it.
-- At 10,000 bps a report can at most double deployed AUM. To raise it further, repeat `set_aum_cumulative_limits` and `operator_update_aum` in the same transaction: setting the cumulative limits closes the window, so each report may double the value before it.
+- At 10,000 bps a report can at most double deployed AUM. For a larger correction, `RAISE` holds a report for each doubling before the last, each after setting the cumulative limits, which closes the window. If the vault's deployed AUM cannot be read, `RAISE` is an empty argument and `build_tx` refuses it.
+- No report can start from zero: with deployed AUM at 0, the simulation aborts with `EReportFromZero`. A new Operator first [sends some idle capital to a subaccount](operations.md#send-capital-to-a-subaccount-operator), and the block then raises AUM from there.
 - To lower AUM and stay paused, drop the `unpause` call.
-- Check that `AumUpdated` has `new_deployed_aum` = `CORRECT_AUM`, then `paused` and `aum_limits` in the settings.
+- Check that the last `AumUpdated` has `new_deployed_aum` = `CORRECT_AUM`, then `paused` and `aum_limits` in the settings.
 
 ## 5. Reopen (`OWNER`)
 
