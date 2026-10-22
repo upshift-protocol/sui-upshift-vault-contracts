@@ -9,6 +9,7 @@ on:
       - packages/upshift_vault/Move.*
       - packages/upshift_vault/sources/**
       - .github/workflows/prover.yml
+      - "!**/*.md"
   push:
     branches: [develop]
     paths:
@@ -17,6 +18,7 @@ on:
       - packages/upshift_vault/Move.*
       - packages/upshift_vault/sources/**
       - .github/workflows/prover.yml
+      - "!**/*.md"
 
 permissions:
   contents: read

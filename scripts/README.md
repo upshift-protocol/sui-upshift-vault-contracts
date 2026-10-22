@@ -13,9 +13,9 @@ node scripts/test_runbooks.mjs
 
 Each script's first line says what it runs and where. A `PASS` line follows for each step or behavior checked, under headings when a script has several parts; a failure stops with an assertion error and exits nonzero. The local-network tests use temporary package copies and keys, never the user's wallet or a public network.
 
-| Script | What it checks | Runs on |
-|---|---|---|
-| [check_auth_types.mjs](check_auth_types.mjs) | Which functions another package can call, which `Auth` a call accepts, and which values it cannot copy or store. | The compiler only |
-| [check_published_toml.mjs](check_published_toml.mjs) | The runbooks' `Published.toml` filter and shell functions. | jq and bash, and zsh when installed, with a stand-in `sui` |
-| [test_coin_vault.mjs](test_coin_vault.mjs) | The PTBs a holder's front end builds: deposit, redemption and a queued withdrawal. | A temporary local network |
-| [test_runbooks.mjs](test_runbooks.mjs) | The [runbooks](../docs/runbooks/README.md), signed as an MPC wallet signs, and that the events add up to the vault's ledger. | A temporary local network |
+| Script                                               | What it checks                                                                                                               | Runs on                                                    |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| [check_auth_types.mjs](check_auth_types.mjs)         | Which functions another package can call, which `Auth` a call accepts, and which values it cannot copy or store.             | The compiler only                                          |
+| [check_published_toml.mjs](check_published_toml.mjs) | The runbooks' `Published.toml` filter and shell functions.                                                                   | jq and bash, and zsh when installed, with a stand-in `sui` |
+| [test_coin_vault.mjs](test_coin_vault.mjs)           | The PTBs a holder's front end builds: deposit, redemption and a queued withdrawal.                                           | A temporary local network                                  |
+| [test_runbooks.mjs](test_runbooks.mjs)               | The [runbooks](../docs/runbooks/README.md), signed as an MPC wallet signs, and that the events add up to the vault's ledger. | A temporary local network                                  |

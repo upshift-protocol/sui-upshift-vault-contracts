@@ -2,13 +2,13 @@
 
 The Operator moves a vault's capital, reports its value and brings requests forward. Anyone finalizes requests and charges and collects fees. These transactions are not kept as records: `RECORD` is `result.json`. Variables and signing: [Runbooks](README.md).
 
-| Variable | Value |
-|---|---|
-| `SUBACCOUNT` | A subaccount the Owner registered with `register_subaccount`. |
-| `AMOUNT` | Asset base units. |
+| Variable       | Value                                                                         |
+| -------------- | ----------------------------------------------------------------------------- |
+| `SUBACCOUNT`   | A subaccount the Owner registered with `register_subaccount`.                 |
+| `AMOUNT`       | Asset base units.                                                             |
 | `DEPLOYED_AUM` | The value of all the vault's capital at its subaccounts, in asset base units. |
-| `REQUEST` | A withdrawal request: `request_id` in its `WithdrawalRequested` event. |
-| `CAPITAL` | An asset Coin that `OPERATOR` owns. |
+| `REQUEST`      | A withdrawal request: `request_id` in its `WithdrawalRequested` event.        |
+| `CAPITAL`      | An asset Coin that `OPERATOR` owns.                                           |
 
 ## Read the vault
 

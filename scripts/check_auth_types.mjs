@@ -64,79 +64,157 @@ public fun create<A>(
 // reason when it must reject it.
 const groups = {
   Registry: [
-    ["registry::auth", `public fun issue(registry: &Registry, ctx: &TxContext): Auth<Registry, ProtocolAdminRole> {
+    [
+      "registry::auth",
+      `public fun issue(registry: &Registry, ctx: &TxContext): Auth<Registry, ProtocolAdminRole> {
     registry::auth(registry, ctx)
 }
-`, null],
-    ["registry::uid_mut", `public fun borrow_uid(registry: &mut Registry): &mut UID {
+`,
+      null,
+    ],
+    [
+      "registry::uid_mut",
+      `public fun borrow_uid(registry: &mut Registry): &mut UID {
     registry::uid_mut(registry)
 }
-`, "package-only"],
-    ["grant_protocol_admin, VaultCreator Auth", `public fun grant(registry: &mut Registry, proof: &Auth<Registry, VaultCreatorRole>) {
+`,
+      "package-only",
+    ],
+    [
+      "grant_protocol_admin, VaultCreator Auth",
+      `public fun grant(registry: &mut Registry, proof: &Auth<Registry, VaultCreatorRole>) {
     registry::grant_protocol_admin(registry, proof, @0xB)
 }
-`, "wrong role"],
-    ["grant_protocol_admin, other scope's Auth", `public fun grant(registry: &mut Registry, proof: &Auth<ScopeA, ProtocolAdminRole>) {
+`,
+      "wrong role",
+    ],
+    [
+      "grant_protocol_admin, other scope's Auth",
+      `public fun grant(registry: &mut Registry, proof: &Auth<ScopeA, ProtocolAdminRole>) {
     registry::grant_protocol_admin(registry, proof, @0xB)
 }
-`, "wrong scope"],
+`,
+      "wrong scope",
+    ],
   ],
   Auth: [
-    ["auth::addr", `public fun read(proof: &Auth<ScopeA, OperatorRole>): address {
+    [
+      "auth::addr",
+      `public fun read(proof: &Auth<ScopeA, OperatorRole>): address {
     auth::addr(proof)
 }
-`, null],
-    ["auth::new", `public fun issue(roles: &Roles, sender: address): Auth<ScopeA, OperatorRole> {
+`,
+      null,
+    ],
+    [
+      "auth::new",
+      `public fun issue(roles: &Roles, sender: address): Auth<ScopeA, OperatorRole> {
     auth::new(roles, sender)
 }
-`, "package-only"],
-    ["copy an Auth", `public fun duplicate(proof: &Auth<ScopeA, OperatorRole>): Auth<ScopeA, OperatorRole> {
+`,
+      "package-only",
+    ],
+    [
+      "copy an Auth",
+      `public fun duplicate(proof: &Auth<ScopeA, OperatorRole>): Auth<ScopeA, OperatorRole> {
     *proof
 }
-`, "no copy"],
-    ["Auth in a store struct", `public struct StoredAuth has store { proof: Auth<ScopeA, OperatorRole> }
-`, "no store"],
+`,
+      "no copy",
+    ],
+    [
+      "Auth in a store struct",
+      `public struct StoredAuth has store { proof: Auth<ScopeA, OperatorRole> }
+`,
+      "no store",
+    ],
   ],
   "Vault creation": [
-    ["fees::new_params, vault_params::new", `public fun build(): VaultParams {
+    [
+      "fees::new_params, vault_params::new",
+      `public fun build(): VaultParams {
     let fee_params = fees::new_params(0, 0, 0, 0, vector[], vector[]);
     vault_params::new(@0xA, vector[], 0, 0, 0, 0, 0, 0, 0, 0, 0, fee_params)
 }
-`, null],
-    ["VaultParams in a store struct", `#[allow(unused_field)]
+`,
+      null,
+    ],
+    [
+      "VaultParams in a store struct",
+      `#[allow(unused_field)]
 public struct StoredParams has store { params: VaultParams }
-`, "no store"],
-    ["FeeParams in a store struct", `#[allow(unused_field)]
+`,
+      "no store",
+    ],
+    [
+      "FeeParams in a store struct",
+      `#[allow(unused_field)]
 public struct StoredParams has store { params: FeeParams }
-`, "no store"],
-    ["create_vault, share type with key", createVault("public struct Fresh has key { id: UID }", "Fresh"), null],
+`,
+      "no store",
+    ],
+    [
+      "create_vault, share type with key",
+      createVault("public struct Fresh has key { id: UID }", "Fresh"),
+      null,
+    ],
     // A one-time-witness type comes from the legacy coin API, whose regulated state the
     // CoinRegistry cannot tell after migration.
-    ["create_vault, one-time witness share", createVault("public struct Legacy has drop {}", "Legacy"), "no key"],
+    [
+      "create_vault, one-time witness share",
+      createVault("public struct Legacy has drop {}", "Legacy"),
+      "no key",
+    ],
   ],
   "Price and fees": [
-    ["vault::share_price", `public fun price<A, S>(vault: &Vault<A, S>, registry: &Registry): u128 {
+    [
+      "vault::share_price",
+      `public fun price<A, S>(vault: &Vault<A, S>, registry: &Registry): u128 {
     vault::share_price(vault, registry)
 }
-`, null],
-    ["share_math::share_price", `public fun price(): u128 { share_math::share_price(1, 1, 6) }
-`, "package-only"],
-    ["fees::instant_redemption_fee", `public fun fee(): u64 { fees::instant_redemption_fee(1, 1) }
-`, "package-only"],
+`,
+      null,
+    ],
+    [
+      "share_math::share_price",
+      `public fun price(): u128 { share_math::share_price(1, 1, 6) }
+`,
+      "package-only",
+    ],
+    [
+      "fees::instant_redemption_fee",
+      `public fun fee(): u64 { fees::instant_redemption_fee(1, 1) }
+`,
+      "package-only",
+    ],
   ],
   "Withdrawal request": [
-    ["withdrawal::destroy", `public fun take<S>(request: WithdrawalRequest<S>): sui::balance::Balance<S> {
+    [
+      "withdrawal::destroy",
+      `public fun take<S>(request: WithdrawalRequest<S>): sui::balance::Balance<S> {
     withdrawal::destroy(request)
 }
-`, "package-only"],
-    ["WithdrawalRequest in an object", `#[allow(unused_field)]
+`,
+      "package-only",
+    ],
+    [
+      "WithdrawalRequest in an object",
+      `#[allow(unused_field)]
 public struct Holder<phantom S> has key { id: UID, request: WithdrawalRequest<S> }
-`, "no store"],
+`,
+      "no store",
+    ],
   ],
 };
-const width = Math.max(...Object.values(groups).flat().map(([tried]) => tried.length));
+const width = Math.max(
+  ...Object.values(groups)
+    .flat()
+    .map(([tried]) => tried.length),
+);
 
-console.log("check_auth_types: one package per case, built against upshift_vault; PASS = expected verdict.");
+console.log(
+  "check_auth_types: one package per case, built against upshift_vault; PASS = expected verdict.",
+);
 const temporary = await mkdtemp(join(tmpdir(), "upshift-auth-types-"));
 try {
   let index = 0;
@@ -145,15 +223,30 @@ try {
     for (const [tried, body, reason] of cases) {
       const packagePath = join(temporary, String(index++));
       await mkdir(join(packagePath, "sources"), { recursive: true });
-      await writeFile(join(packagePath, "Move.toml"),
-        '[package]\nname = "auth_type_checks"\nedition = "2024"\n'
-        + '[dependencies]\nupshift_vault = { local = '
-        + JSON.stringify(join(ROOT, "packages/upshift_vault")) + " }\n",
+      await writeFile(
+        join(packagePath, "Move.toml"),
+        '[package]\nname = "auth_type_checks"\nedition = "2024"\n' +
+          "[dependencies]\nupshift_vault = { local = " +
+          JSON.stringify(join(ROOT, "packages/upshift_vault")) +
+          " }\n",
       );
-      await writeFile(join(packagePath, "sources/checks.move"), "#[allow(unused_use)]\n" + imports + body);
-      const result = await runCommand([
-        "sui", "move", "--warnings-are-errors", "build", "--path", packagePath, "--build-env", "testnet",
-      ], 120_000);
+      await writeFile(
+        join(packagePath, "sources/checks.move"),
+        "#[allow(unused_use)]\n" + imports + body,
+      );
+      const result = await runCommand(
+        [
+          "sui",
+          "move",
+          "--warnings-are-errors",
+          "build",
+          "--path",
+          packagePath,
+          "--build-env",
+          "testnet",
+        ],
+        120_000,
+      );
       const output = (result.stdout + result.stderr).replace(/\x1b\[[0-9;]*m/g, "");
       if (reason === null) {
         assert.equal(result.status, 0, output);
