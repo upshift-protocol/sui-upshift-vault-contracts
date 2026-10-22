@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Check the runbooks' shell tooling without a network: scripts/published_toml.jq, which rewrites
-// Published.toml from a recorded publish or upgrade, and the functions that docs/runbooks/README.md
-// defines. The records are made up, shaped as `sui client execute-signed-tx --json` prints them,
-// and a stand-in `sui` on PATH answers the functions' calls.
+// Published.toml from a recorded publish or upgrade, and the functions in docs/runbooks/functions.sh,
+// sourced as a session sources them. The records are made up, shaped as `sui client
+// execute-signed-tx --json` prints them, and a stand-in `sui` on PATH answers the functions' calls.
 //   published_toml.jq: a first publish, a second network and upgrades change only that network's
 //     entry; a file in an older key order keeps its notes and other entries, and the entry is
 //     rewritten in the current key order; an immutable package has no upgrade-capability, and
@@ -11,10 +11,18 @@
 //   Shell functions, in bash and in zsh when installed: published, created and emitted read one ID
 //     or fail; roles lists the Owner, its nominee, then the other holders, and fails past 50
 //     holders, for an object without roles or one it cannot read; record_publication writes
-//     Published.toml and leaves it as it was on a refusal; execute_and_record keeps each record and
-//     never overwrites a successful one; run_and_record executes nothing when NETWORK is not the
-//     client's, and keeps a transaction the client executes itself the same way.
-//   Pasting the block into an interactive zsh defines the functions without errors.
+//     Published.toml, says what it wrote and leaves it as it was on a refusal; execute_and_record keeps each record,
+//     never overwrites a successful one, prints its events, shows what the client printed instead
+//     of a transaction, executes nothing without a signature and removes the bytes once they
+//     reached the chain; run_and_record executes nothing when NETWORK is not the client's, and keeps
+//     a transaction the client executes itself the same way;
+//     build_tx writes tx.b64 only after a successful simulation, names an unset variable and builds
+//     nothing on another network; settings prints what was decided and a rate scheduled on a later
+//     page of the vault's fields, and nothing when it cannot read them; asset_decimals reads a
+//     Currency's decimals only for its asset; sign_tx signs with a key in the client's keystore or says
+//     what to do without one; load_ids reads and prints the IDs the successful records hold and
+//     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded.
+//   Pasted into an interactive zsh, a runbook's block reads its comments as comments.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -28,7 +36,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROOT, quote, runbookFunctions } from "./lib/sui_localnet.mjs";
+import { ROOT, RUNBOOK_FUNCTIONS, quote } from "./lib/sui_localnet.mjs";
 
 const FILTER = join(ROOT, "scripts/published_toml.jq");
 const SUI = "sui 1.81.1-e04cf9aa915c";
@@ -241,7 +249,13 @@ case "$*" in
   "client chain-identifier --format hex") echo "${TESTNET}" ;;
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
-  "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
+  "client object "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
+  "client dynamic-field "*" --limit "*" --cursor "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.$7.json" ;;
+  "client dynamic-field "*" --limit "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.json" ;;
+  "client serialized-tx "*" --dry-run") echo "$*" >> "$STUB_BUILT"; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] || { echo "dry run error" >&2; exit 1; } ;;
+  "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
+  "keytool sign --address $STUB_KEY --data "*" --json") echo '{"suiSignature":"SIGNED"}' ;;
+  "keytool sign "*) echo "Cannot find key for address" >&2; exit 1 ;;
   *) echo "unexpected sui $*" >&2; exit 1 ;;
 esac
 `;
@@ -281,29 +295,116 @@ const vaultCreated = {
   ],
 };
 
-// Objects as `sui client object --json` and `sui client dynamic-field --json` print them: a vault
-// with a pending nominee, one whose Operators were all revoked, and one with a second page.
+// Objects as `sui client object --json` and `sui client dynamic-field --json` print them, the
+// fields of an object under its ID with ".fields" and a later page's cursor: a vault with a pending
+// nominee, one whose Operators were all revoked, and one with a second page.
 const BAG = id("b");
 const holder = (role, addr) => ({
   name: { name: `${CORE}::roles::RoleKey<${CORE}::roles::${role}>` },
   fieldObject: { json: { name: { pos0: addr } } },
 });
-const withRoles = (owner, pendingOwner, bag) => ({
-  objectId: id("4"),
+const VAULT_TYPE = `${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
+const withRoles = (objectId, owner, pendingOwner, bag) => ({
+  objectId,
+  objType: VAULT_TYPE,
   content: { roles: { members: { id: bag, size: "2" }, owner, pending_owner: pendingOwner } },
 });
 const NOMINATED_UNTIL = 1792146001234;
+// A vault's settings, as `settings` prints them, and the vault around them.
+const VAULT = `0x${"12".repeat(32)}`;
+const ASSET_CURRENCY = `0x${"35".repeat(32)}`;
+const SETTINGS = {
+  paused: false,
+  queue_attached: true,
+  subaccount_count: "1",
+  min_deposit: "1000",
+  deposit_cap: "9000",
+  max_deposit_amount: "3000",
+  max_withdrawal_amount: "2000",
+  cooldown_ms: "0",
+  fulfillment_window_ms: "604800000",
+  timelock_delay_ms: "86400000",
+  aum_limits: {
+    increase_bps: "1000",
+    decrease_bps: "500",
+    cumulative_increase_bps: "1000",
+    cumulative_decrease_bps: "500",
+  },
+  fees: {
+    management_fee_bps: "100",
+    performance_fee_rate: "0",
+    instant_redemption_fee_bps: "50",
+    watermark_window_ms: "86400000",
+    fee_collectors: [{ addr: id("3"), pct: "1000000" }],
+    performance_fee_recipients: [],
+  },
+};
+const { aum_limits: aumLimits, fees: feeSettings, ...vaultSettings } = SETTINGS;
+const vaultObject = (objectId) => ({
+  objectId,
+  objType: VAULT_TYPE,
+  content: {
+    ...vaultSettings,
+    idle: "7",
+    deployed_aum: "5",
+    aum_limits: { ...aumLimits, window_open: true, window_base: "5" },
+    fee_state: { ...feeSettings, high_watermark: "1000000", fees_timestamp_ms: "1" },
+  },
+});
+const field = (name, value) => ({ name: { name }, fieldObject: { json: { value } } });
+// A management fee rate scheduled on VAULT, and a vault with none.
+const [RATE_FROM, RATE_UNTIL] = [1792232401234, 1792232401234 + 1_209_600_000];
+const QUIET_VAULT = `0x${"13".repeat(32)}`;
 const OBJECTS = {
-  [id("4")]: withRoles(id("3"), { nominee: id("8"), expires_at_ms: String(NOMINATED_UNTIL) }, BAG),
-  [BAG]: { dynamicFields: [holder("OperatorRole", id("9")), holder("OperatorRole", id("2"))] },
-  [id("5")]: withRoles(id("3"), null, id("6")),
-  [id("6")]: { dynamicFields: null },
-  [id("7")]: withRoles(null, null, id("1")),
-  [id("1")]: { dynamicFields: [holder("ProtocolAdminRole", id("3"))], nextPageToken: "AAAA" },
+  [id("4")]: withRoles(
+    id("4"),
+    id("3"),
+    { nominee: id("8"), expires_at_ms: String(NOMINATED_UNTIL) },
+    BAG,
+  ),
+  [`${BAG}.fields`]: {
+    dynamicFields: [holder("OperatorRole", id("9")), holder("OperatorRole", id("2"))],
+  },
+  [id("5")]: withRoles(id("5"), id("3"), null, id("6")),
+  [`${id("6")}.fields`]: { dynamicFields: null },
+  [id("7")]: withRoles(id("7"), null, null, id("1")),
+  [`${id("1")}.fields`]: {
+    dynamicFields: [holder("ProtocolAdminRole", id("3"))],
+    nextPageToken: "AAAA",
+  },
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
+  // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
+  [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
+  // A deposit asset's Currency: the framework's address short, the asset's in full.
+  [ASSET_CURRENCY]: {
+    objectId: ASSET_CURRENCY,
+    objType: `0x2::coin_registry::Currency<0x${"0".repeat(62)}ab::usdc::USDC>`,
+    content: { decimals: 6 },
+  },
+  [VAULT]: vaultObject(VAULT),
+  // Its fields over two pages: the caps and a key of another package, then the scheduled rate.
+  [`${VAULT}.fields`]: {
+    dynamicFields: [
+      field(`${CORE}::vault::TreasuryCapKey`, id("5")),
+      field(`${SHARE}::vault::MgmtFeeKey`, id("6")),
+    ],
+    nextPageToken: "PAGE2",
+  },
+  [`${VAULT}.fields.PAGE2`]: {
+    dynamicFields: [
+      field(`${CORE}::vault::MgmtFeeKey`, {
+        value: "150",
+        ready_at_ms: String(RATE_FROM),
+        expires_at_ms: String(RATE_UNTIL),
+      }),
+    ],
+    // No page follows in the stand-in: settings stops at the rate.
+    nextPageToken: "PAGE3",
+  },
+  [QUIET_VAULT]: vaultObject(QUIET_VAULT),
+  [`${QUIET_VAULT}.fields`]: { dynamicFields: [field(`${CORE}::vault::TreasuryCapKey`, id("5"))] },
 };
 
-const functions = await runbookFunctions();
 for (const shell of ["bash", "zsh"].filter(
   (name) => spawnSync(name, ["-c", "true"]).status === 0,
 )) {
@@ -336,7 +437,7 @@ for (const shell of ["bash", "zsh"].filter(
       record("two-caps", twoCaps),
     ];
     const run = (command, { cwd = ROOT, env = {} } = {}) =>
-      spawnSync(shell, ["-c", `${functions}\nNETWORK=testnet\n${command}`], {
+      spawnSync(shell, ["-c", `source ${quote(RUNBOOK_FUNCTIONS)}\nNETWORK=testnet\n${command}`], {
         cwd,
         encoding: "utf8",
         env: {
@@ -380,20 +481,24 @@ for (const shell of ["bash", "zsh"].filter(
     }
     console.log("  PASS  published, created, emitted: one ID from a record, or an error");
 
-    // roles prints the Owner, its pending nominee, then the other holders in order.
+    // roles prints the object, its Owner and pending nominee, and the holders of each role in order.
     const deadline = new Date(Math.floor(NOMINATED_UNTIL / 1000) * 1000)
       .toISOString()
       .replace(".000Z", "Z");
-    assert.equal(
-      output(`roles ${id("4")}`),
-      [
-        `OwnerRole\t${id("3")}`,
-        `OwnerRole\t${id("8")}\tnominated until ${deadline}`,
-        `OperatorRole\t${id("2")}`,
-        `OperatorRole\t${id("9")}`,
-      ].join("\n"),
-    );
-    assert.equal(output(`roles ${id("5")}`), `OwnerRole\t${id("3")}`);
+    assert.deepEqual(JSON.parse(output(`roles ${id("4")}`)), {
+      object: id("4"),
+      type: VAULT_TYPE,
+      owner: id("3"),
+      pending_owner: { nominee: id("8"), until: deadline },
+      roles: { OperatorRole: [id("2"), id("9")] },
+    });
+    assert.deepEqual(JSON.parse(output(`roles ${id("5")}`)), {
+      object: id("5"),
+      type: VAULT_TYPE,
+      owner: id("3"),
+      pending_owner: null,
+      roles: {},
+    });
     for (const [object, message] of [
       [id("7"), /more than 50 role holders/],
       [id("e"), /the object holds no roles/],
@@ -407,12 +512,25 @@ for (const shell of ["bash", "zsh"].filter(
     rmSync(reads);
     assert.equal(run(`roles ${id("0")}`).stdout, "");
     assert.equal(readFileSync(reads, "utf8"), "object\n");
-    console.log("  PASS  roles: the Owner, its nominee, then the other holders, or an error");
+    console.log(
+      "  PASS  roles: the object, its Owner, a nominee and each role's holders, or an error",
+    );
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
-    output(`record_publication ${quote(pkg)} ${quote(publishRecord)}`);
+    assert.equal(
+      output(`record_publication ${quote(pkg)} ${quote(publishRecord)}`),
+      [
+        `record_publication: ${pkg}/Published.toml, [published.testnet]:`,
+        `published-at = "${CORE}"`,
+        "version = 1",
+      ].join("\n"),
+    );
     assert.equal(readFileSync(toml, "utf8"), first);
+    assert.equal(
+      output(`record_publication ${quote(pkg)} ${quote(publishRecord)}`),
+      `record_publication: ${pkg}/Published.toml already holds this record`,
+    );
     output(`record_publication ${quote(pkg)} ${quote(upgradeRecord)}`);
     const current = readFileSync(toml, "utf8");
     assert(current.includes(entry({ at: UPGRADED, version: 2 })), current);
@@ -427,10 +545,12 @@ for (const shell of ["bash", "zsh"].filter(
 
     // execute_and_record runs where tx.b64 is, as the signing steps do.
     const calls = join(directory, "calls");
-    writeFileSync(join(directory, "tx.b64"), "AAAA");
-    const recorded = (command, result = publish) => {
+    const bytes = join(directory, "tx.b64");
+    // Each run starts from bytes that build_tx would have written.
+    const recorded = (command, result = publish, { built = true } = {}) => {
+      if (built) writeFileSync(bytes, "AAAA");
       const executed = join(directory, "executed.json");
-      writeFileSync(executed, JSON.stringify(result));
+      writeFileSync(executed, typeof result === "string" ? result : JSON.stringify(result));
       return run(command, { cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls } });
     };
     const execute = (path, result) => recorded(`execute_and_record ${quote(path)} SIG`, result);
@@ -439,8 +559,10 @@ for (const shell of ["bash", "zsh"].filter(
     const kept = join(directory, "deployments/testnet/core/publish.json");
     const saved = execute(kept);
     assert.equal(saved.status, 0, saved.stderr);
-    assert.equal(saved.stdout.trim(), "true");
+    assert.equal(saved.stdout.trim(), "success");
     assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), publish);
+    // Bytes that reached the chain are gone, so that no later step executes them again.
+    assert(!existsSync(bytes));
     // No name, or a name left from a step that succeeded, stops before the transaction executes.
     for (const [path, message] of [
       ["", /name the record/],
@@ -449,6 +571,7 @@ for (const shell of ["bash", "zsh"].filter(
       const stopped = execute(path, upgrade(UPGRADED, 2));
       assert.notEqual(stopped.status, 0);
       assert.match(stopped.stderr, message);
+      assert(existsSync(bytes));
     }
     assert.equal(executions(), 1);
     assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), publish);
@@ -457,12 +580,36 @@ for (const shell of ["bash", "zsh"].filter(
     const grant = join(directory, "deployments/testnet/core/grant-vault-creator.json");
     assert.notEqual(execute(grant, failure).status, 0);
     assert.deepEqual(JSON.parse(readFileSync(grant, "utf8")), failure);
-    assert.equal(execute(grant).stdout.trim(), "true");
+    assert(!existsSync(bytes));
+    assert.equal(execute(grant).stdout.trim(), "success");
     const scratch = join(directory, "result.json");
-    assert.equal(execute(scratch).stdout.trim(), "true");
-    assert.equal(execute(scratch).stdout.trim(), "true");
+    assert.equal(execute(scratch).stdout.trim(), "success");
+    assert.equal(execute(scratch).stdout.trim(), "success");
     assert.equal(executions(), 5);
-    console.log("  PASS  execute_and_record: keeps each record; never overwrites a successful one");
+    // What the client prints instead of a transaction is shown as it is, and its rerun replaces it.
+    const upgraded = join(directory, "deployments/testnet/core/upgrade-2.json");
+    const rejected = execute(upgraded, "Invalid generic signature\n");
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /the client printed no transaction: Invalid generic signature/);
+    // Bytes the chain never saw stay, to be signed again.
+    assert(existsSync(bytes));
+    assert.equal(execute(upgraded).stdout.trim(), "success");
+    // No signature, or no bytes, stops before anything executes, and so does a record whose path
+    // lost its directory to an unset variable.
+    assert.match(execute("/publish-share.json").stderr, /a variable in its path is not set/);
+    assert.match(
+      recorded(`execute_and_record ${quote(scratch)} ''`).stderr,
+      /no signature; SIGNATURE is not set/,
+    );
+    rmSync(bytes);
+    assert.match(
+      recorded(`execute_and_record ${quote(scratch)} SIG`, publish, { built: false }).stderr,
+      /no tx\.b64 here; build_tx did not write one/,
+    );
+    assert.equal(executions(), 7);
+    console.log(
+      "  PASS  execute_and_record: keeps each record, never overwrites a successful one, removes executed bytes",
+    );
     // A NETWORK that is not the client's stops before the transaction executes: mainnet and testnet
     // by their chain, any other by the active environment's name.
     for (const [network, message] of [
@@ -476,39 +623,294 @@ for (const shell of ["bash", "zsh"].filter(
       assert.notEqual(stopped.status, 0, network);
       assert.match(stopped.stderr, message);
     }
-    assert.equal(executions(), 5);
+    assert.equal(executions(), 7);
     assert.equal(
       recorded(`NETWORK=localnet\nexecute_and_record ${quote(scratch)} SIG`).stdout.trim(),
-      "true",
+      "success",
     );
     // A transaction the client executes itself is kept the same way, and only once.
     const handover = join(directory, "deployments/testnet/core/handover.json");
     const runAndRecord = `run_and_record ${quote(handover)} sui client ptb --json`;
-    assert.equal(recorded(runAndRecord).stdout.trim(), "true");
+    assert.equal(recorded(runAndRecord).stdout.trim(), "success");
     assert.match(
       recorded(runAndRecord, upgrade(UPGRADED, 2)).stderr,
       /already holds a successful transaction/,
     );
     assert.deepEqual(JSON.parse(readFileSync(handover, "utf8")), publish);
-    assert.equal(executions(), 7);
+    assert.equal(executions(), 9);
     console.log(
       "  PASS  run_and_record: another network executes nothing; a direct execution is kept once",
     );
+    // Each event follows on a line of its own, by name and with its fields.
+    assert.deepEqual(execute(scratch, vaultCreated).stdout.trim().split("\n"), [
+      "success",
+      `RoleGranted\t{"addr":"${id("3")}"}`,
+      `VaultCreated\t{"vault_id":"${id("4")}","owner":"${id("3")}"}`,
+    ]);
+    console.log("  PASS  execute_and_record: prints each event after success");
+
+    // build_tx removes the bytes of an earlier step and writes new ones only after a successful
+    // simulation, which it keeps with the build's output; ptb takes the sender with @, publish and
+    // upgrade without. A command that fails prints its errors.
+    const signing = join(directory, "signing");
+    const built = join(directory, "built");
+    mkdirSync(signing);
+    const build = (command, status, env = {}) =>
+      run(command, {
+        cwd: signing,
+        env: { STUB_STATUS: status, STUB_BUILT: built, ...env },
+      });
+    // The sender by its variable's name, here; by its address, in the publish below.
+    const ptb = `OWNER=${id("3")}\nbuild_tx OWNER ptb --move-call 0x2::clock::timestamp_ms @0x6`;
+    // An unset variable stops it before the client runs, and is named.
+    for (const [command, message] of [
+      ['build_tx "" ptb', /build_tx: name the signer/],
+      ["build_tx OWNER ptb", /build_tx: OWNER is not set/],
+      [
+        'build_tx "0x1 OWNER" ptb',
+        /build_tx: 0x1 OWNER is neither an address nor a variable's name/,
+      ],
+      [
+        `CORE=\nbuild_tx ${id("3")} ptb --move-call "\${CORE}::vault::pause"`,
+        /"::vault::pause" lacks a value\. Not set now: .*CORE/,
+      ],
+      [`build_tx ${id("3")} ptb --move-call 0x2::m::f "@"`, /"@" lacks a value/],
+      [
+        `NETWORK=mainnet\n${ptb}`,
+        /build_tx: the active environment is chain 4c78adac, not mainnet/,
+      ],
+      [`build_tx ${id("3")} ptb --move-call "::vault::pause<${id("1")}::a::A,>"`, /lacks a value/],
+    ]) {
+      const stopped = build(command, "success");
+      assert.notEqual(stopped.status, 0, command);
+      assert.match(stopped.stderr, message);
+    }
+    writeFileSync(join(signing, "tx.b64"), "AAAA");
+    for (const [status, printed] of [
+      [
+        "failure due to MoveAbort(auth)",
+        "Dry run completed, execution status: failure due to MoveAbort(auth)",
+      ],
+      ["", "build_tx: the simulation printed no status; see dry-run.txt"],
+    ]) {
+      const refused = build(ptb, status);
+      assert.notEqual(refused.status, 0, status);
+      assert.equal(refused.stdout.trim(), printed);
+      assert(!existsSync(join(signing, "tx.b64")));
+    }
+    for (const [env, message] of [
+      [{ STUB_DRY_RUN_FAILS: "1" }, /dry run error/],
+      [{ STUB_SERIALIZE_FAILS: "1" }, /network error/],
+    ]) {
+      const failed = build(ptb, "success", env);
+      assert.notEqual(failed.status, 0, JSON.stringify(env));
+      assert.match(failed.stderr, message);
+      assert(!existsSync(join(signing, "tx.b64")));
+    }
+    const publishing = build(`build_tx ${id("3")} publish packages/upshift_vault`, "success");
+    assert.equal(publishing.status, 0, publishing.stderr);
+    assert.equal(publishing.stderr, "");
+    assert.deepEqual(publishing.stdout.trim().split("\n"), [
+      "Dry run completed, execution status: success",
+      "build_tx: wrote tx.b64, the bytes it simulated. Sign them, then run execute_and_record.",
+    ]);
+    assert.equal(readFileSync(join(signing, "tx.b64"), "utf8"), "BYTES\n");
+    assert.equal(
+      readFileSync(join(signing, "dry-run.txt"), "utf8"),
+      "Dry run completed, execution status: success\n",
+    );
+    // Each build is serialized once, and the dry run simulates those very bytes.
+    const serializePtb = `client ptb --move-call 0x2::clock::timestamp_ms @0x6 --sender @${id("3")} --serialize-unsigned-transaction`;
+    const simulate = "client serialized-tx BYTES --dry-run";
+    assert.deepEqual(readFileSync(built, "utf8").trim().split("\n"), [
+      serializePtb,
+      simulate,
+      serializePtb,
+      simulate,
+      serializePtb,
+      simulate,
+      serializePtb,
+      `client publish packages/upshift_vault --sender ${id("3")} --serialize-unsigned-transaction`,
+      simulate,
+    ]);
+    console.log("  PASS  build_tx: writes tx.b64 only after a successful simulation");
+
+    // settings prints the values decided at creation, not the vault's ledger or windows, and the
+    // rate scheduled in the vault's own field, read page by page until it is found.
+    const isoSecond = (ms) =>
+      new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
+    assert.deepEqual(JSON.parse(output(`settings ${VAULT}`)), {
+      vault: VAULT,
+      type: VAULT_TYPE,
+      ...SETTINGS,
+      fees: {
+        ...feeSettings,
+        pending_management_fee: {
+          bps: "150",
+          from: isoSecond(RATE_FROM),
+          until: isoSecond(RATE_UNTIL),
+        },
+      },
+    });
+    assert.deepEqual(JSON.parse(output(`settings ${QUIET_VAULT}`)), {
+      vault: QUIET_VAULT,
+      type: VAULT_TYPE,
+      ...SETTINGS,
+      fees: { ...feeSettings, pending_management_fee: null },
+    });
+    // When the object or its fields cannot be read, settings prints nothing.
+    for (const object of [id("0"), id("4")]) {
+      const failed = run(`settings ${object}`);
+      assert.notEqual(failed.status, 0, object);
+      assert.equal(failed.stdout, "", object);
+    }
+    console.log("  PASS  settings: the vault's settings and its scheduled rate, or an error");
+
+    // asset_decimals reads the decimals only from the asset's own Currency, in either address form.
+    assert.equal(output(`asset_decimals ${ASSET_CURRENCY} 0xab::usdc::USDC`), "6");
+    assert.equal(output(`asset_decimals ${ASSET_CURRENCY} 0x00ab::usdc::USDC`), "6");
+    for (const [object, asset] of [
+      [ASSET_CURRENCY, "0xab::usdt::USDT"],
+      [VAULT, "0xab::usdc::USDC"],
+    ]) {
+      const refused = run(`asset_decimals ${object} ${asset}`);
+      assert.notEqual(refused.status, 0, object);
+      assert.match(refused.stderr, /is a .*, not 0x2::coin_registry::Currency<0xab::/);
+    }
+    console.log("  PASS  asset_decimals: a Currency's decimals, only for the asset's Currency");
+
+    // sign_tx signs tx.b64 with a key in the client's keystore, and says what to do without one.
+    const sign = (command) => run(command, { cwd: signing, env: { STUB_KEY: id("3") } });
+    assert.equal(sign(`sign_tx ${id("3")}`).stdout.trim(), "SIGNED");
+    const keyless = sign(`sign_tx ${id("9")}`);
+    assert.notEqual(keyless.status, 0);
+    assert.match(keyless.stderr, /Cannot find key for address/);
+    assert.match(
+      keyless.stderr,
+      /keytool could not sign as 0x9+\. If its key is not in the client's keystore, sign tx\.b64 with its wallet/,
+    );
+    assert.match(sign("sign_tx ''").stderr, /sign_tx: name the signer/);
+    assert.match(sign("sign_tx OWNER").stderr, /sign_tx: OWNER is not set/);
+    assert.equal(sign(`OWNER=${id("3")}\nsign_tx OWNER`).stdout.trim(), "SIGNED");
+    rmSync(join(signing, "tx.b64"));
+    assert.match(sign(`sign_tx ${id("3")}`).stderr, /no tx\.b64 here; build_tx did not write one/);
+    console.log("  PASS  sign_tx: a keystore signature, or what to do without the key");
+
+    // load_ids reads the IDs that the network's successful records hold, and prints them.
+    const ids = join(directory, "ids");
+    const vaultIds = join(ids, "deployments/testnet/vaults/UPV");
+    mkdirSync(join(ids, "deployments/testnet/core"), { recursive: true });
+    mkdirSync(vaultIds, { recursive: true });
+    const METADATA_CAP = `0x${"34".repeat(32)}`;
+    writeFileSync(join(ids, "deployments/testnet/core/publish.json"), JSON.stringify(publish));
+    // A vault's copy of the template carries its own module and type names.
+    writeFileSync(
+      join(vaultIds, "publish-share.json"),
+      JSON.stringify(
+        transaction(published(SHARE, 1), {
+          type: "created",
+          objectType: `${SHARE}::upv::ShareCreatorCap`,
+          objectId: id("2"),
+        }),
+      ),
+    );
+    writeFileSync(
+      join(vaultIds, "create-share.json"),
+      JSON.stringify(
+        transaction(
+          {
+            type: "created",
+            objectType: `0x2::coin::TreasuryCap<${SHARE}::upv::UPV>`,
+            objectId: id("5"),
+          },
+          {
+            type: "created",
+            objectType: `0x2::coin_registry::MetadataCap<${SHARE}::upv::UPV>`,
+            objectId: METADATA_CAP,
+          },
+          {
+            type: "created",
+            objectType: `0x2::coin_registry::Currency<${SHARE}::upv::UPV>`,
+            objectId: id("6"),
+          },
+        ),
+      ),
+    );
+    const load = (command) => run(command, { cwd: ids });
+    // Before the vault exists, its records give what they hold so far.
+    assert.deepEqual(load("load_ids UPV").stdout.trim().split("\n"), [
+      `CORE=${LATEST}`,
+      `ORIGINAL=${CORE}`,
+      `REGISTRY=${id("1")}`,
+      `UPGRADE_CAP=${CAP}`,
+      `SHARE_PACKAGE=${SHARE}`,
+      `CREATOR_CAP=${id("2")}`,
+      `TREASURY_CAP=${id("5")}`,
+      `METADATA_CAP=${METADATA_CAP}`,
+      `SHARE_CURRENCY=${id("6")}`,
+      `SHARE=${SHARE}::upv::UPV`,
+    ]);
+    writeFileSync(join(vaultIds, "create-vault.json"), JSON.stringify(vaultCreated));
+    assert.equal(
+      load('load_ids UPV > /dev/null && printf "%s %s %s" "$CORE" "$VAULT" "$ASSET"').stdout,
+      `${LATEST} ${id("4")} 0x2::sui::SUI`,
+    );
+    // Another symbol forgets the vault before, and says when it has no records.
+    const typo = load('load_ids UPV > /dev/null\nload_ids UPB\nprintf "[%s][%s]" "$VAULT" "$CORE"');
+    assert.match(typo.stdout, /load_ids: no records for UPB on testnet yet/);
+    assert(typo.stdout.endsWith(`[][${LATEST}]`), typo.stdout);
+    // Without a symbol it forgets the vault too, as when the network changes.
+    assert.equal(
+      load('load_ids UPV > /dev/null\nload_ids > /dev/null\nprintf "[%s]" "$VAULT"').stdout,
+      "[]",
+    );
+    // A failed record gives nothing, and NETWORK must be set.
+    writeFileSync(
+      join(ids, "deployments/testnet/core/publish.json"),
+      JSON.stringify({ ...publish, effects: { status: { status: "failure" } } }),
+    );
+    assert.equal(load("load_ids").stdout, "");
+    assert.match(load("NETWORK=\nload_ids").stderr, /set NETWORK first/);
+    console.log("  PASS  load_ids: the IDs the successful records hold, printed");
+
+    // upgrade_record names the next upgrade only once Published.toml records the UpgradeCap's version.
+    mkdirSync(join(ids, "packages/upshift_vault"), { recursive: true });
+    const recordedAt = (version) =>
+      writeFileSync(
+        join(ids, "packages/upshift_vault/Published.toml"),
+        `${entry({ at: UPGRADED, version })}\n`,
+      );
+    recordedAt(2);
+    assert.equal(
+      load(`UPGRADE_CAP=${CAP}\nupgrade_record`).stdout.trim(),
+      "deployments/testnet/core/upgrade-3.json",
+    );
+    recordedAt(1);
+    const unrecorded = load(`UPGRADE_CAP=${CAP}\nupgrade_record`);
+    assert.notEqual(unrecorded.status, 0);
+    assert.match(
+      unrecorded.stderr,
+      /the UpgradeCap is at version 2, but Published.toml records 1 for testnet/,
+    );
+    console.log("  PASS  upgrade_record: the next upgrade's record, once the last one is recorded");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-// Pasted into an interactive zsh, where `#` starts no comment by default, the block defines the
-// functions without errors. Run from a terminal, the line editor would read the terminal instead
-// of this input, so +Z turns it off; +o promptsp keeps the prompt's padding off the terminal too.
+// Pasted into an interactive zsh, where "#" starts no comment by default, a runbook's block reads
+// its comments as comments once its first line has sourced the functions. Run from a terminal, the
+// line editor would read the terminal instead of this input, so +Z turns it off; +o promptsp keeps
+// the prompt's padding off the terminal too.
 if (spawnSync("zsh", ["-c", "true"]).status === 0) {
   console.log("\nPasting into an interactive zsh");
   const pasted = spawnSync("zsh", ["-f", "-i", "+Z", "+o", "promptsp"], {
-    input: `${functions}\nwhence -w published created emitted record_publication run_and_record execute_and_record roles\nexit\n`,
+    input:
+      `source ${quote(RUNBOOK_FUNCTIONS)}\nNETWORK=testnet                   # or mainnet\n` +
+      'print -r -- "NETWORK=${NETWORK}"\nexit\n',
     encoding: "utf8",
   });
-  assert.doesNotMatch(pasted.stderr, /command not found|parse error/, pasted.stderr);
-  assert.equal(pasted.stdout.match(/: function/g)?.length, 7, pasted.stdout);
-  console.log("  PASS  the functions paste without errors");
+  assert.doesNotMatch(pasted.stdout + pasted.stderr, /command not found/, pasted.stderr);
+  assert.match(pasted.stdout, /NETWORK=testnet/);
+  console.log("  PASS  a block's comments, after sourcing the functions");
 }

@@ -1,6 +1,6 @@
 # Upgrade the core package
 
-An upgrade publishes a new version of the core package. Earlier versions keep running until they are retired. How the marker and retirement work: [Upgrade in the core README](../../packages/upshift_vault/README.md#upgrade). Variables and signing: [Runbooks](README.md).
+An upgrade publishes a new version of the core package. Earlier versions keep running until they are retired. How the marker and retirement work: [Upgrade in the core README](../../packages/upshift_vault/README.md#upgrade).
 
 ## Decide first
 
@@ -10,34 +10,41 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 
 ## Before you start
 
-- [ ] The release commit is checked out. `packages/upshift_vault/Published.toml` has this network's current entry: `published-at` is the current `CORE`, `version` is the UpgradeCap's `version`.
-- [ ] `CORE`, `ORIGINAL`, `REGISTRY` and `UPGRADE_CAP` are set from the [records](README.md#records).
-- [ ] The package builds and its tests pass, as in [initial publish](initial-publish.md#before-you-start).
+- [ ] The release commit is checked out. `packages/upshift_vault/Published.toml` has this network's current entry.
 - [ ] `node scripts/test_runbooks.mjs` passes. For a release that changes state handling, the same upgrade has run on Testnet over a vault with deposits and pending requests.
-- [ ] `sui client object "${UPGRADE_CAP}" --json` shows owner `ADMIN` and `policy` `0`.
+- [ ] `ADMIN` holds SUI for gas. Its key is in the client's keystore, or its wallet can sign ([signing](README.md#signing)).
 
-## 1. Upgrade — MPC `ADMIN`
-
-```sh
-VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber + 1')
-sui client upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
-  --sender "${ADMIN}" --dry-run
-sui client upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
-  --sender "${ADMIN}" --serialize-unsigned-transaction > tx.b64
-```
-
-Sign and execute with `RECORD="deployments/${NETWORK}/core/upgrade-${VERSION}.json"`, then:
+At the repository root, set up the shell, then build and test the package and check the UpgradeCap:
 
 ```sh
-OLD_CORE="${CORE}"
-CORE=$(published "${RECORD}")
+source docs/runbooks/functions.sh
+NETWORK=testnet                   # or mainnet
+sui client switch --env "${NETWORK}"
+load_ids                          # sets and prints the IDs of the core
+ADMIN=0x...                       # holds the UpgradeCap
+sui move --warnings-are-errors build --path packages/upshift_vault --build-env "${NETWORK}"
+sui move --warnings-are-errors test --path packages/upshift_vault --build-env "${NETWORK}"
+sui client object "${UPGRADE_CAP}" --json | jq '{owner, policy: .content.policy, version: .content.version}'
 ```
 
-`ORIGINAL` does not change.
+The UpgradeCap's owner is `ADMIN` and its `policy` `0`. `Published.toml`'s entry has `published-at` = `CORE` and the UpgradeCap's `version`.
+
+## 1. Upgrade (`ADMIN`)
+
+```sh
+RECORD=$(upgrade_record) \
+  && build_tx ADMIN upgrade packages/upshift_vault --upgrade-capability "${UPGRADE_CAP}" \
+  && SIGNATURE=$(sign_tx ADMIN) \
+  && execute_and_record "${RECORD}" "${SIGNATURE}"
+load_ids
+```
+
+`upgrade_record` names the record after the next version. It refuses while `Published.toml` lacks the last upgrade, and the block stops there, so that a rerun of this block before step 2 builds and signs no second upgrade. `load_ids` prints the new `CORE`; `ORIGINAL` does not change.
 
 ## 2. Record the publication
 
 ```sh
+VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.version')
 record_publication packages/upshift_vault "deployments/${NETWORK}/core/upgrade-${VERSION}.json"
 sui client verify-source packages/upshift_vault
 ```
@@ -51,9 +58,9 @@ Both versions run now. Switch every caller before step 4.
 - Call targets change to the new `CORE`. Types and the events of existing types keep `ORIGINAL`.
 - Types and events added by this upgrade carry the new `CORE`'s ID.
 
-## 4. Retire earlier versions — any address, only if the marker was raised
+## 4. Retire earlier versions (any address), only if the marker was raised
 
-Step 3 can take days, so this step sets `VERSION` and `OLD_CORE` again, from the UpgradeCap and the records. Set the other IDs from the [records](README.md#records) first.
+Step 3 can take days, so this block reads `VERSION` and `OLD_CORE` from the UpgradeCap and the records. It needs no role: the client's active address sends it.
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')
@@ -61,17 +68,11 @@ if [ "${VERSION}" = 2 ]; then PREVIOUS=publish; else PREVIOUS="upgrade-$((VERSIO
 OLD_CORE=$(published "deployments/${NETWORK}/core/${PREVIOUS}.json")
 run_and_record "deployments/${NETWORK}/core/upgrade-${VERSION}-retire.json" \
   sui client ptb --move-call "${CORE}::registry::retire_older_versions" "@${REGISTRY}" --json
+sui client ptb --move-call "${OLD_CORE}::registry::assert_valid_version" "@${REGISTRY}" --dry-run
 ```
 
-It needs no role, so any funded address may send it; the MPC flow is not needed. Through the new package it raises the Registry's minimum to the new marker. Commit the record.
-
-- Check `MinVersionRaised` with the previous and the new minimum. A repeated call emits nothing.
-- `sui client object "${REGISTRY}" --json` shows the new `versioning.min_version`.
-- The earlier version now aborts in `versioning`:
-
-  ```sh
-  sui client ptb --move-call "${OLD_CORE}::registry::assert_valid_version" "@${REGISTRY}" --dry-run
-  ```
+- Through the new package it raises the Registry's minimum to the new marker. Check `MinVersionRaised` with the previous and the new minimum; a repeated call emits nothing. Commit the record.
+- The last command shows that the earlier version now aborts in `versioning`.
 
 ## If the upgrade itself is wrong
 

@@ -111,10 +111,10 @@ stateDiagram-v2
 ### Creating a vault
 
 1. Publish a copy of the [share template](../upshift_share_template/README.md) whose decimals match the asset.
-2. Call `share::create_share`.
+2. Call its `create_share`.
 3. In a later transaction, call `coin_entry::create_vault_and_share` with `Auth<Registry, VaultCreatorRole>` and `VaultParams`.
 
-Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands, signed with an MPC wallet, are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
+Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
 
 ### Deposits and redemption
 
@@ -160,22 +160,24 @@ sequenceDiagram
 
 Anyone may charge and collect, also while paused. Fees go to the recipients' address balances.
 
-- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. Call it before a deposit. A rate change is scheduled, waits for the timelock delay and expires 14 days later.
-- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. A rate above zero needs a recipient.
+- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. Call it before a deposit. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
+- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
 - **Instant redemption**: rounds up and joins the collectable fees.
 - `vault::collect_fees` pays the collectable fees and aborts while too little is idle.
+- Recipient lists split a fee in millionths totalling 1,000,000. A replacement list cannot be empty or name the vault or the Registry.
 
 ### Settings
 
-The Owner sets these, also while paused. A call that changes nothing emits no event.
+The Owner sets these, also while paused. A call that changes nothing emits no event, except `set_aum_cumulative_limits`.
 
-| Call                                          | Sets                                                                                |
-| --------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `update_limits`                               | `deposit_cap` and the two per-call maximums (at least 1)                            |
-| `set_min_deposit`                             | Minimum deposit                                                                     |
-| `set_cooldown`, `set_fulfillment_window`      | Up to 30 and 90 days, for requests made afterwards. `0` means no wait and no expiry |
-| `set_aum_limits`, `set_aum_cumulative_limits` | Report bounds                                                                       |
-| `update_metadata`                             | Share name, description and icon                                                    |
+| Call                                                 | Sets                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `update_limits`                                      | `deposit_cap` and the two per-call maximums (at least 1)                            |
+| `set_min_deposit`                                    | Minimum deposit, not checked against the maximum                                    |
+| `set_cooldown`, `set_fulfillment_window`             | Up to 30 and 90 days, for requests made afterwards. `0` means no wait and no expiry |
+| `set_aum_limits`, `set_aum_cumulative_limits`        | Report bounds. Setting the cumulative bounds closes the 24-hour window              |
+| `attach_withdrawal_queue`, `detach_withdrawal_queue` | Queued requests or instant redemption. Detaching keeps pending requests             |
+| `update_metadata`                                    | Share name, description and icon                                                    |
 
 A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
 
@@ -242,7 +244,7 @@ Each version carries a marker, `versioning::breaking_version!()`, and the Regist
 2. Upgrade with the UpgradeCap.
 3. If the marker was raised, call `retire_older_versions` on the **new** package.
 
-The commands, signed with an MPC wallet, are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
+The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 
 | Point in time                            | Registry minimum | Earlier package (marker 1) | New package (marker 2) |
 | ---------------------------------------- | ---------------- | -------------------------- | ---------------------- |
