@@ -10,15 +10,16 @@
 //     second ProtocolAdmin are granted; in the fallback, a deployer key hands the Registry and the
 //     UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
 //   create-vault.md: an immutable share package and its currency, after another object as the
-//     asset's Currency and a source with other decimals are refused; a vault created by CREATOR and set
-//     up by the Owner, read again in a new shell, and a deposit's dry run; then creation and setup in
-//     one transaction, which fails without its last call.
+//     asset's Currency is refused and a source with other decimals is neither built nor
+//     published; a vault created by CREATOR and set up by the Owner, read again in a new shell,
+//     and a deposit's dry run; then creation and setup in one transaction, which fails without its
+//     last call.
 //   operations.md: capital out and back, gains reported and performance fees charged, a request
 //     brought forward and finalized by an address with no role, fees collected; the events add up
 //     to the vault's ledger.
 //   settings.md: settings, fee recipients, fee rates and metadata changed; a management-fee rate
-//     waits for its timelock on one vault and applies at once on the other; a nomination withdrawn;
-//     VaultCreatorRole handed over.
+//     waits for its timelock on one vault, shown by settings until it is cancelled, and applies at
+//     once on the other; a nomination withdrawn; VaultCreatorRole handed over.
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
 //     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
 //   incident-response.md: pause, signed outside the block, and revoke, then correct AUM and reopen in
@@ -559,9 +560,11 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     // Run again, as on a later network, the block stops at once and leaves the package as it is.
     await sh.block(creating("1. Prepare the share package", 1), { fails: /^\[ ! -e/ });
     assert((await readFile(source, "utf8")).includes(`b"${title}"`));
-    // A source whose decimals are not this network's asset's is not built.
+    // A source whose decimals are not this network's asset's is neither built nor published.
     await replaceIn(source, "const DECIMALS: u8 = 9;", "const DECIMALS: u8 = 6;");
     await sh.block(creating("1. Prepare the share package", 2), { fails: /^grep -qx/ });
+    await sh.block(creating("2. Publish it immutable (`CREATOR`)"), { fails: /^grep -qx/ });
+    await assert.rejects(access(join(repo, await sh.value("RECORD"))));
     await replaceIn(source, "const DECIMALS: u8 = 6;", "const DECIMALS: u8 = 9;");
     await sh.block(creating("1. Prepare the share package", 2));
     const publishedShare = await sh.block(creating("2. Publish it immutable (`CREATOR`)"));
@@ -890,6 +893,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     [["100", "150"]],
   );
   assert.equal((await vault(routine.id)).fee_state.management_fee_bps, "150");
+  assert.equal((await printed("settings", "VAULT")).fees.pending_management_fee, null);
 
   // Then the first vault, whose Owner is OWNER.
   sh.values = { ...sh.values, OWNER: owner };
@@ -955,12 +959,21 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   assert.equal(scheduledRate, "150");
   assert.equal(BigInt(expiresAt) - BigInt(readyAt), 1_209_600_000n);
+  // settings shows the rate from the vault's field until it is cancelled.
+  const isoSecond = (ms) =>
+    new Date(Math.floor(Number(ms) / 1000) * 1000).toISOString().replace(".000Z", "Z");
+  assert.deepEqual((await printed("settings", "VAULT")).fees.pending_management_fee, {
+    bps: "150",
+    from: isoSecond(readyAt),
+    until: isoSecond(expiresAt),
+  });
   const tooEarly = await sh.block(configuring("Management fee rate (`OWNER`)", 1), {
     fails: /^build_tx/,
   });
   assert.match(tooEarly.failure.stdout, /failure due to MoveAbort.*Identifier\("timelock"\)/);
   await succeeds(ownerCall("vault::cancel_management_fee_change"));
   assert.equal(emitted(await result(), core, "ChangeCancelled")[0].value, "150");
+  assert.equal((await printed("settings", "VAULT")).fees.pending_management_fee, null);
 
   await sh.block(configuring("Share metadata (`OWNER`)"));
   assert.equal(

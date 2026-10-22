@@ -172,9 +172,32 @@ asset_decimals() {
     | if (.objType | short) == $type then .content.decimals | floor
       else error("\(.objectId) is a \(.objType), not \($type)") end'
 }
+# Every page of an object's dynamic fields, as one list.
+_dynamic_fields() {
+  local page token fields="[]"
+  local -a cursor
+  while page=$(sui client dynamic-field "$1" --limit 50 "${cursor[@]}" --json) \
+    && fields=$(jq -c --argjson fields "${fields}" '$fields + (.dynamicFields // [])' <<< "${page}") \
+    && token=$(jq -r '.nextPageToken // empty' <<< "${page}"); do
+    if [ -z "${token}" ]; then
+      printf '%s\n' "${fields}"
+      return 0
+    fi
+    cursor=(--cursor "${token}")
+  done
+  return 1
+}
+# A scheduled management fee rate is read from the vault's dynamic field, as old events can be pruned.
 settings() {
-  sui client object "$1" --json \
-    | jq -e '{vault: .objectId, type: .objType} + (.content | {paused, queue_attached, subaccount_count, min_deposit, deposit_cap, max_deposit_amount, max_withdrawal_amount, cooldown_ms, fulfillment_window_ms, timelock_delay_ms, aum_limits: (.aum_limits | {increase_bps, decrease_bps, cumulative_increase_bps, cumulative_decrease_bps}), fees: (.fee_state | {management_fee_bps, performance_fee_rate, instant_redemption_fee_bps, watermark_window_ms, fee_collectors, performance_fee_recipients})})'
+  local object fields
+  object=$(sui client object "$1" --json) \
+    && fields=$(_dynamic_fields "$1") \
+    && jq -e --argjson fields "${fields}" '
+      (.objType | sub("::vault::Vault<.*"; "::vault::MgmtFeeKey")) as $key
+      | ([$fields[] | select(.name.name == $key) | .fieldObject.json.value][0]
+        | if . then {bps: .value, from: (.ready_at_ms | tonumber / 1000 | floor | todate),
+            until: (.expires_at_ms | tonumber / 1000 | floor | todate)} else null end) as $pending
+      | {vault: .objectId, type: .objType} + (.content | {paused, queue_attached, subaccount_count, min_deposit, deposit_cap, max_deposit_amount, max_withdrawal_amount, cooldown_ms, fulfillment_window_ms, timelock_delay_ms, aum_limits: (.aum_limits | {increase_bps, decrease_bps, cumulative_increase_bps, cumulative_decrease_bps}), fees: (.fee_state | {management_fee_bps, pending_management_fee: $pending, performance_fee_rate, instant_redemption_fee_bps, watermark_window_ms, fee_collectors, performance_fee_recipients})})' <<< "${object}"
 }
 roles() {
   local object bag fields
