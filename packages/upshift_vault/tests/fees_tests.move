@@ -414,6 +414,14 @@ fun accrual_whose_product_overflows_u128_aborts() {
 }
 
 #[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
+fun accrual_whose_product_with_the_elapsed_time_overflows_u128_aborts() {
+    let mut state = new_state();
+    // The amount times the 2% rate fits u128; that times one second does not.
+    state.accrue_management_fee(u128::max_value!() / 10_000, 2_000);
+    abort
+}
+
+#[test, expected_failure(abort_code = fees::EFeeOverflow, location = fees)]
 fun accrual_whose_carried_remainder_overflows_u128_aborts() {
     let mut state = new_state();
     assert_eq!(state.accrue_management_fee(1_000_000_000, 2_000), 0);
