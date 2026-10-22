@@ -11,6 +11,7 @@
 //   Registry: registry::auth gives an Auth for a Registry role; the Registry's UID stays inside;
 //     grant_protocol_admin takes only the Registry's ProtocolAdmin Auth.
 //   Auth: another package reads its address, but cannot issue, copy or store one.
+//   Pause: pause takes a vault-scoped Auth; unpause takes only the Owner's, not a Pauser's.
 //   Vault creation: VaultParams and FeeParams can be built and returned but not stored; the share
 //     type must have `key`.
 //   Price and fees: a vault's share price is read with the Registry; the math behind it and the
@@ -37,7 +38,7 @@ use upshift_vault::{
     coin_entry,
     fees::{Self, FeeParams},
     registry::{Self, Registry},
-    roles::{Roles, OperatorRole, ProtocolAdminRole, VaultCreatorRole},
+    roles::{Roles, OperatorRole, OwnerRole, PauserRole, ProtocolAdminRole, VaultCreatorRole},
     share_math,
     vault::{Self, Vault},
     vault_params::{Self, VaultParams},
@@ -127,6 +128,32 @@ const groups = {
       `public struct StoredAuth has store { proof: Auth<ScopeA, OperatorRole> }
 `,
       "no store",
+    ],
+  ],
+  Pause: [
+    [
+      "pause, Pauser Auth",
+      `public fun stop<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, PauserRole>) {
+    vault::pause(vault, registry, proof)
+}
+`,
+      null,
+    ],
+    [
+      "pause, Registry Auth",
+      `public fun stop<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<Registry, OwnerRole>) {
+    vault::pause(vault, registry, proof)
+}
+`,
+      "wrong scope",
+    ],
+    [
+      "unpause, Pauser Auth",
+      `public fun reopen<A, S>(vault: &mut Vault<A, S>, registry: &Registry, proof: &Auth<S, PauserRole>) {
+    vault::unpause(vault, registry, proof)
+}
+`,
+      "wrong role",
     ],
   ],
   "Vault creation": [

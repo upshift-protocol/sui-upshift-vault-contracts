@@ -2,7 +2,14 @@
 module upshift_vault::roles_tests;
 
 use std::unit_test::{assert_eq, destroy};
-use upshift_vault::roles::{Self, OwnerRole, OperatorRole, ProtocolAdminRole, VaultCreatorRole};
+use upshift_vault::roles::{
+    Self,
+    OwnerRole,
+    OperatorRole,
+    PauserRole,
+    ProtocolAdminRole,
+    VaultCreatorRole,
+};
 
 #[test]
 fun typed_membership_is_independent_and_updates_are_idempotent() {
@@ -27,6 +34,15 @@ fun typed_membership_is_independent_and_updates_are_idempotent() {
     assert!(state.has_role<OperatorRole>(@0xB));
     state.revoke<OperatorRole>(@0xB);
     destroy(state);
+}
+
+#[test]
+fun only_owner_and_pauser_roles_can_pause() {
+    assert!(roles::can_pause<OwnerRole>());
+    assert!(roles::can_pause<PauserRole>());
+    assert!(!roles::can_pause<OperatorRole>());
+    assert!(!roles::can_pause<ProtocolAdminRole>());
+    assert!(!roles::can_pause<VaultCreatorRole>());
 }
 
 #[test]

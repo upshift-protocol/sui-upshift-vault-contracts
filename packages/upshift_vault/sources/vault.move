@@ -18,7 +18,7 @@ use upshift_vault::{
     events,
     fees::{Self, Collector, FeeState},
     registry::Registry,
-    roles::{Self, Roles, OwnerRole, OperatorRole, VaultCreatorRole},
+    roles::{Self, Roles, OwnerRole, OperatorRole, PauserRole, VaultCreatorRole},
     share_math,
     timelock,
     vault_params::VaultParams,
@@ -128,6 +128,8 @@ const ERegulatedShare: vector<u8> = b"Share currency must not be regulated";
 const EInvalidOwner: vector<u8> = b"Owner must not be the vault or Registry address";
 #[error(code = 34)]
 const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed 18";
+#[error(code = 35)]
+const ENotPauser: vector<u8> = b"Only the Owner or a Pauser may pause";
 
 // === Types ===
 
@@ -323,6 +325,42 @@ public fun revoke_operator<Asset, Share>(
     };
 }
 
+/// Give an address the Pauser role; an address that already holds it changes nothing.
+/// Aborts for the zero address. Available while paused.
+public fun grant_pauser<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+    pauser: address,
+) {
+    registry.assert_valid_version();
+    if (vault.roles.grant<PauserRole>(pauser)) {
+        events::emit_role_granted(
+            vault.id.to_inner(),
+            type_name::with_original_ids<PauserRole>(),
+            pauser,
+        );
+    };
+}
+
+/// Take the Pauser role from an address; an address without it changes nothing.
+/// Authorization issued earlier in the same transaction stays usable. Available while paused.
+public fun revoke_pauser<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    _auth: &Auth<Share, OwnerRole>,
+    pauser: address,
+) {
+    registry.assert_valid_version();
+    if (vault.roles.revoke<PauserRole>(pauser)) {
+        events::emit_role_revoked(
+            vault.id.to_inner(),
+            type_name::with_original_ids<PauserRole>(),
+            pauser,
+        );
+    };
+}
+
 /// Nominate a successor; the current Owner remains until acceptance within 24 hours.
 /// A new nomination replaces a pending one and restarts the deadline.
 /// Aborts for the zero address or the current Owner. Available while paused.
@@ -371,12 +409,14 @@ public fun accept_owner<Asset, Share>(
 /// Block deposits, instant redemptions, new requests and finalization.
 /// Cancellation, share transfers and authorized administration remain available, except that
 /// an AUM report cannot raise deployed AUM while paused.
-public fun pause<Asset, Share>(
+/// Role is OwnerRole or PauserRole; any other role aborts. Only the Owner can unpause.
+public fun pause<Asset, Share, Role: drop>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
-    _auth: &Auth<Share, OwnerRole>,
+    _auth: &Auth<Share, Role>,
 ) {
     registry.assert_valid_version();
+    assert!(roles::can_pause<Role>(), ENotPauser);
     if (!vault.paused) {
         vault.paused = true;
         events::emit_paused<Asset, Share>(vault.id.to_inner());

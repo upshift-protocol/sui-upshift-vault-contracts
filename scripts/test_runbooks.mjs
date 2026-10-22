@@ -23,8 +23,9 @@
 //   upgrade.md: an upgrade that adds a dependency, a module and a dynamic field on an existing
 //     vault; retirement stops the earlier package, and its rerun keeps the record of the raise.
 //   incident-response.md: pause, signed outside the block, and revoke, then correct AUM and reopen in
-//     one transaction, and a correction above twice AUM one doubling at a time; the Owner hands the
-//     vault over, after which the old Owner's build_tx writes no bytes.
+//     one transaction, and a correction above twice AUM one doubling at a time; a Pauser pauses
+//     but cannot unpause; the Owner hands the vault over, after which the old Owner's build_tx
+//     writes no bytes.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { access, cp, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -337,7 +338,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     );
     return address;
   };
-  const [admin, creator, owner, operator, successor, second] = [
+  const [admin, creator, owner, operator, successor, second, pauser] = [
+    await signer(),
     await signer(),
     await signer(),
     await signer(),
@@ -1206,6 +1208,19 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await succeeds(ownerCall("vault::revoke_operator", '"@${OWNER}"'));
   await client(...deposit(latest, blocked));
   console.log("  PASS  pause and revoke, then correct AUM and reopen in one transaction");
+
+  // An alerting system holds only PauserRole: it pauses, and only the Owner reopens.
+  await succeeds(ownerCall("vault::grant_pauser", `"@${pauser}"`));
+  await sh.block(responding("A Pauser pauses (`PAUSER`)"), { values: { PAUSER: pauser } });
+  assert.equal(emitted(await result(), core, "Paused").length, 1);
+  assert.equal((await vault()).paused, true);
+  const reopening = await sh.run(`build_tx PAUSER ptb ${OWNER_AUTH}`);
+  assert.notEqual(reopening.status, 0);
+  assert.match(reopening.stdout, /failure due to MoveAbort.*Identifier\("auth"\).*Some\("new"\)/);
+  await sh.block(responding("5. Reopen (`OWNER`)"));
+  assert.equal(emitted(await result(), core, "Unpaused").length, 1);
+  await succeeds(ownerCall("vault::revoke_pauser", `"@${pauser}"`));
+  console.log("  PASS  a Pauser pauses; only the Owner unpauses");
 
   // The Owner hands the vault to a new address, which accepts within 24 hours.
   sh.values = { ...sh.values, NEW_OWNER: successor };
