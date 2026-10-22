@@ -1,14 +1,21 @@
 # Routine operations
 
-The Operator moves a vault's capital, reports its value and brings requests forward. Anyone finalizes requests and charges and collects fees. These transactions are not kept as records: `RECORD` is `result.json`. Variables and signing: [Runbooks](README.md).
+The Operator moves a vault's capital, reports its value and brings requests forward. Any address finalizes requests and charges and collects fees. These transactions are not kept as records.
 
-| Variable       | Value                                                                         |
-| -------------- | ----------------------------------------------------------------------------- |
-| `SUBACCOUNT`   | A subaccount the Owner registered with `register_subaccount`.                 |
-| `AMOUNT`       | Asset base units.                                                             |
-| `DEPLOYED_AUM` | The value of all the vault's capital at its subaccounts, in asset base units. |
-| `REQUEST`      | A withdrawal request: `request_id` in its `WithdrawalRequested` event.        |
-| `CAPITAL`      | An asset Coin that `OPERATOR` owns.                                           |
+## Before you start
+
+- [ ] `OPERATOR` holds SUI for gas. Its key is in the client's keystore, or its wallet can sign ([signing](README.md#signing)).
+
+At the repository root, set up the shell:
+
+```sh
+source docs/runbooks/functions.sh
+NETWORK=testnet                   # or mainnet
+sui client switch --env "${NETWORK}"
+SYMBOL=UPUSDC                     # the share symbol of the vault
+load_ids "${SYMBOL}"              # sets and prints the IDs its records hold
+OPERATOR=0x...
+```
 
 ## Read the vault
 
@@ -19,109 +26,113 @@ roles "${VAULT}"
 ```
 
 - Total assets are `idle + deployed_aum - total_collectable_fees`. The share price is total assets over the share supply. Every event that moves assets or shares gives both after it, as `total_assets` and `total_supply`.
-- `roles` lists the Owner, a pending nominee and each Operator. `roles "${REGISTRY}"` lists the protocol roles.
+- Finalizing every pending request takes about `pending_shares` times the share price from idle capital. Return capital before the requests become eligible.
 
-Every Operator call below takes the same authorization, written once per transaction:
-
-```sh
---move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" "@${VAULT}" "@${REGISTRY}" \
---assign operator_auth
-```
-
-## Send capital to a subaccount — MPC `OPERATOR`
+## Send capital to a subaccount (`OPERATOR`)
 
 ```sh
-sui client ptb \
+SUBACCOUNT=0x...                  # registered with register_subaccount
+AMOUNT=...                        # asset base units
+build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_withdraw<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}" \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}"
+SIGNATURE=$(sign_tx OPERATOR)
+execute_and_record result.json "${SIGNATURE}"
 ```
 
-- The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`.
-- Check `OperatorWithdrew`.
+The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`. Check `OperatorWithdrew`.
 
-## Report deployed AUM — MPC `OPERATOR`
+## Report deployed AUM (`OPERATOR`)
 
 ```sh
-sui client ptb \
+DEPLOYED_AUM=...                  # the value of all the capital at the subaccounts
+build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_update_aum<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "${DEPLOYED_AUM}" @0x6 \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" operator_auth "${DEPLOYED_AUM}" @0x6
+SIGNATURE=$(sign_tx OPERATOR)
+execute_and_record result.json "${SIGNATURE}"
 ```
 
-- A report may move deployed AUM by `aum_limits.increase_bps` up or `aum_limits.decrease_bps` down, and the reports of a 24-hour window by the cumulative bounds together. A larger change takes several windows, or the Owner's [correction](incident-response.md#deployed-aum-is-wrong).
+- A report may move deployed AUM by `aum_limits.increase_bps` up or `aum_limits.decrease_bps` down, and the reports of a 24-hour window by the cumulative bounds together. A larger change takes several windows, or the Owner's [correction](incident-response.md#4-correct-deployed-aum-owner).
 - While the vault is paused, a report cannot raise deployed AUM.
 - Check `AumUpdated`: its `total_assets` over `total_supply` is the new share price.
 - Report a gain before returning it, and charge the performance fee after it.
 
-## Bring a request forward — MPC `OPERATOR`
+## Bring a request forward (`OPERATOR`)
 
 ```sh
-sui client ptb \
+REQUEST=0x...                     # request_id in the WithdrawalRequested event of the request
+build_tx OPERATOR ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_expedite_withdrawal<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "@${REQUEST}" @0x6 \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" operator_auth "@${REQUEST}" @0x6
+SIGNATURE=$(sign_tx OPERATOR)
+execute_and_record result.json "${SIGNATURE}"
 ```
 
-- The request can be finalized at once. Its expiry and payout stay.
-- Check `WithdrawalExpedited`. A request that is already eligible emits nothing.
+The request can be finalized at once; its expiry and payout stay. Check `WithdrawalExpedited`. A request that is already eligible emits nothing.
 
-## Return capital — MPC `OPERATOR`
+## Return capital (`OPERATOR`)
 
-The vault cannot pull capital back. Whoever controls the subaccount sends it to `OPERATOR`. `operator_deposit` takes a Coin, and `sui client ptb` cannot spend an address balance. The command below returns capital that arrived as a Coin object. Capital that arrived in `OPERATOR`'s address balance, as `sui client send-funds` delivers it, needs a client that withdraws from address balances, such as the TypeScript SDK's `tx.coin()`.
+The vault cannot pull capital back. Whoever controls the subaccount sends it to `OPERATOR`. `operator_deposit` takes a Coin, and `sui client ptb` cannot spend an address balance. The block below returns capital that arrived as a Coin object. Capital that arrived in `OPERATOR`'s address balance, as `sui client send-funds` delivers it, needs a client that withdraws from address balances, such as the TypeScript SDK's `tx.coin()`.
 
 ```sh
-sui client ptb \
+CAPITAL=0x...                     # an asset Coin that OPERATOR owns
+AMOUNT=...                        # at most deployed AUM; report a gain first
+build_tx OPERATOR ptb \
   --split-coins "@${CAPITAL}" "[${AMOUNT}]" \
   --assign payment \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OperatorRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_deposit<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" payment operator_auth \
-  --sender "@${OPERATOR}" --serialize-unsigned-transaction > tx.b64
+    "@${VAULT}" "@${REGISTRY}" payment operator_auth
+SIGNATURE=$(sign_tx OPERATOR)
+execute_and_record result.json "${SIGNATURE}"
 ```
 
-- `AMOUNT` cannot exceed deployed AUM. Report a gain first.
-- Check `OperatorDeposited`.
+Check `OperatorDeposited`.
 
-## Calls anyone can make
+## Finalize a request (any address)
 
-These need no role. Any address with SUI for gas signs them from the client, without the MPC wallet.
-
-**Finalize a request.** The payout goes to the request's payout address balance, at the share price of this moment and without a fee:
+These calls need no role: the client's active address sends them. The payout goes to the request's payout address balance, at the share price of this moment and without a fee.
 
 ```sh
-sui client ptb \
+REQUEST=0x...
+run_and_record result.json sui client ptb \
   --move-call "${CORE}::vault::finalize_withdrawal<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" "@${REQUEST}" @0x6
+    "@${VAULT}" "@${REGISTRY}" "@${REQUEST}" @0x6 --json
 ```
 
 - A request can be finalized from the end of its cooldown until its window ends. A request that names a finalizer can be finalized only by its owner or that finalizer for one day from then.
 - It fails while the vault is paused, and while idle capital is short of the payout: return capital first.
 - Check `WithdrawalFinalized`.
 
-**Charge and collect fees:**
+## Charge and collect fees (any address)
 
 ```sh
-sui client ptb \
+run_and_record result.json sui client ptb \
   --move-call "${CORE}::vault::charge_management_fee<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6 \
-  --move-call "${CORE}::vault::collect_fees<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}"
-
-sui client ptb \
-  --move-call "${CORE}::vault::charge_performance_fees<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6
+  --move-call "${CORE}::vault::collect_fees<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" --json
 ```
 
-- The first pays the management and instant-redemption fees to the fee collectors' address balances. It fails while idle capital is short of them.
-- The second pays the performance fee on the gain above the high watermark, from idle capital, to its recipients. It fails before the watermark window has passed and without such a gain, so it is a transaction of its own.
+- This pays the management and instant-redemption fees to the fee collectors' address balances. It fails while idle capital is short of them.
 - A charge that accrues less than one unit, and a collection that pays no one, succeed and emit nothing.
-- Check `ManagementFeeCharged`, `FeesCollected` and `PerformanceFeeCharged`.
+- Check `ManagementFeeCharged` and `FeesCollected`.
+
+## Charge the performance fee (any address)
+
+```sh
+run_and_record result.json sui client ptb \
+  --move-call "${CORE}::vault::charge_performance_fees<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6 --json
+```
+
+It pays the fee on the gain above the high watermark, from idle capital, to the performance-fee recipients. It fails before the watermark window has passed and without such a gain. Check `PerformanceFeeCharged`.

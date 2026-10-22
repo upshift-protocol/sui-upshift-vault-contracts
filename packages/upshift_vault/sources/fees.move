@@ -182,13 +182,6 @@ public(package) fun contains_address(collectors: &vector<Collector>, addr: addre
 
 // === Calculations ===
 
-/// Calculate annualized NAV * rate * elapsed / (10,000 * 365 days), rounded down.
-/// Aborts if the asset fee does not fit u64.
-public(package) fun management_fee(total_assets: u128, rate_bps: u64, elapsed_ms: u64): u64 {
-    let annual = mul(total_assets, rate_bps as u128);
-    narrow(mul(annual, elapsed_ms as u128) / (MS_PER_YEAR * (BPS_DENOMINATOR as u128)))
-}
-
 /// Calculate a fee on gains above the gross watermark; the rate is in millionths.
 /// Returns zero when total assets do not exceed the watermark value of the supply.
 /// Aborts if the asset fee does not fit u64.

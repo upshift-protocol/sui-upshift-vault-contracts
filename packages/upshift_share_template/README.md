@@ -1,6 +1,6 @@
 # upshift_share_template
 
-Per-vault share-currency template. The Move package name is `upshift_share`, as declared in [Move.toml](Move.toml). Publish a separate copy for each vault to obtain its own `SHARE` type, TreasuryCap and MetadataCap.
+Per-vault share-currency template. Publish a separate copy for each vault to obtain its own share type, TreasuryCap and MetadataCap. The package and module `upshift_share::share` and the type `SHARE` are placeholders: each copy, such as `packages/upusdc`, takes the vault's names, so that its type reads `<package ID>::upusdc::UPUSDC`. The [vault creation runbook](../../docs/runbooks/create-vault.md#1-prepare-the-share-package) makes the copy.
 
 ## Types and public API
 
@@ -33,7 +33,7 @@ Decimals and symbol are selected at registration. Choose the publisher and capab
 ## Creation flow
 
 1. Configure and publish the vault-specific share package. `init` transfers ShareCreatorCap to the publisher.
-2. In a later PTB, the cap holder calls `share::create_share` with ShareCreatorCap and CoinRegistry.
+2. In a later PTB, the cap holder calls the copy's `create_share` with ShareCreatorCap and CoinRegistry.
 3. Currency is registered and shared; ShareCreatorCap is deleted. The call returns TreasuryCap and MetadataCap with zero share supply.
 4. Transfer both capabilities to the vault creator. Vault creation in the [core package](../upshift_vault/README.md) reads the shared Currency, so it runs in a later transaction, and aborts if any share was minted in between.
 

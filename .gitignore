@@ -7,3 +7,9 @@ Pub.*.toml
 specs/Move.lock
 specs/output/
 sui-prover.log.*
+# The runbooks' signing files, written where a step runs.
+/tx.b64
+/dry-run.txt
+/result.json
+# A share package that create-vault's step 1 was making when it stopped.
+/packages/*.new/

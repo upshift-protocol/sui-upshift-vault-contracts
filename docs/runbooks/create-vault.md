@@ -1,82 +1,141 @@
 # Create a vault
 
-Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction). Variables and signing: [Runbooks](README.md).
+Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction).
 
 ## Decide first
 
-The last column of each table says what can change after creation. The Owner makes each change with the vault call named there; only `accept_owner` comes from another address, the nominee.
+The last column of each table says what can change after creation. The Owner makes each change with the vault call named there ([settings and roles](settings.md)); only `accept_owner` comes from another address, the nominee.
 
 **The currencies.**
 
-| Item                              | Rule                                                                                                                                                                                     | After creation                                                      |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Deposit asset `ASSET`             | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed.                                                              |
-| Share decimals                    | The asset's decimals, at most 18.                                                                                                                                                        | Fixed.                                                              |
-| Share symbol                      |                                                                                                                                                                                          | Fixed.                                                              |
-| Share name, description, icon URL |                                                                                                                                                                                          | `update_metadata` ([step 2](#2-publish-it-immutable--mpc-creator)). |
+| Item                              | Rule                                                                                                                                                                                     | After creation     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Deposit asset `ASSET`             | Its `0x2::coin_registry::Currency<ASSET>` must exist. A currency made with the legacy coin API gets one through `0x2::coin_registry::migrate_legacy_metadata`, given its `CoinMetadata`. | Fixed.             |
+| Share symbol `SYMBOL`             | Uppercase letters and digits, starting with a letter, such as `UPUSDC`. It also names the share's type on chain, `<package ID>::upusdc::UPUSDC`, and the vault's records.                | Fixed.             |
+| Share decimals                    | The asset's decimals, at most 18.                                                                                                                                                        | Fixed.             |
+| Share name, description, icon URL |                                                                                                                                                                                          | `update_metadata`. |
 
-**`vault_params::new`**, in argument order. Amounts are in asset base units.
+**The vault**, one variable per argument of `vault_params::new` and `fees::new_params`. Amounts are in asset base units.
 
-| #   | Argument                 | Rule                                                | After creation                                                       |
-| --- | ------------------------ | --------------------------------------------------- | -------------------------------------------------------------------- |
-| 1   | `owner`                  | `OWNER`. Not the vault's or the Registry's address. | `nominate_owner`, then the nominee's `accept_owner` within 24 hours. |
-| 2   | `operators`              | Addresses granted OperatorRole. May be empty.       | `grant_operator`, `revoke_operator`.                                 |
-| 3   | `min_deposit`            |                                                     | `set_min_deposit`.                                                   |
-| 4   | `deposit_cap`            | Across the vault.                                   | `update_limits`.                                                     |
-| 5   | `max_deposit_amount`     | Per call. At least 1.                               | `update_limits`.                                                     |
-| 6   | `max_withdrawal_amount`  | Per call, gross. At least 1.                        | `update_limits`. Pending requests use the new value.                 |
-| 7   | `aum_increase_limit_bps` | Per report. At most 10,000.                         | `set_aum_limits`.                                                    |
-| 8   | `aum_decrease_limit_bps` | Per report. At most 10,000.                         | `set_aum_limits`.                                                    |
-| 9   | `cooldown_ms`            | At most 30 days. `0` means no wait.                 | `set_cooldown`, for requests made afterwards.                        |
-| 10  | `fulfillment_window_ms`  | At most 90 days. `0` means no expiry.               | `set_fulfillment_window`, for requests made afterwards.              |
-| 11  | `timelock_delay_ms`      | For management-fee changes. At most 30 days.        | Fixed.                                                               |
-| 12  | `fees`                   | From `fees::new_params`, below.                     | By field, below.                                                     |
+| Variable                                           | Rule                                          | After creation                                                                                                       |
+| -------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`                                            | Not the vault's or the Registry's address.    | `nominate_owner`, then the nominee's `accept_owner` within 24 hours.                                                 |
+| `OPERATOR`                                         | Granted OperatorRole.                         | `grant_operator`, `revoke_operator`.                                                                                 |
+| `MIN_DEPOSIT`                                      |                                               | `set_min_deposit`.                                                                                                   |
+| `DEPOSIT_CAP`                                      | Across the vault.                             | `update_limits`.                                                                                                     |
+| `MAX_DEPOSIT_AMOUNT`                               | Per call. At least 1.                         | `update_limits`.                                                                                                     |
+| `MAX_WITHDRAWAL_AMOUNT`                            | Per call, gross. At least 1.                  | `update_limits`. Pending requests use the new value.                                                                 |
+| `AUM_INCREASE_LIMIT_BPS`, `AUM_DECREASE_LIMIT_BPS` | Per report. At most 10,000.                   | `set_aum_limits`.                                                                                                    |
+| `COOLDOWN_MS`                                      | At most 30 days. `0` means no wait.           | `set_cooldown`, for requests made afterwards.                                                                        |
+| `FULFILLMENT_WINDOW_MS`                            | At most 90 days. `0` means no expiry.         | `set_fulfillment_window`, for requests made afterwards.                                                              |
+| `TIMELOCK_DELAY_MS`                                | For management-fee changes. At most 30 days.  | Fixed.                                                                                                               |
+| `MANAGEMENT_FEE_BPS`                               | Annual. At most 10,000.                       | `schedule_management_fee_change`, then `execute_management_fee_change` after `TIMELOCK_DELAY_MS` and within 14 days. |
+| `PERFORMANCE_FEE_RATE`                             | Millionths. At most 1,000,000.                | `update_performance_fee`, at once. Gains not yet charged use the new rate.                                           |
+| `INSTANT_REDEMPTION_FEE_BPS`                       | At most 10,000.                               | `update_instant_redemption_fee`, from the next redemption.                                                           |
+| `WATERMARK_WINDOW_MS`                              | At most 365 days.                             | Fixed.                                                                                                               |
+| `FEE_RECIPIENT`                                    | Receives every fee to begin with.             | `update_fee_collectors`, `update_performance_fee_collectors`.                                                        |
+| `SUBACCOUNT`                                       | An address the Operators may send capital to. | `register_subaccount`, `deregister_subaccount`.                                                                      |
 
-**`fees::new_params`**, in argument order.
+The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)).
 
-| #   | Argument                     | Rule                                                                                                 | After creation                                                                                                                                                |
-| --- | ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `management_fee_bps`         | Annual. At most 10,000.                                                                              | `schedule_management_fee_change`, then `execute_management_fee_change` after `timelock_delay_ms` and within 14 days. `cancel_management_fee_change` drops it. |
-| 2   | `performance_fee_rate`       | Millionths. At most 1,000,000. Above zero needs a recipient.                                         | `update_performance_fee`, at once. Gains not yet charged use the new rate.                                                                                    |
-| 3   | `instant_redemption_fee_bps` | At most 10,000.                                                                                      | `update_instant_redemption_fee`, from the next redemption.                                                                                                    |
-| 4   | `watermark_window_ms`        | At most 365 days.                                                                                    | Fixed.                                                                                                                                                        |
-| 5   | `fee_collectors`             | `fees::collector(address, share)`, shares in millionths totalling 1,000,000. May be empty until set. | `update_fee_collectors`. The new list cannot be empty.                                                                                                        |
-| 6   | `performance_fee_recipients` | The same form.                                                                                       | `update_performance_fee_collectors`. The new list cannot be empty.                                                                                            |
+## Before you start
 
-The 24-hour cumulative AUM bounds start at +10% / −5%. The Owner changes them in step 5.
+- [ ] `CREATOR` and `OWNER` hold SUI for gas. Their keys are in the client's keystore, or their wallets can sign ([signing](README.md#signing)).
+- [ ] The core package is [published](initial-publish.md) on this network.
+
+At the repository root, set up the shell. Run this block again to resume in a later shell.
+
+```sh
+source docs/runbooks/functions.sh
+NETWORK=testnet                   # or mainnet
+sui client switch --env "${NETWORK}"
+SYMBOL=UPUSDC                     # the share symbol: uppercase letters and digits
+SHARE_MODULE=$(printf '%s' "${SYMBOL}" | tr '[:upper:]' '[:lower:]')
+VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
+SHARE_DIR="packages/${SHARE_MODULE}"
+load_ids "${SYMBOL}"              # sets and prints the IDs of the core and of the vault records
+CREATOR=0x...
+OWNER=0x...
+OPERATOR=0x...
+ASSET=0x...::usdc::USDC           # the coin type of the deposit asset
+ASSET_CURRENCY=0x...              # its 0x2::coin_registry::Currency<ASSET>, from an explorer
+```
+
+Then the values decided above. These are examples:
+
+```sh
+MIN_DEPOSIT=1000
+DEPOSIT_CAP=100000000000
+MAX_DEPOSIT_AMOUNT=10000000000
+MAX_WITHDRAWAL_AMOUNT=10000000000
+AUM_INCREASE_LIMIT_BPS=1000
+AUM_DECREASE_LIMIT_BPS=500
+COOLDOWN_MS=0
+FULFILLMENT_WINDOW_MS=604800000
+TIMELOCK_DELAY_MS=86400000
+MANAGEMENT_FEE_BPS=100
+PERFORMANCE_FEE_RATE=0
+INSTANT_REDEMPTION_FEE_BPS=50
+WATERMARK_WINDOW_MS=86400000
+FEE_RECIPIENT=0x...
+SUBACCOUNT=0x...
+```
 
 ## 1. Prepare the share package
 
-The vault's [records](README.md#records) and share package go here. A new session that resumes this vault sets only these two lines.
-
-```sh
-VAULT_RECORDS="deployments/${NETWORK}/vaults/${SYMBOL}"
-SHARE_DIR="${VAULT_RECORDS}/share"
-```
-
-Copy the template. If the symbol already has a directory on this network, `mkdir` fails and nothing is copied.
+The vault's records go in `VAULT_RECORDS`. If the symbol already has records on this network, `mkdir` fails.
 
 ```sh
 mkdir -p "deployments/${NETWORK}/vaults"
-mkdir "${VAULT_RECORDS}" && cp -R packages/upshift_share_template "${SHARE_DIR}"
+mkdir "${VAULT_RECORDS}"
 ```
 
-Set the constants in `${SHARE_DIR}/sources/share.move` (`DECIMALS`, `SYMBOL`, `NAME`, `DESCRIPTION`, `URL`). The template's tests check its own values, so do not run them on the copy. Build it:
+The share package is `SHARE_DIR`, one source for every network, like the core package. On the first network, the block copies the template's manifest and source and gives them the share's names: the template's package and module `upshift_share::share` and its type `SHARE` are placeholders. It also sets the [constants](../../packages/upshift_share_template/README.md#configure-a-template) that stay fixed once published: `SYMBOL`, and `DECIMALS` read from the asset's Currency once `asset_decimals` has checked that `ASSET_CURRENCY` is the Currency of `ASSET`. It makes the package in `${SHARE_DIR}.new` and moves it to `SHARE_DIR` only when every command succeeded, so that a rerun after a failure starts again. On a later network the package is there already: the block stops at its first command and changes nothing. Go on to the build.
 
 ```sh
-sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "$NETWORK"
+[ ! -e "${SHARE_DIR}" ] \
+  && DECIMALS=$(asset_decimals "${ASSET_CURRENCY}" "${ASSET}") \
+  && rm -rf "${SHARE_DIR}.new" \
+  && mkdir -p "${SHARE_DIR}.new/sources" \
+  && cp packages/upshift_share_template/Move.toml packages/upshift_share_template/Move.lock "${SHARE_DIR}.new" \
+  && cp packages/upshift_share_template/sources/share.move "${SHARE_DIR}.new/sources/${SHARE_MODULE}.move" \
+  && perl -pi -e "s/\bupshift_share\b/${SHARE_MODULE}/" "${SHARE_DIR}.new/Move.toml" "${SHARE_DIR}.new/Move.lock" \
+  && perl -pi -e "s/\bupshift_share::share\b/${SHARE_MODULE}::${SHARE_MODULE}/; s/\bSHARE\b/${SYMBOL}/g;" \
+    -e "s/^const DECIMALS: u8 = \d+;/const DECIMALS: u8 = ${DECIMALS};/;" \
+    -e "s/^const SYMBOL: vector<u8> = b\"\w+\";/const SYMBOL: vector<u8> = b\"${SYMBOL}\";/;" \
+    "${SHARE_DIR}.new/sources/${SHARE_MODULE}.move" \
+  && mv "${SHARE_DIR}.new" "${SHARE_DIR}"
 ```
 
-## 2. Publish it immutable — MPC `CREATOR`
+Then set `NAME`, `DESCRIPTION` and `URL` at the top of `${SHARE_DIR}/sources/${SHARE_MODULE}.move`; the Owner can change these later. Check the constants and build:
 
 ```sh
-sui client ptb \
-  --publish "${SHARE_DIR}" --assign upgrade_cap \
-  --move-call 0x2::package::make_immutable upgrade_cap \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+grep '^const' "${SHARE_DIR}/sources/${SHARE_MODULE}.move"
+grep -qx "const DECIMALS: u8 = $(asset_decimals "${ASSET_CURRENCY}" "${ASSET}");" "${SHARE_DIR}/sources/${SHARE_MODULE}.move" \
+  && sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}"
 ```
 
-A share package never needs an upgrade. Destroying its UpgradeCap in the publishing transaction leaves no key that could change the share's module.
+The build runs only when `DECIMALS` is this network's asset's: a vault needs the same decimals for its share and asset, and a later network publishes the source the first one set. If they differ, the symbol cannot serve this network's asset; choose another.
+
+## 2. Publish it immutable (`CREATOR`)
+
+Destroying the UpgradeCap in the publishing transaction leaves no key that could change the share's module. The block checks `DECIMALS` as the build did, and stops there when it is not this network's asset's, so that it builds, signs and publishes nothing.
+
+```sh
+RECORD="${VAULT_RECORDS}/publish-share.json"
+grep -qx "const DECIMALS: u8 = $(asset_decimals "${ASSET_CURRENCY}" "${ASSET}");" "${SHARE_DIR}/sources/${SHARE_MODULE}.move" \
+  && build_tx CREATOR ptb \
+    --publish "${SHARE_DIR}" --assign upgrade_cap \
+    --move-call 0x2::package::make_immutable upgrade_cap \
+  && SIGNATURE=$(sign_tx CREATOR) \
+  && execute_and_record "${RECORD}" "${SIGNATURE}" \
+  && record_publication "${SHARE_DIR}" "${RECORD}" \
+  && sui client verify-source "${SHARE_DIR}"
+load_ids "${SYMBOL}"
+```
+
+- `load_ids` prints `SHARE_PACKAGE` and `CREATOR_CAP`, which `CREATOR` owns. Expect `Source verification succeeded!`.
+- No UpgradeCap is created, so `Published.toml` has no `upgrade-capability`.
 
 This does not freeze the share's metadata. It lives in the `Currency<SHARE>` object, and a change needs the `MetadataCap`, which the vault holds from step 4 on:
 
@@ -88,109 +147,93 @@ This does not freeze the share's metadata. It lives in the `Currency<SHARE>` obj
 
 Of the CoinRegistry calls, only `new_currency` must come from the share's own module, and step 3 makes it once. An immutable package loses nothing else.
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/publish-share.json"`, then read the IDs and record the publication as in [initial publish, step 2](initial-publish.md#2-record-the-publication):
-
-```sh
-SHARE_PACKAGE=$(published "${RECORD}")
-SHARE="${SHARE_PACKAGE}::share::SHARE"
-CREATOR_CAP=$(created ::share::ShareCreatorCap "${RECORD}")
-record_publication "${SHARE_DIR}" "${RECORD}"
-sui client verify-source "${SHARE_DIR}"
-```
-
-`CREATOR_CAP` is owned by `CREATOR`. No UpgradeCap is created, so `Published.toml` has no `upgrade-capability`. Expect `Source verification succeeded!`.
-
-## 3. Create the currency — MPC `CREATOR`
+## 3. Create the currency (`CREATOR`)
 
 A separate transaction from step 2: the package's `init` transfers the ShareCreatorCap to the publisher, so later commands of step 2 cannot use it.
 
 ```sh
-sui client ptb \
-  --move-call "${SHARE_PACKAGE}::share::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
-  --transfer-objects "[caps.0, caps.1]" "@${CREATOR}" \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+RECORD="${VAULT_RECORDS}/create-share.json"
+build_tx CREATOR ptb \
+  --move-call "${SHARE_PACKAGE}::${SHARE_MODULE}::create_share" "@${CREATOR_CAP}" @0xc --assign caps \
+  --transfer-objects "[caps.0, caps.1]" "@${CREATOR}"
+SIGNATURE=$(sign_tx CREATOR)
+execute_and_record "${RECORD}" "${SIGNATURE}"
+load_ids "${SYMBOL}"
 ```
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/create-share.json"`, then:
+`load_ids` prints `TREASURY_CAP`, `METADATA_CAP`, `SHARE_CURRENCY` and `SHARE`, the share's type. Mint no share before step 4: creation aborts while any share is in circulation.
+
+## 4. Create the vault (`CREATOR`)
+
+A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead.
 
 ```sh
-TREASURY_CAP=$(created ::coin::TreasuryCap "${RECORD}")
-METADATA_CAP=$(created ::coin_registry::MetadataCap "${RECORD}")
-SHARE_CURRENCY=$(created ::coin_registry::Currency "${RECORD}")
-```
-
-Look up `ASSET_CURRENCY`, the object ID of `0x2::coin_registry::Currency<ASSET>`, in an explorer.
-
-Mint no share before step 4: creation aborts while any share is in circulation.
-
-## 4. Create the vault — MPC `CREATOR`
-
-A separate transaction from step 3: the currency that step 3 shares cannot be used by later commands of the same transaction. If `CREATOR` is also `OWNER`, use [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) instead. Replace the example values with the ones decided above.
-
-```sh
-sui client ptb \
+RECORD="${VAULT_RECORDS}/create-vault.json"
+build_tx CREATOR ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
-  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[]" --assign performance_recipients \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign performance_recipients \
   --move-call "${CORE}::fees::new_params" \
-    100 0 50 86400000 fee_collectors performance_recipients \
+    "${MANAGEMENT_FEE_BPS}" "${PERFORMANCE_FEE_RATE}" "${INSTANT_REDEMPTION_FEE_BPS}" \
+    "${WATERMARK_WINDOW_MS}" fee_collectors performance_recipients \
   --assign fee_params \
   --move-call "${CORE}::vault_params::new" \
     "@${OWNER}" "vector[@${OPERATOR}]" \
-    1000 "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" 1000 500 \
-    0 604800000 86400000 fee_params \
+    "${MIN_DEPOSIT}" "${DEPOSIT_CAP}" "${MAX_DEPOSIT_AMOUNT}" "${MAX_WITHDRAWAL_AMOUNT}" \
+    "${AUM_INCREASE_LIMIT_BPS}" "${AUM_DECREASE_LIMIT_BPS}" \
+    "${COOLDOWN_MS}" "${FULFILLMENT_WINDOW_MS}" "${TIMELOCK_DELAY_MS}" fee_params \
   --assign params \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::VaultCreatorRole>" "@${REGISTRY}" \
   --assign creator_auth \
   --move-call "${CORE}::coin_entry::create_vault_and_share<${ASSET},${SHARE}>" \
     "@${REGISTRY}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
-    creator_auth params @0x6 \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+    creator_auth params @0x6
+SIGNATURE=$(sign_tx CREATOR)
+execute_and_record "${RECORD}" "${SIGNATURE}"
+load_ids "${SYMBOL}"
 ```
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, then set `VAULT=$(emitted ::events::VaultCreated vault_id "${RECORD}")`. Check the events:
+Check `VaultCreated`, whose `owner` is `OWNER`, and `RoleGranted` with OperatorRole for `OPERATOR`. `load_ids` prints `VAULT`.
 
-- `VaultCreated`: `owner` is `OWNER`.
-- `RoleGranted`: OperatorRole for each operator.
+## 5. Configure the vault (`OWNER`)
 
-## 5. Configure the vault — MPC `OWNER`
-
-One transaction with the calls this vault needs. For example, a subaccount, the cumulative AUM bounds and the limits:
+One transaction with the calls this vault needs. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
 
 ```sh
-sui client ptb \
+RECORD="${VAULT_RECORDS}/configure.json"
+build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
   --move-call "${CORE}::vault::register_subaccount<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
-  --move-call "${CORE}::vault::set_aum_cumulative_limits<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" owner_auth 1000 500 \
-  --move-call "${CORE}::vault::update_limits<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" owner_auth "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" \
-  --sender "@${OWNER}" --serialize-unsigned-transaction > tx.b64
+  --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Sign and execute with `RECORD="${VAULT_RECORDS}/configure.json"`.
-
-Other calls that often belong here take the same first three arguments: `attach_withdrawal_queue`, `update_fee_collectors`, `update_performance_fee_collectors`, then `update_performance_fee` once a recipient is set. The [settings](../../packages/upshift_vault/README.md#settings) list them all.
+Check `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
 
 ## Steps 4 and 5 in one transaction
 
-When `CREATOR` is also `OWNER` — MPC `CREATOR`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's `owner` input must be `CREATOR`, or `vault::auth` aborts.
+When `CREATOR` is also `OWNER`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's owner is `CREATOR`, or `vault::auth` aborts.
 
 ```sh
-sui client ptb \
+RECORD="${VAULT_RECORDS}/create-vault.json"
+build_tx CREATOR ptb \
   --move-call "${CORE}::fees::collector" "@${FEE_RECIPIENT}" 1000000 --assign collector \
   --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign fee_collectors \
-  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[]" --assign performance_recipients \
+  --make-move-vec "<${ORIGINAL}::fees::Collector>" "[collector]" --assign performance_recipients \
   --move-call "${CORE}::fees::new_params" \
-    100 0 50 86400000 fee_collectors performance_recipients \
+    "${MANAGEMENT_FEE_BPS}" "${PERFORMANCE_FEE_RATE}" "${INSTANT_REDEMPTION_FEE_BPS}" \
+    "${WATERMARK_WINDOW_MS}" fee_collectors performance_recipients \
   --assign fee_params \
   --move-call "${CORE}::vault_params::new" \
     "@${CREATOR}" "vector[@${OPERATOR}]" \
-    1000 "${DEPOSIT_CAP}" "${MAX_DEPOSIT}" "${MAX_WITHDRAWAL}" 1000 500 \
-    0 604800000 86400000 fee_params \
+    "${MIN_DEPOSIT}" "${DEPOSIT_CAP}" "${MAX_DEPOSIT_AMOUNT}" "${MAX_WITHDRAWAL_AMOUNT}" \
+    "${AUM_INCREASE_LIMIT_BPS}" "${AUM_DECREASE_LIMIT_BPS}" \
+    "${COOLDOWN_MS}" "${FULFILLMENT_WINDOW_MS}" "${TIMELOCK_DELAY_MS}" fee_params \
   --assign params \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::VaultCreatorRole>" "@${REGISTRY}" \
   --assign creator_auth \
@@ -205,19 +248,38 @@ sui client ptb \
     vault "@${REGISTRY}" owner_auth "@${SUBACCOUNT}" \
   --move-call "${CORE}::vault::attach_withdrawal_queue<${ASSET},${SHARE}>" \
     vault "@${REGISTRY}" owner_auth \
-  --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}" \
-  --sender "@${CREATOR}" --serialize-unsigned-transaction > tx.b64
+  --move-call "${CORE}::coin_entry::share_vault<${ASSET},${SHARE}>" vault "@${REGISTRY}"
+SIGNATURE=$(sign_tx CREATOR)
+execute_and_record "${RECORD}" "${SIGNATURE}"
+load_ids "${SYMBOL}"
 ```
 
-- Put `share_vault` last. Without it the dry run fails with `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
-- Sign and execute with `RECORD="${VAULT_RECORDS}/create-vault.json"`, set `VAULT` as in step 4 and check the events of both steps.
+- Keep `share_vault` last. Without it `build_tx` reports `UnusedValueWithoutDrop`: a vault cannot be dropped, so it cannot be left unshared.
+- Check the events of steps 4 and 5. `load_ids` prints `VAULT`.
 
 Steps 2, 3 and 4 stay separate whoever signs them; the reasons are at steps 3 and 4.
 
 ## 6. Check
 
 ```sh
-sui client object "${VAULT}" --json
+settings "${VAULT}"
+roles "${VAULT}"
 ```
 
-Check `roles.owner`, `paused` (`false`), the limits, `subaccount_count`, `queue_attached` and `fee_state` against what was decided. Commit `${VAULT_RECORDS}`.
+Compare them with what was decided: `paused` is `false`, and `roles` lists `OWNER` and `OPERATOR`.
+
+A dry run of a deposit tries the holders' path without depositing:
+
+```sh
+HOLDER=0x...                      # any address with SUI for gas
+CAPITAL=0x...                     # an asset Coin that HOLDER owns, of at least MIN_DEPOSIT
+sui client ptb \
+  --split-coins "@${CAPITAL}" "[${MIN_DEPOSIT}]" \
+  --assign payment \
+  --move-call "${CORE}::coin_entry::deposit<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" payment \
+  --assign shares \
+  --transfer-objects "[shares]" "@${HOLDER}" \
+  --sender "@${HOLDER}" --dry-run
+```
+
+Expect `execution status: success`. Format `${SHARE_DIR}` as the [repository README](../../README.md#formatting) says, since CI checks it, then commit `${VAULT_RECORDS}` and `${SHARE_DIR}`.
