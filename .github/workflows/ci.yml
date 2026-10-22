@@ -129,6 +129,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The container runs as root over a checkout the runner's user owns, which git refuses to read.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v7
         with:
           node-version: 22
