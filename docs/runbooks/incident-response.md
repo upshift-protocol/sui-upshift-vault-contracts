@@ -55,7 +55,7 @@ An Operator can send idle capital only to registered subaccounts, report AUM wit
 
 ## Deployed AUM is wrong
 
-While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, so no second signer is needed and no one trades at the wrong price in between — MPC `OWNER`:
+While the vault is paused, no report may raise deployed AUM, and the bounds may be narrower than the error. The Owner therefore corrects AUM and reopens in one transaction. It holds OperatorRole only inside that transaction, unless it held the role before, so no second signer is needed and no one trades at the wrong price in between — MPC `OWNER`:
 
 ```sh
 sui client ptb \
@@ -85,7 +85,8 @@ sui client ptb \
 
 - Read the current bounds from `aum_limits` in `sui client object "${VAULT}" --json` first, and restore them in the same transaction.
 - If `OWNER` already holds OperatorRole (`roles "${VAULT}"`), drop the `grant_operator` and `revoke_operator` calls, or the transaction takes that role away.
-- At 10,000 bps a report can at most double deployed AUM. To raise it further, repeat `set_aum_cumulative_limits` and `operator_update_aum` in the same transaction: setting the cumulative limits closes the window, so each report may double the value before it.
+- At 10,000 bps a report can at most double deployed AUM. For a larger correction, add a `set_aum_cumulative_limits` with `10000 10000` and an `operator_update_aum` before the last report for each doubling. Setting the cumulative limits closes the window, so each report may be at most twice the value before it: twice the current value, four times and so on, then `CORRECT_AUM`.
+- No report can start from zero. If deployed AUM is 0, first move some idle capital to a registered subaccount with `operator_withdraw` and `operator_auth` in the same transaction; the reports then start from that amount.
 - To lower AUM, the vault can stay paused: drop the `unpause` call.
 - Check `AumUpdated`, then `deployed_aum`, `paused` and `aum_limits` on the vault.
 
