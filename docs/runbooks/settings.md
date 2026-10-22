@@ -163,9 +163,9 @@ execute_and_record result.json "${SIGNATURE}"
    execute_and_record result.json "${SIGNATURE}"
    ```
 
-   Check `ChangeScheduled`, and keep its `ready_at_ms` and `expires_at_ms`.
+   Check `ChangeScheduled`. From then on `settings "${VAULT}"` shows it in `fees.pending_management_fee`: the rate in `bps`, the time it can be applied from in `from`, and the time it expires in `until`.
 
-2. From `ready_at_ms` and before `expires_at_ms`, apply it:
+2. Between `from` and `until`, apply it:
 
    ```sh
    build_tx OWNER ptb \
@@ -180,7 +180,7 @@ execute_and_record result.json "${SIGNATURE}"
 
    Check `ChangeExecuted`. Outside that time, `build_tx` reports an abort in `timelock`; schedule an expired rate again.
 
-To drop the scheduled rate, call `cancel_management_fee_change` with `"@${VAULT}" "@${REGISTRY}" owner_auth`. Check `ChangeCancelled`.
+To drop the scheduled rate, call `cancel_management_fee_change` with `"@${VAULT}" "@${REGISTRY}" owner_auth`. Check `ChangeCancelled`, and that `settings` shows `pending_management_fee` as `null`.
 
 ## Share metadata (`OWNER`)
 

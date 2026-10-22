@@ -50,7 +50,7 @@ Check `Paused`, and `RoleRevoked` for a revocation. A pause blocks deposits, ins
 
 ## 2. Find what changed
 
-Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `OperatorWithdrew`, `SubaccountRegistered`, `ConfigUpdated`, `ChangeScheduled` and `MinVersionRaised` events, and any upgrade of the package.
+Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `OperatorWithdrew`, `SubaccountRegistered`, `ConfigUpdated`, `ChangeScheduled` and `MinVersionRaised` events, and any upgrade of the package. Public full nodes prune old events, so search them through an RPC provider with archival access. What is pending now is read from the vault instead: `settings "${VAULT}"` shows a scheduled management fee rate, and `roles "${VAULT}"` a nominated Owner.
 
 ## 3. Fix the cause
 
@@ -60,7 +60,7 @@ Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `Operator
 
 **A fee recipient is compromised.** Replace it as in [fee recipients](settings.md#fee-recipients-owner), without the collection that pays the current recipients. Fees already paid out are gone; fees still in the pool go to the new list.
 
-**The Owner key is at risk.** [Hand the vault over](settings.md#hand-over-the-vault) while the key still signs. A management fee rate scheduled by someone else survives the handover: if step 2 found such a `ChangeScheduled`, add `--move-call "${CORE}::vault::cancel_management_fee_change<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth` to the nomination. Until the new Owner accepts, the old key can schedule a rate again, so the new Owner then [cancels](settings.md#management-fee-rate-owner) any rate it did not schedule. If the Owner key is lost, no call replaces the Owner; only an upgrade could add one.
+**The Owner key is at risk.** [Hand the vault over](settings.md#hand-over-the-vault) while the key still signs. A management fee rate scheduled by someone else survives the handover: if `settings "${VAULT}"` shows such a rate in `fees.pending_management_fee`, add `--move-call "${CORE}::vault::cancel_management_fee_change<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth` to the nomination. Until the new Owner accepts, the old key can schedule a rate again, so the new Owner then checks `settings` and [cancels](settings.md#management-fee-rate-owner) any rate it did not schedule. If the Owner key is lost, no call replaces the Owner; only an upgrade could add one.
 
 **A bug in the package.** Publish the fix with a raised marker, switch callers and retire earlier versions ([upgrade](upgrade.md)). Retirement stops the earlier versions for every vault at once.
 
@@ -74,8 +74,8 @@ Only when deployed AUM is wrong. While the vault is paused, no report may raise 
 
 ```sh
 CORRECT_AUM=...                   # the value of all the capital at the subaccounts
-read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(settings "${VAULT}" \
-  | jq -r '.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
+read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(sui client object "${VAULT}" --json \
+  | jq -r '.content.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
 REVOKE=(--move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}")
 HELD=$(roles "${VAULT}" | jq '.owner as $owner | any(.roles.OperatorRole[]?; . == $owner)')
 case "${HELD}" in true) REVOKE=() ;; false) ;; *) REVOKE=("") ;; esac
@@ -115,7 +115,7 @@ settings "${VAULT}"
 
 - `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that the vault's Owner held the role before. If `roles` fails, `REVOKE` is an empty argument and `build_tx` refuses it.
 - At 10,000 bps a report can at most double deployed AUM. For a larger correction, `RAISE` holds a report for each doubling before the last, each after setting the cumulative limits, which closes the window. If the vault's deployed AUM cannot be read, `RAISE` is an empty argument and `build_tx` refuses it.
-- No report can start from zero: with deployed AUM at 0, the simulation aborts with `EReportFromZero`. A new Operator first [sends some idle capital to a subaccount](operations.md#send-capital-to-a-subaccount-operator), and the block then raises AUM from there.
+- No report can start from zero: with deployed AUM at 0, the simulation aborts with `EReportFromZero`. A new Operator first [sends some idle capital to a subaccount](operations.md#send-capital-to-a-subaccount-operator), and the block then raises AUM from there; `CORRECT_AUM` includes what it sent.
 - To lower AUM and stay paused, drop the `unpause` call.
 - Check that the last `AumUpdated` has `new_deployed_aum` = `CORRECT_AUM`, then `paused` and `aum_limits` in the settings.
 

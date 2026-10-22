@@ -18,7 +18,8 @@
 //     reached the chain; run_and_record executes nothing when NETWORK is not the client's, and keeps
 //     a transaction the client executes itself the same way;
 //     build_tx writes tx.b64 only after a successful simulation, names an unset variable and builds
-//     nothing on another network; settings prints what was decided; asset_decimals reads a
+//     nothing on another network; settings prints what was decided and a rate scheduled on a later
+//     page of the vault's fields, and nothing when it cannot read them; asset_decimals reads a
 //     Currency's decimals only for its asset; sign_tx signs with a key in the client's keystore or says
 //     what to do without one; load_ids reads and prints the IDs the successful records hold and
 //     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded;
@@ -250,8 +251,9 @@ case "$*" in
   "client chain-identifier --format hex") echo "${TESTNET}" ;;
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
-  "client object "*" --json" | "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
-  "client dynamic-field "*" --limit 50 --cursor "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3-$7.json" ;;
+  "client object "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
+  "client dynamic-field "*" --limit "*" --cursor "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.$7.json" ;;
+  "client dynamic-field "*" --limit "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.json" ;;
   "client serialized-tx "*" --dry-run") echo "$*" >> "$STUB_BUILT"; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] || { echo "dry run error" >&2; exit 1; } ;;
   "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
   "keytool sign --address $STUB_KEY --data "*" --json") echo '{"suiSignature":"SIGNED"}' ;;
@@ -295,8 +297,9 @@ const vaultCreated = {
   ],
 };
 
-// Objects as `sui client object --json` and `sui client dynamic-field --json` print them: a vault
-// with a pending nominee, one whose Operators were all revoked, and one with a second page.
+// Objects as `sui client object --json` and `sui client dynamic-field --json` print them, the
+// fields of an object under its ID with ".fields" and a later page's cursor: a vault with a pending
+// nominee, one whose Operators were all revoked, and one with a second page.
 const BAG = id("b");
 const holder = (role, addr) => ({
   name: { name: `${CORE}::roles::RoleKey<${CORE}::roles::${role}>` },
@@ -343,6 +346,21 @@ const SETTINGS = {
   },
 };
 const { aum_limits: aumLimits, fees: feeSettings, ...vaultSettings } = SETTINGS;
+const vaultObject = (objectId) => ({
+  objectId,
+  objType: VAULT_TYPE,
+  content: {
+    ...vaultSettings,
+    idle: "7",
+    deployed_aum: "5",
+    aum_limits: { ...aumLimits, window_open: true, window_base: "5" },
+    fee_state: { ...feeSettings, high_watermark: "1000000", fees_timestamp_ms: "1" },
+  },
+});
+const field = (name, value) => ({ name: { name }, fieldObject: { json: { value } } });
+// A management fee rate scheduled on VAULT, and a vault with none.
+const [RATE_FROM, RATE_UNTIL] = [1792232401234, 1792232401234 + 1_209_600_000];
+const QUIET_VAULT = `0x${"13".repeat(32)}`;
 const OBJECTS = {
   [id("4")]: withRoles(
     id("4"),
@@ -350,14 +368,19 @@ const OBJECTS = {
     { nominee: id("8"), expires_at_ms: String(NOMINATED_UNTIL) },
     BAG,
   ),
-  [BAG]: { dynamicFields: [holder("OperatorRole", id("9")), holder("OperatorRole", id("2"))] },
+  [`${BAG}.fields`]: {
+    dynamicFields: [holder("OperatorRole", id("9")), holder("OperatorRole", id("2"))],
+  },
   [id("5")]: withRoles(id("5"), id("3"), null, id("6")),
-  [id("6")]: { dynamicFields: null },
+  [`${id("6")}.fields`]: { dynamicFields: null },
   [id("7")]: withRoles(id("7"), null, null, id("1")),
-  [id("1")]: { dynamicFields: [holder("ProtocolAdminRole", id("3"))], nextPageToken: "AAAA" },
+  [`${id("1")}.fields`]: {
+    dynamicFields: [holder("ProtocolAdminRole", id("3"))],
+    nextPageToken: "AAAA",
+  },
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
   // A PAS vault's fields on two pages: its other fields, and listed addresses (the second page).
-  [id("8")]: {
+  [`${id("8")}.fields`]: {
     dynamicFields: [
       {
         name: { name: `${CORE}::vault::TreasuryCapKey` },
@@ -367,7 +390,7 @@ const OBJECTS = {
     ],
     nextPageToken: "PAGE2",
   },
-  [`${id("8")}-PAGE2`]: { dynamicFields: [allocated(id("9"), "0", "123")] },
+  [`${id("8")}.fields.PAGE2`]: { dynamicFields: [allocated(id("9"), "0", "123")] },
   // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
   [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
   // A deposit asset's Currency: the framework's address short, the asset's in full.
@@ -376,17 +399,28 @@ const OBJECTS = {
     objType: `0x2::coin_registry::Currency<0x${"0".repeat(62)}ab::usdc::USDC>`,
     content: { decimals: 6 },
   },
-  [VAULT]: {
-    objectId: VAULT,
-    objType: VAULT_TYPE,
-    content: {
-      ...vaultSettings,
-      idle: "7",
-      deployed_aum: "5",
-      aum_limits: { ...aumLimits, window_open: true, window_base: "5" },
-      fee_state: { ...feeSettings, high_watermark: "1000000", fees_timestamp_ms: "1" },
-    },
+  [VAULT]: vaultObject(VAULT),
+  // Its fields over two pages: the caps and a key of another package, then the scheduled rate.
+  [`${VAULT}.fields`]: {
+    dynamicFields: [
+      field(`${CORE}::vault::TreasuryCapKey`, id("5")),
+      field(`${SHARE}::vault::MgmtFeeKey`, id("6")),
+    ],
+    nextPageToken: "PAGE2",
   },
+  [`${VAULT}.fields.PAGE2`]: {
+    dynamicFields: [
+      field(`${CORE}::vault::MgmtFeeKey`, {
+        value: "150",
+        ready_at_ms: String(RATE_FROM),
+        expires_at_ms: String(RATE_UNTIL),
+      }),
+    ],
+    // No page follows in the stand-in: settings stops at the rate.
+    nextPageToken: "PAGE3",
+  },
+  [QUIET_VAULT]: vaultObject(QUIET_VAULT),
+  [`${QUIET_VAULT}.fields`]: { dynamicFields: [field(`${CORE}::vault::TreasuryCapKey`, id("5"))] },
 };
 
 for (const shell of ["bash", "zsh"].filter(
@@ -745,14 +779,36 @@ for (const shell of ["bash", "zsh"].filter(
     ]);
     console.log("  PASS  build_tx: writes tx.b64 only after a successful simulation");
 
-    // settings prints the values decided at creation, not the vault's ledger or windows.
+    // settings prints the values decided at creation, not the vault's ledger or windows, and the
+    // rate scheduled in the vault's own field, read page by page until it is found.
+    const isoSecond = (ms) =>
+      new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
     assert.deepEqual(JSON.parse(output(`settings ${VAULT}`)), {
       vault: VAULT,
       type: VAULT_TYPE,
       ...SETTINGS,
+      fees: {
+        ...feeSettings,
+        pending_management_fee: {
+          bps: "150",
+          from: isoSecond(RATE_FROM),
+          until: isoSecond(RATE_UNTIL),
+        },
+      },
     });
-    assert.notEqual(run(`settings ${id("0")}`).status, 0);
-    console.log("  PASS  settings: the vault's settings, or an error");
+    assert.deepEqual(JSON.parse(output(`settings ${QUIET_VAULT}`)), {
+      vault: QUIET_VAULT,
+      type: VAULT_TYPE,
+      ...SETTINGS,
+      fees: { ...feeSettings, pending_management_fee: null },
+    });
+    // When the object or its fields cannot be read, settings prints nothing.
+    for (const object of [id("0"), id("4")]) {
+      const failed = run(`settings ${object}`);
+      assert.notEqual(failed.status, 0, object);
+      assert.equal(failed.stdout, "", object);
+    }
+    console.log("  PASS  settings: the vault's settings and its scheduled rate, or an error");
 
     // asset_decimals reads the decimals only from the asset's own Currency, in either address form.
     assert.equal(output(`asset_decimals ${ASSET_CURRENCY} 0xab::usdc::USDC`), "6");

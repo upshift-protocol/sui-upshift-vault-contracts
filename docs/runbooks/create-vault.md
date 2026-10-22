@@ -132,17 +132,18 @@ The build runs only when `DECIMALS` is this network's asset's: a vault needs the
 
 ## 2. Publish it immutable (`CREATOR`)
 
-Destroying the UpgradeCap in the publishing transaction leaves no key that could change the share's module.
+Destroying the UpgradeCap in the publishing transaction leaves no key that could change the share's module. The block checks `DECIMALS` as the build did, and stops there when it is not this network's asset's, so that it builds, signs and publishes nothing.
 
 ```sh
 RECORD="${VAULT_RECORDS}/publish-share.json"
-build_tx CREATOR ptb \
-  --publish "${SHARE_DIR}" --assign upgrade_cap \
-  --move-call 0x2::package::make_immutable upgrade_cap
-SIGNATURE=$(sign_tx CREATOR)
-execute_and_record "${RECORD}" "${SIGNATURE}"
-record_publication "${SHARE_DIR}" "${RECORD}"
-sui client verify-source "${SHARE_DIR}"
+grep -qx "const DECIMALS: u8 = $(asset_decimals "${ASSET_CURRENCY}" "${ASSET}");" "${SHARE_DIR}/sources/${SHARE_MODULE}.move" \
+  && build_tx CREATOR ptb \
+    --publish "${SHARE_DIR}" --assign upgrade_cap \
+    --move-call 0x2::package::make_immutable upgrade_cap \
+  && SIGNATURE=$(sign_tx CREATOR) \
+  && execute_and_record "${RECORD}" "${SIGNATURE}" \
+  && record_publication "${SHARE_DIR}" "${RECORD}" \
+  && sui client verify-source "${SHARE_DIR}"
 load_ids "${SYMBOL}"
 ```
 

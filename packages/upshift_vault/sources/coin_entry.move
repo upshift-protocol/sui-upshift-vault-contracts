@@ -16,7 +16,7 @@ use fun create_vault as Registry.create_vault;
 use fun deposit_checked as Vault.deposit_checked;
 use fun redeem_checked as Vault.redeem_checked;
 use fun share_vault as Vault.share_vault;
-use fun vault::new_coin as Registry.new_coin_vault;
+use fun vault::new as Registry.new_vault;
 
 #[error(code = 0)]
 const EPasVault: vector<u8> = b"Vault holds PAS shares; use pas_entry";
@@ -34,7 +34,7 @@ public fun create_vault<Asset, Share: key>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Vault<Asset, Share> {
-    registry.new_coin_vault(
+    registry.new_vault(
         treasury_cap,
         metadata_cap,
         asset_currency,

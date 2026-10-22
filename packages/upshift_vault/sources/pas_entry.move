@@ -31,7 +31,7 @@ use upshift_vault::{
     withdrawal::WithdrawalRequest
 };
 
-use fun vault::new_coin as Registry.new_coin_vault;
+use fun vault::new as Registry.new_vault;
 
 /// Name that the Move Registry (MVR) resolves to this package, used by the transfer template.
 const PACKAGE_NAME: vector<u8> = b"@upshiftfinance/vault";
@@ -92,7 +92,7 @@ public fun create_vault<Asset, Share: key>(
         b"clawback_funds".to_string(),
     );
 
-    let mut vault = registry.new_coin_vault(
+    let mut vault = registry.new_vault(
         treasury_cap,
         metadata_cap,
         asset_currency,

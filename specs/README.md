@@ -35,7 +35,7 @@ sui-prover --path specs
 
 The run takes about two minutes and ends with `Verification successful`. Do not pass the core package as `--path`: the prover would rewrite its `Move.lock`.
 
-CI runs the same check whenever `specs/` or the core package changes, with the versions below pinned in `.github/workflows/prover.yml`.
+CI runs the same check whenever the specs, or the core package's sources or manifests (`Move.toml`, `Move.lock`, `Published.toml`), change, with the versions below pinned in `.github/workflows/prover.yml`.
 
 The prover takes its framework and specification library from the head of their branches. Last verified with sui-prover `949d1441`, its Sui framework fork at `a30b3efc` (Sui 1.81.0) and Z3 5.1.0, with PAS at `3219d60c` (a dependency of the core). The first command builds the prover from source: the published binary can be older than that library, and then the prover reports errors inside its own `sui-specs` package.
 
