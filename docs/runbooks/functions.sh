@@ -273,7 +273,7 @@ upgrade_record() {
 }
 release_tag() {
   local directory="${1:-packages/upshift_vault}" version
-  version=$(awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found && $1 == "version" { print $3 }' "${directory}/Published.toml" 2> /dev/null)
+  version=$(_entry "${directory}/Published.toml" 2> /dev/null | awk '$1 == "version" { print $3 }')
   case "${version}" in
     "" | *[!0-9]*)
       echo "release_tag: ${directory}/Published.toml has no version for [published.${NETWORK:-<NETWORK unset>}]; record the publication first" >&2
