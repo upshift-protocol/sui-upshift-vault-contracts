@@ -182,8 +182,8 @@ public struct StoredParams has store { params: FeeParams }
       "package-only",
     ],
     [
-      "fees::management_fee",
-      `public fun fee(): u64 { fees::management_fee(1, 1, 1) }
+      "fees::instant_redemption_fee",
+      `public fun fee(): u64 { fees::instant_redemption_fee(1, 1) }
 `,
       "package-only",
     ],
