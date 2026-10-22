@@ -172,15 +172,16 @@ asset_decimals() {
     | if (.objType | short) == $type then .content.decimals | floor
       else error("\(.objectId) is a \(.objType), not \($type)") end'
 }
-# Every page of an object's dynamic fields, as one list.
-_dynamic_fields() {
-  local page token fields="[]"
+# The value of an object's dynamic field whose name has type $2, or null. The pages are read until
+# it is found and none is kept, as every withdrawal request leaves a field on its vault for good.
+_dynamic_field() {
+  local page value token
   local -a cursor
-  while page=$(sui client dynamic-field "$1" --limit 50 "${cursor[@]}" --json) \
-    && fields=$(jq -c --argjson fields "${fields}" '$fields + (.dynamicFields // [])' <<< "${page}") \
+  while page=$(sui client dynamic-field "$1" --limit 1000 "${cursor[@]}" --json) \
+    && value=$(jq -c --arg type "$2" 'first(.dynamicFields[]? | select(.name.name == $type) | .fieldObject.json.value) // null' <<< "${page}") \
     && token=$(jq -r '.nextPageToken // empty' <<< "${page}"); do
-    if [ -z "${token}" ]; then
-      printf '%s\n' "${fields}"
+    if [ "${value}" != null ] || [ -z "${token}" ]; then
+      printf '%s\n' "${value}"
       return 0
     fi
     cursor=(--cursor "${token}")
@@ -189,14 +190,13 @@ _dynamic_fields() {
 }
 # A scheduled management fee rate is read from the vault's dynamic field, as old events can be pruned.
 settings() {
-  local object fields
+  local object key change
   object=$(sui client object "$1" --json) \
-    && fields=$(_dynamic_fields "$1") \
-    && jq -e --argjson fields "${fields}" '
-      (.objType | sub("::vault::Vault<.*"; "::vault::MgmtFeeKey")) as $key
-      | ([$fields[] | select(.name.name == $key) | .fieldObject.json.value][0]
-        | if . then {bps: .value, from: (.ready_at_ms | tonumber / 1000 | floor | todate),
-            until: (.expires_at_ms | tonumber / 1000 | floor | todate)} else null end) as $pending
+    && key=$(jq -er '.objType | sub("::vault::Vault<.*"; "::vault::MgmtFeeKey")' <<< "${object}") \
+    && change=$(_dynamic_field "$1" "${key}") \
+    && jq -e --argjson change "${change}" '
+      ($change | if . then {bps: .value, from: (.ready_at_ms | tonumber / 1000 | floor | todate),
+        until: (.expires_at_ms | tonumber / 1000 | floor | todate)} else null end) as $pending
       | {vault: .objectId, type: .objType} + (.content | {paused, queue_attached, subaccount_count, min_deposit, deposit_cap, max_deposit_amount, max_withdrawal_amount, cooldown_ms, fulfillment_window_ms, timelock_delay_ms, aum_limits: (.aum_limits | {increase_bps, decrease_bps, cumulative_increase_bps, cumulative_decrease_bps}), fees: (.fee_state | {management_fee_bps, pending_management_fee: $pending, performance_fee_rate, instant_redemption_fee_bps, watermark_window_ms, fee_collectors, performance_fee_recipients})})' <<< "${object}"
 }
 roles() {

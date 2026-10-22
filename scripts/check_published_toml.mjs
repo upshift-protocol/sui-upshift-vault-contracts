@@ -250,8 +250,8 @@ case "$*" in
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   "client object "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
-  "client dynamic-field "*" --limit 50 --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.json" ;;
-  "client dynamic-field "*" --limit 50 --cursor "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.$7.json" ;;
+  "client dynamic-field "*" --limit "*" --cursor "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.$7.json" ;;
+  "client dynamic-field "*" --limit "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.fields.json" ;;
   "client serialized-tx "*" --dry-run") echo "$*" >> "$STUB_BUILT"; [ -z "$STUB_STATUS" ] || echo "Dry run completed, execution status: $STUB_STATUS"; [ -z "$STUB_DRY_RUN_FAILS" ] || { echo "dry run error" >&2; exit 1; } ;;
   "client "*" --serialize-unsigned-transaction") echo "$*" >> "$STUB_BUILT"; echo "BUILDING upshift_vault" >&2; [ -z "$STUB_SERIALIZE_FAILS" ] || { echo "network error" >&2; exit 1; }; echo BYTES ;;
   "keytool sign --address $STUB_KEY --data "*" --json") echo '{"suiSignature":"SIGNED"}' ;;
@@ -398,7 +398,8 @@ const OBJECTS = {
         expires_at_ms: String(RATE_UNTIL),
       }),
     ],
-    nextPageToken: null,
+    // No page follows in the stand-in: settings stops at the rate.
+    nextPageToken: "PAGE3",
   },
   [QUIET_VAULT]: vaultObject(QUIET_VAULT),
   [`${QUIET_VAULT}.fields`]: { dynamicFields: [field(`${CORE}::vault::TreasuryCapKey`, id("5"))] },
@@ -735,7 +736,7 @@ for (const shell of ["bash", "zsh"].filter(
     console.log("  PASS  build_tx: writes tx.b64 only after a successful simulation");
 
     // settings prints the values decided at creation, not the vault's ledger or windows, and the
-    // rate scheduled in the vault's own field, read from every page.
+    // rate scheduled in the vault's own field, read page by page until it is found.
     const isoSecond = (ms) =>
       new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
     assert.deepEqual(JSON.parse(output(`settings ${VAULT}`)), {

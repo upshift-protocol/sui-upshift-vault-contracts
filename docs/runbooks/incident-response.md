@@ -74,8 +74,8 @@ Only when deployed AUM is wrong. While the vault is paused, no report may raise 
 
 ```sh
 CORRECT_AUM=...                   # the value of all the capital at the subaccounts
-read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(settings "${VAULT}" \
-  | jq -r '.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
+read -r INCREASE_BPS DECREASE_BPS CUMULATIVE_INCREASE_BPS CUMULATIVE_DECREASE_BPS < <(sui client object "${VAULT}" --json \
+  | jq -r '.content.aum_limits | "\(.increase_bps) \(.decrease_bps) \(.cumulative_increase_bps) \(.cumulative_decrease_bps)"')
 REVOKE=(--move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth "@${OWNER}")
 HELD=$(roles "${VAULT}" | jq '.owner as $owner | any(.roles.OperatorRole[]?; . == $owner)')
 case "${HELD}" in true) REVOKE=() ;; false) ;; *) REVOKE=("") ;; esac
@@ -115,7 +115,7 @@ settings "${VAULT}"
 
 - `REVOKE` takes OperatorRole back from `OWNER` at the end, unless `roles` shows that the vault's Owner held the role before. If `roles` fails, `REVOKE` is an empty argument and `build_tx` refuses it.
 - At 10,000 bps a report can at most double deployed AUM. For a larger correction, `RAISE` holds a report for each doubling before the last, each after setting the cumulative limits, which closes the window. If the vault's deployed AUM cannot be read, `RAISE` is an empty argument and `build_tx` refuses it.
-- No report can start from zero: with deployed AUM at 0, the simulation aborts with `EReportFromZero`. A new Operator first [sends some idle capital to a subaccount](operations.md#send-capital-to-a-subaccount-operator), and the block then raises AUM from there.
+- No report can start from zero: with deployed AUM at 0, the simulation aborts with `EReportFromZero`. A new Operator first [sends some idle capital to a subaccount](operations.md#send-capital-to-a-subaccount-operator), and the block then raises AUM from there; `CORRECT_AUM` includes what it sent.
 - To lower AUM and stay paused, drop the `unpause` call.
 - Check that the last `AumUpdated` has `new_deployed_aum` = `CORRECT_AUM`, then `paused` and `aum_limits` in the settings.
 
