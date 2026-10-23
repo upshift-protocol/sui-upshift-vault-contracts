@@ -130,7 +130,7 @@ Creation aborts for shares already minted, a regulated share currency and more t
 - A request pays at the share price of the moment it is finalized. Above `max_withdrawal_amount` or idle capital, finalization aborts and the request stays pending. `vault::finalize_withdrawal_checked` adds a minimum payout.
 - The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible.
 - The Owner or an Operator expedites a request with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`.
-- `vault::pause` blocks deposits, redemption, new requests and finalization, not cancellation. Paused time counts toward expiry and the finalizer's day.
+- `vault::pause` (Owner or Pauser) blocks deposits, redemption, new requests and finalization, not cancellation. Paused time counts toward expiry and the finalizer's day.
 
 ### Capital and AUM reports
 
@@ -213,12 +213,13 @@ flowchart LR
 
 ## Roles and authorization
 
-| Role              | Scope              | Responsibility                                             |
-| ----------------- | ------------------ | ---------------------------------------------------------- |
-| ProtocolAdminRole | Registry           | Manage protocol roles. Upgrades need the UpgradeCap.       |
-| VaultCreatorRole  | Registry           | Create vaults.                                             |
-| OwnerRole         | Vault's Share type | Configure the vault and manage Operators.                  |
-| OperatorRole      | Vault's Share type | Move capital, report AUM and expedite withdrawal requests. |
+| Role              | Scope              | Responsibility                                                    |
+| ----------------- | ------------------ | ----------------------------------------------------------------- |
+| ProtocolAdminRole | Registry           | Manage protocol roles. Upgrades need the UpgradeCap.              |
+| VaultCreatorRole  | Registry           | Create vaults.                                                    |
+| OwnerRole         | Vault's Share type | Configure the vault and manage Operators and Pausers.             |
+| OperatorRole      | Vault's Share type | Move capital, report AUM and expedite withdrawal requests.        |
+| PauserRole        | Vault's Share type | Pause only; unpausing stays with the Owner. For alerting systems. |
 
 ```mermaid
 flowchart TB
@@ -232,6 +233,7 @@ flowchart TB
     subgraph vault["Vault scope: Auth#lt;Share, Role#gt; from vault::auth"]
         owner[OwnerRole]
         operator[OperatorRole]
+        pauser[PauserRole]
         nominee([Nominee])
     end
 
@@ -240,6 +242,7 @@ flowchart TB
     admin -- grant / revoke --> creator
     creator -- create vault --> owner
     owner -- grant / revoke --> operator
+    owner -- grant / revoke --> pauser
     owner -- nominate --> nominee
     nominee -- "accept within 24h" --> owner
 ```

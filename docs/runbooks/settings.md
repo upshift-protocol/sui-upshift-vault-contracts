@@ -53,10 +53,11 @@ Each call takes `"@${VAULT}" "@${REGISTRY}" owner_auth`, then:
 | `attach_withdrawal_queue`, `detach_withdrawal_queue` |                                                  | `QueueAttached`, `QueueDetached`                 |
 | `register_subaccount`, `deregister_subaccount`       | Address                                          | `SubaccountRegistered`, `SubaccountDeregistered` |
 | `grant_operator`, `revoke_operator`                  | Address                                          | `RoleGranted`, `RoleRevoked`                     |
+| `grant_pauser`, `revoke_pauser`                      | Address                                          | `RoleGranted`, `RoleRevoked`                     |
 | `pause`, `unpause`                                   |                                                  | `Paused`, `Unpaused`                             |
 | `expedite_withdrawal`                                | `"@${REQUEST}"` `@0x6`                           | `WithdrawalExpedited`                            |
 
-`ConfigUpdated` names the call in `action`.
+`ConfigUpdated` names the call in `action`. `pause` also takes the caller's role as a third type argument: `pause<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>`.
 
 ## List an address and its deposit allocation (`OWNER`)
 

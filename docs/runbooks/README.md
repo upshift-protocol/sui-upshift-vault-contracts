@@ -42,6 +42,7 @@ Each runbook sets the variables it uses. One address may hold several roles.
 | `CREATOR`       | Address with VaultCreatorRole.                                                                                                                                                           |
 | `OWNER`         | Address that owns a vault.                                                                                                                                                               |
 | `OPERATOR`      | Address with OperatorRole on a vault.                                                                                                                                                    |
+| `PAUSER`        | Address with PauserRole on a vault, such as an alerting system.                                                                                                                          |
 | `CORE`          | Latest core package ID. Call functions through it.                                                                                                                                       |
 | `ORIGINAL`      | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade.                                                                                       |
 | `REGISTRY`      | The shared Registry.                                                                                                                                                                     |

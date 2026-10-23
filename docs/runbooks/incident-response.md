@@ -1,6 +1,6 @@
 # Incident response
 
-The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner, and code is fixed by an upgrade. Only a vault's Owner can pause it; no protocol role can.
+The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner or Pauser, and code is fixed by an upgrade. Only a vault's Owner or a Pauser can pause it; no protocol role can. Only the Owner can unpause.
 
 ## Before you start
 
@@ -26,7 +26,8 @@ build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
-  --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth
+  --move-call "${CORE}::vault::pause<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth
 SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
@@ -39,10 +40,27 @@ build_tx OWNER ptb \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
-  --move-call "${CORE}::vault::pause<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" owner_auth \
+  --move-call "${CORE}::vault::pause<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth \
   --move-call "${CORE}::vault::revoke_operator<${ASSET},${SHARE}>" \
     "@${VAULT}" "@${REGISTRY}" owner_auth "@${COMPROMISED}"
 SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+```
+
+### A Pauser pauses (`PAUSER`)
+
+A Pauser, such as an alerting system, pauses with its own role in `pause`'s third type argument. It cannot unpause or revoke, so the Owner continues from step 2.
+
+```sh
+PAUSER=0x...                      # the address with PauserRole
+build_tx PAUSER ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::PauserRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign pauser_auth \
+  --move-call "${CORE}::vault::pause<${ASSET},${SHARE},${ORIGINAL}::roles::PauserRole>" \
+    "@${VAULT}" "@${REGISTRY}" pauser_auth
+SIGNATURE=$(sign_tx PAUSER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
@@ -55,6 +73,8 @@ Look for `RoleGranted`, `RoleRevoked`, `OwnerNominated`, `AumUpdated`, `Operator
 ## 3. Fix the cause
 
 **An Operator key is compromised.** Step 1 revoked it. An Operator can send idle capital only to registered subaccounts, report AUM within the bounds, return capital and bring requests forward; it cannot pay itself. Review its `AumUpdated` and `OperatorWithdrew` events since the compromise; if deployed AUM is wrong, [correct it](#4-correct-deployed-aum-owner). Grant a new Operator with `grant_operator` ([settings](settings.md#change-settings-owner)).
+
+**A Pauser key is compromised.** It can only pause. `revoke_pauser` the address ([settings](settings.md#change-settings-owner)), then [reopen](#5-reopen-owner).
 
 **A subaccount is compromised or capital is lost.** `deregister_subaccount` the address ([settings](settings.md#change-settings-owner)); capital already there stays in deployed AUM. Then [correct deployed AUM](#4-correct-deployed-aum-owner) for the loss.
 
