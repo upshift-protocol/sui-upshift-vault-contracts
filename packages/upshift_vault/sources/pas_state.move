@@ -39,22 +39,22 @@ public(package) fun new_allocation(bps: u64, deposited: u64): Allocation {
     Allocation { bps, deposited }
 }
 
-public fun bps(allocation: &Allocation): u64 {
+public(package) fun bps(allocation: &Allocation): u64 {
     allocation.bps
 }
 
-public fun deposited(allocation: &Allocation): u64 {
+public(package) fun deposited(allocation: &Allocation): u64 {
     allocation.deposited
 }
 
 /// Return whether the address may use the vault, that is whether `bps` is above zero.
-public fun is_listed(allocation: &Allocation): bool {
+public(package) fun is_listed(allocation: &Allocation): bool {
     allocation.bps > 0
 }
 
 /// Return ceil(deposit_cap * bps / 10000), or none when it is not limited:
 /// at full basis points or without a deposit cap.
-public fun limit(allocation: &Allocation, deposit_cap: u64): Option<u64> {
+public(package) fun limit(allocation: &Allocation, deposit_cap: u64): Option<u64> {
     if (allocation.bps == FULL_BPS || deposit_cap == 0) return option::none();
     let (cap, bps) = (deposit_cap as u128, allocation.bps as u128);
     option::some((cap * bps).div_ceil(FULL_BPS as u128) as u64)
