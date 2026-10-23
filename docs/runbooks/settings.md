@@ -81,7 +81,7 @@ execute_and_record result.json "${SIGNATURE}"
 - Bps 0 removes the address from the list but keeps the amount it has used; listing it again restores that amount.
 - A new vault's list is empty, which blocks every user flow. List the first addresses right after creation, one `set_allowed` call each in the same transaction.
 - Removing a holder freezes it: [incident response](incident-response.md#6-seize-shares-owner).
-- Check `AllocationUpdated`.
+- Check `AllocationUpdated`. An unchanged bps emits nothing.
 
 To overwrite the assets that an address with an entry counts as deposited, for example after a correction off chain, call `set_deposited` with the same arguments, the amount in asset base units in place of the bps. Check `DepositedSet`.
 

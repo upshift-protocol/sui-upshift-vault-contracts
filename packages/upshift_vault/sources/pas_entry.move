@@ -173,7 +173,8 @@ public fun create_vault_and_share<Asset, Share: key>(
 }
 
 /// Set the address's allocation to `bps` basis points of the deposit cap; zero removes it from
-/// the list but keeps the assets it has deposited. Aborts above 10,000 basis points.
+/// the list but keeps the assets it has deposited. An unchanged value emits no event.
+/// Aborts above 10,000 basis points.
 public fun set_allowed<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -183,8 +184,9 @@ public fun set_allowed<Asset, Share>(
 ) {
     registry.assert_valid_version();
     assert!(vault.is_pas(), ENotPasVault);
-    // An address without an entry starts from a zero allocation.
+    // An address without an entry starts from a zero allocation, so zero adds no entry for it.
     let mut allocation = vault.allocation(addr);
+    if (allocation.bps() == bps) return;
     allocation.set_bps(bps);
     vault.set_allocation(addr, allocation);
     events::emit_allocation_updated<Asset, Share>(object::id(vault), addr, bps);

@@ -135,6 +135,8 @@ const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed
 const ENotPauser: vector<u8> = b"Only the Owner or a Pauser may pause";
 #[error(code = 36)]
 const ENotListed: vector<u8> = b"Address is not listed for this vault";
+#[error(code = 37)]
+const EPasVault: vector<u8> = b"Vault holds PAS shares; use pas_entry";
 
 // === Types ===
 
@@ -1231,6 +1233,80 @@ fun close_request_with_event<Asset, Share>(
     shares
 }
 
+// === Coin vault flows ===
+
+// coin_entry reaches the flows above only through these, which abort for a PAS vault, so that
+// its shares never leave PAS accounts as a Coin.
+
+/// Share a new Coin vault.
+public(package) fun share_coin_vault<Asset, Share>(vault: Vault<Asset, Share>) {
+    vault.assert_coin_vault();
+    vault.share();
+}
+
+/// Deposit the sender's payment and return the shares as a Coin.
+public(package) fun deposit_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    min_shares_out: u64,
+    ctx: &mut TxContext,
+): Coin<Share> {
+    vault.assert_coin_vault();
+    // A Coin deposit is paid by the sender and returns its shares to the same PTB.
+    vault
+        .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
+        .into_coin(ctx)
+}
+
+/// Redeem the sender's shares for an asset Coin.
+public(package) fun redeem_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    min_assets_out: u64,
+    ctx: &mut TxContext,
+): Coin<Asset> {
+    vault.assert_coin_vault();
+    vault
+        .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
+        .into_coin(ctx)
+}
+
+/// Escrow the sender's shares in a request.
+public(package) fun request_withdrawal_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    clock: &Clock,
+    ctx: &TxContext,
+): WithdrawalRequest<Share> {
+    vault.assert_coin_vault();
+    vault.request_withdrawal(
+        registry,
+        shares.into_balance(),
+        ctx.sender(),
+        request_id,
+        payout,
+        finalizer,
+        clock,
+    )
+}
+
+/// Cancel the sender's request and return its shares as a Coin.
+public(package) fun cancel_withdrawal_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    ctx: &mut TxContext,
+): Coin<Share> {
+    vault.assert_coin_vault();
+    vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
+}
+
 // === Reads and previews ===
 
 /// Return max(0, idle + deployed AUM - collectable fees) in asset base units.
@@ -1499,6 +1575,10 @@ fun assert_fee_recipients<Asset, Share>(
         !recipients.contains_address(registry_address),
         EInvalidFeeRecipient,
     );
+}
+
+fun assert_coin_vault<Asset, Share>(vault: &Vault<Asset, Share>) {
+    assert!(!vault.is_pas(), EPasVault);
 }
 
 /// One vault exists per share type, so a request of this share type is this vault's. The ID

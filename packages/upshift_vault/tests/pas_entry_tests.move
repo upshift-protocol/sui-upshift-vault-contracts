@@ -374,7 +374,7 @@ fun share_vault_aborts_for_a_retired_version() {
 
 // === Coin entries reject PAS vaults ===
 
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_share_vault_rejects_a_pas_vault() {
     let (env, vault, policy) = setup_pas_vault(config());
     coin_entry::share_vault(vault, &env.registry);
@@ -382,7 +382,7 @@ fun coin_share_vault_rejects_a_pas_vault() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_deposit_rejects_a_pas_vault() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let payment = coin::mint_for_testing<TEST_ASSET>(1_000, env.scenario.ctx());
@@ -393,7 +393,7 @@ fun coin_deposit_rejects_a_pas_vault() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_deposit_checked_rejects_a_pas_vault() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let payment = coin::mint_for_testing<TEST_ASSET>(1_000, env.scenario.ctx());
@@ -410,7 +410,7 @@ fun coin_deposit_checked_rejects_a_pas_vault() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_redeem_rejects_a_pas_vault() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let shares = coin::mint_for_testing<TEST_SHARE>(1_000, env.scenario.ctx());
@@ -421,7 +421,7 @@ fun coin_redeem_rejects_a_pas_vault() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_redeem_checked_rejects_a_pas_vault() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let shares = coin::mint_for_testing<TEST_SHARE>(1_000, env.scenario.ctx());
@@ -439,7 +439,7 @@ fun coin_redeem_checked_rejects_a_pas_vault() {
 }
 
 /// No queue is attached, yet EPasVault comes first.
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_request_withdrawal_rejects_a_pas_vault() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let shares = coin::mint_for_testing<TEST_SHARE>(1_000, env.scenario.ctx());
@@ -459,7 +459,7 @@ fun coin_request_withdrawal_rejects_a_pas_vault() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = coin_entry::EPasVault)]
+#[test, expected_failure(abort_code = vault::EPasVault)]
 fun coin_cancel_withdrawal_rejects_a_pas_vault() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.scenario.next_tx(OWNER);
@@ -551,6 +551,33 @@ fun set_allowed_to_zero_keeps_deposited() {
     assert_eq!(bps, 5_000);
     assert_eq!(deposited, 100);
     destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test]
+fun setting_an_unchanged_allocation_emits_nothing() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_allowed(&mut vault, &env.registry, &auth, ALICE, 5_000);
+    pas_entry::set_allowed(&mut vault, &env.registry, &auth, ALICE, 5_000);
+    assert_eq!(event::events_by_type<AllocationUpdated<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+/// Zero for an address that was never listed adds no entry, so it has no deposits to set.
+#[test, expected_failure(abort_code = pas_entry::ENoAllocation)]
+fun set_allowed_to_zero_adds_no_entry() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_allowed(&mut vault, &env.registry, &auth, ALICE, 0);
+    assert_eq!(event::events_by_type<AllocationUpdated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 42);
     destroy(vault);
     destroy(policy);
     env.teardown();
