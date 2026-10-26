@@ -88,7 +88,7 @@ sui client object "${REGISTRY}" --json | jq '.content | {protocol_admin_count, m
 sui client object "${UPGRADE_CAP}" --json | jq '{owner, policy: .content.policy, version: .content.version}'
 ```
 
-- `roles` lists each ProtocolAdmin and `CREATOR`'s VaultCreatorRole. `min_version` is `1`.
+- `roles` lists each ProtocolAdmin and `CREATOR`'s VaultCreatorRole. `min_version` is the published code's `versioning::breaking_version!()`, `2` since the PAS release.
 - The UpgradeCap's owner is `ADMIN`, its `policy` `0` (compatible) and its `version` `1`.
 
 ## 6. Tag the release

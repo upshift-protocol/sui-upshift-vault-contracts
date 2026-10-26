@@ -611,6 +611,20 @@ fun set_deposited_overwrites_and_emits() {
     env.teardown();
 }
 
+#[test]
+fun setting_unchanged_deposits_emits_nothing() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 5_000);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 42);
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 42);
+    assert_eq!(event::events_by_type<DepositedSet<TEST_ASSET, TEST_SHARE>>().length(), 1);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
 #[test, expected_failure(abort_code = pas_entry::ENoAllocation)]
 fun set_deposited_unknown_address_aborts() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());

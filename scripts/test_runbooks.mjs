@@ -1346,7 +1346,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     publication,
   );
   assert(publication.includes(`upgrade-capability = "${upgradeCap.objectId}"`), publication);
-  await tagging(upgrading("5. Tag the release"), "release/localnet/v2");
+  await tagging(upgrading("3. Tag the release"), "release/localnet/v2");
   console.log("  PASS  ADMIN upgrades; Published.toml records version 2; the release is tagged");
 
   // Until retirement both versions run. The earlier one keeps its own marker, so it retires nothing.
@@ -1376,7 +1376,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     [],
   );
   const retirement = upgrading(
-    "4. Retire earlier versions (any address), only if the marker was raised",
+    "5. Retire earlier versions (any address), only if the marker was raised",
   );
   const retired = await sh.block(retirement);
   assert.deepEqual(

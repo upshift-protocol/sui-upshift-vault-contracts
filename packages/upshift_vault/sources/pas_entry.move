@@ -192,7 +192,8 @@ public fun set_allowed<Asset, Share>(
     events::emit_allocation_updated<Asset, Share>(object::id(vault), addr, bps);
 }
 
-/// Overwrite the assets counted as deposited by an address that has an allocation.
+/// Overwrite the assets counted as deposited by an address that has an allocation. An unchanged
+/// value emits no event.
 public fun set_deposited<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -204,6 +205,7 @@ public fun set_deposited<Asset, Share>(
     assert!(vault.is_pas(), ENotPasVault);
     assert!(vault.has_allocation(addr), ENoAllocation);
     let mut allocation = vault.allocation(addr);
+    if (allocation.deposited() == deposited) return;
     allocation.set_deposited(deposited);
     vault.set_allocation(addr, allocation);
     events::emit_deposited_set<Asset, Share>(object::id(vault), addr, deposited);

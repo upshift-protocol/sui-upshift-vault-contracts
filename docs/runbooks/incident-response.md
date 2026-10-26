@@ -161,11 +161,12 @@ For a PAS vault, when a holder must lose its shares, such as a sanctioned or com
 
 **De-list first.** A holder with allocation 0 bps cannot transfer, redeem, request, finalize or cancel, so its shares stay where they are ([list](settings.md#list-an-address-and-its-deposit-allocation-owner)). Its shares in a pending request are held by the vault until seized.
 
-Set the PAS package, the Policy and the Owner's account. If `OWNER` has no PAS account yet, the second block creates one:
+Set the PAS package, the Policy and the Owner's account. If `OWNER` has no PAS account yet, the second block creates one. The Namespace names PAS's UpgradeCap, which holds the latest PAS package: calls through it keep working after PAS blocks an earlier version.
 
 ```sh
 PAS_NAMESPACE=0x...               # the PAS Namespace of the network (README, Variables)
-PAS=$(sui client object "${PAS_NAMESPACE}" --json | jq -er '.objType | split("::")[0]')
+PAS_UPGRADE_CAP=$(sui client object "${PAS_NAMESPACE}" --json | jq -er '.content.upgrade_cap_id')
+PAS=$(sui client object "${PAS_UPGRADE_CAP}" --json | jq -er '.content.package')
 POLICY=$(emitted ::events::PasVaultCreated policy_id "deployments/${NETWORK}/vaults/${SYMBOL}/create-vault.json")
 ```
 

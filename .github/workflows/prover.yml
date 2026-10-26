@@ -107,9 +107,9 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: >-
           git clone --filter=tree:0 https://github.com/MystenLabs/pas.git
-          ~/.move/https___github_com_MystenLabs_pas_git_3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be
+          ~/.move/https___github_com_MystenLabs_pas_git_"$PAS_REV"
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: git -C ~/.move/https___github_com_MystenLabs_pas_git_3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be checkout --detach "$PAS_REV"
+        run: git -C ~/.move/https___github_com_MystenLabs_pas_git_"$PAS_REV" checkout --detach "$PAS_REV"
       # Saved before verifying, so that a failing spec does not mean a cold build every run.
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

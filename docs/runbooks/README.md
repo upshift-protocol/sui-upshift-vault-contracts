@@ -53,7 +53,7 @@ Each runbook sets the variables it uses. One address may hold several roles.
 | `VAULT`         | A shared Vault.                                                                                                                                                                          |
 | `PAS_NAMESPACE` | The network's PAS Namespace. Testnet `0xf7c77ac8bbbdf47f7b1cf8ac8aa489cfc4dff25847f3e2e1db53bde5c454be2b`, mainnet `0xf4d3d9ecc611dcb361aae1548ff08792da4bf9d8a78b1398dbdc601e1e3b118e`. |
 | `PAS_TEMPLATES` | The network's PAS Templates. Testnet `0x094eabbc951fd6284adc8ca20534f59df892f3a60c277fd8e9db62207a07c529`, mainnet `0x5afadef1b6bc6c01bc9c2a5869134743d5a61e95a3c8d3a338c7b212e4e9c673`. |
-| `PAS`           | The PAS package, read from the Namespace's type.                                                                                                                                         |
+| `PAS`           | The latest PAS package, read from the UpgradeCap that the Namespace names.                                                                                                               |
 | `POLICY`        | A PAS vault's PAS Policy, from its `PasVaultCreated` event.                                                                                                                              |
 
 `load_ids` sets the IDs from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.

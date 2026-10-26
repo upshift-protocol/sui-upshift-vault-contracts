@@ -83,7 +83,7 @@ execute_and_record result.json "${SIGNATURE}"
 - Removing a holder freezes it: [incident response](incident-response.md#6-seize-shares-owner).
 - Check `AllocationUpdated`. An unchanged bps emits nothing.
 
-To overwrite the assets that an address with an entry counts as deposited, for example after a correction off chain, call `set_deposited` with the same arguments, the amount in asset base units in place of the bps. Check `DepositedSet`.
+To overwrite the assets that an address with an entry counts as deposited, for example after a correction off chain, call `set_deposited` with the same arguments, the amount in asset base units in place of the bps. Check `DepositedSet`. An unchanged amount emits nothing.
 
 ```sh
 DEPOSITED=0
