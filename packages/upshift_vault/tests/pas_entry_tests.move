@@ -1059,6 +1059,122 @@ fun cancel_rejects_another_owners_account() {
     env.teardown();
 }
 
+/// The account of the object with `uid`, funded with 1,000 shares, and the object's request of
+/// 300 of them in request 1, paid out to PAYOUT. The next sender is ALICE.
+fun object_request(
+    env: &mut Env,
+    vault: &mut Vault<TEST_ASSET, TEST_SHARE>,
+    policy: &Policy<Balance<TEST_SHARE>>,
+    uid: &mut UID,
+): (Account, WithdrawalRequest<TEST_SHARE>) {
+    let owner = uid.to_address();
+    env.attach_queue(vault);
+    env.allow(vault, ALICE, 10_000);
+    env.allow(vault, owner, 10_000);
+    env.allow(vault, PAYOUT, 10_000);
+    let mut account = env.fund(vault, owner, 1_000);
+    let auth = account::new_auth_as_object(uid);
+    let unlocked = account.unlock_balance<TEST_SHARE>(&auth, 300, env.scenario.ctx());
+    let request = pas_entry::request_withdrawal(
+        vault,
+        &env.registry,
+        policy,
+        unlocked,
+        1,
+        PAYOUT,
+        option::none(),
+        &env.clock,
+    );
+    (account, request)
+}
+
+#[test]
+fun cancel_as_object_returns_shares_to_the_object_account() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let mut uid = object::new(env.scenario.ctx());
+    let (account, request) = env.object_request(&mut vault, &policy, &mut uid);
+    pas_entry::cancel_withdrawal_as_object(&mut vault, &env.registry, request, &account, &mut uid);
+    assert_eq!(vault.pending_shares(), 0);
+    ts::return_shared(account);
+    env.scenario.next_tx(ALICE);
+    let mut account = env
+        .scenario
+        .take_shared_by_id<Account>(env.namespace.account_address(uid.to_address()).to_id());
+    let auth = account::new_auth_as_object(&mut uid);
+    let unlocked = account.unlock_balance<TEST_SHARE>(&auth, 1_000, env.scenario.ctx());
+    let again = pas_entry::request_withdrawal(
+        &mut vault,
+        &env.registry,
+        &policy,
+        unlocked,
+        2,
+        PAYOUT,
+        option::none(),
+        &env.clock,
+    );
+    assert_eq!(vault.pending_shares(), 1_000);
+    destroy(again);
+    uid.delete();
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+/// Neither a pause nor the request's expiry stops the cancellation.
+#[test]
+fun cancel_as_object_runs_while_paused_and_after_expiry() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let mut uid = object::new(env.scenario.ctx());
+    let (account, request) = env.object_request(&mut vault, &policy, &mut uid);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.pause(&env.registry, &auth);
+    env.clock.set_for_testing(START_MS + 30 * MS_PER_DAY);
+    pas_entry::cancel_withdrawal_as_object(&mut vault, &env.registry, request, &account, &mut uid);
+    assert_eq!(vault.pending_shares(), 0);
+    uid.delete();
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::ENotRequestOwner)]
+fun cancel_as_object_rejects_another_object() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let mut uid = object::new(env.scenario.ctx());
+    let (account, request) = env.object_request(&mut vault, &policy, &mut uid);
+    let mut other = object::new(env.scenario.ctx());
+    pas_entry::cancel_withdrawal_as_object(
+        &mut vault,
+        &env.registry,
+        request,
+        &account,
+        &mut other,
+    );
+    other.delete();
+    uid.delete();
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+fun cancel_as_object_rejects_a_delisted_object() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let mut uid = object::new(env.scenario.ctx());
+    let (account, request) = env.object_request(&mut vault, &policy, &mut uid);
+    env.allow(&mut vault, uid.to_address(), 0);
+    pas_entry::cancel_withdrawal_as_object(&mut vault, &env.registry, request, &account, &mut uid);
+    uid.delete();
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
 #[test]
 fun finalize_lowers_the_owner_deposited() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());

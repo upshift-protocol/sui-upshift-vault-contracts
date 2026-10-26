@@ -196,15 +196,15 @@ flowchart LR
     account -- "clawback, seize_request" --> owner(["Owner's<br/>PAS account"])
 ```
 
-| Call                                     | Caller        | Effect                                                                                                                          |
-| ---------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `create_vault`, `create_vault_and_share` | VaultCreator  | Create the vault and its PAS Policy, and register the transfer template. Needs the Registry's minimum version to be at least 2. |
-| `set_allowed`, `set_deposited`           | Owner         | Set an address's allocation, or overwrite the assets counted as deposited by it.                                                |
-| `deposit`                                | listed payer  | Pay into a listed receiver's account. The deposit counts against the receiver's allocation.                                     |
-| `redeem`, `request_withdrawal`           | listed holder | Take unlocked shares. Both the holder and the receiver of the assets must be listed.                                            |
-| `cancel_withdrawal`                      | request owner | Return the shares to the owner's account. A delisted owner cannot cancel.                                                       |
-| `approve_transfer`                       | PAS transfer  | Approve a transfer when sender and recipient are listed. Runs while paused.                                                     |
-| `clawback`, `seize_request`              | Owner         | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned.                     |
+| Call                                               | Caller        | Effect                                                                                                                          |
+| -------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `create_vault`, `create_vault_and_share`           | VaultCreator  | Create the vault and its PAS Policy, and register the transfer template. Needs the Registry's minimum version to be at least 2. |
+| `set_allowed`, `set_deposited`                     | Owner         | Set an address's allocation, or overwrite the assets counted as deposited by it.                                                |
+| `deposit`                                          | listed payer  | Pay into a listed receiver's account. The deposit counts against the receiver's allocation.                                     |
+| `redeem`, `request_withdrawal`                     | listed holder | Take unlocked shares. Both the holder and the receiver of the assets must be listed.                                            |
+| `cancel_withdrawal`, `cancel_withdrawal_as_object` | request owner | Return the shares to the owner's account. An object owner proves itself with its `&mut UID`. A delisted owner cannot cancel.    |
+| `approve_transfer`                                 | PAS transfer  | Approve a transfer when sender and recipient are listed. Runs while paused.                                                     |
+| `clawback`, `seize_request`                        | Owner         | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned.                     |
 
 - The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A `deposit_cap` of 0 closes deposits, so the limit never applies then. A withdrawal lowers the holder's deposited amount by the gross assets.
 - Finalization pays only a listed owner to a listed payout.

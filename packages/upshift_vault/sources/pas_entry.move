@@ -31,6 +31,7 @@ use upshift_vault::{
     withdrawal::WithdrawalRequest
 };
 
+use fun cancel_into_account as Vault.cancel_into_account;
 use fun vault::new as Registry.new_vault;
 
 /// Name that the Move Registry (MVR) resolves to this package, used by the transfer template.
@@ -288,12 +289,20 @@ public fun cancel_withdrawal<Asset, Share>(
     owner_account: &Account,
     ctx: &TxContext,
 ) {
-    registry.assert_valid_version();
-    assert!(vault.is_pas(), ENotPasVault);
-    assert!(owner_account.owner() == request.owner(), EWrongAccount);
-    assert!(vault.is_listed(request.owner()), ENotListed);
-    let shares = vault.cancel_withdrawal(registry, request, ctx.sender());
-    owner_account.deposit_balance(shares);
+    vault.cancel_into_account(registry, request, owner_account, ctx.sender());
+}
+
+/// Cancel a request of an object, which proves itself with its UID, and return its shares to the
+/// object's account. Aborts for another owner's request, an account of another owner, or when the
+/// object is not listed.
+public fun cancel_withdrawal_as_object<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    owner_account: &Account,
+    uid: &mut UID,
+) {
+    vault.cancel_into_account(registry, request, owner_account, uid.to_address());
 }
 
 /// Move shares clawed back from an account into the Owner's own account. Allocations stay as
@@ -375,4 +384,21 @@ public fun is_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): 
 public fun allocation<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): (u64, u64) {
     let allocation = vault.allocation(addr);
     (allocation.bps(), allocation.deposited())
+}
+
+/// Shared body of the cancellations. `canceller` is the address the caller has proven, the
+/// sender or an object, and must own the request.
+fun cancel_into_account<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    owner_account: &Account,
+    canceller: address,
+) {
+    registry.assert_valid_version();
+    assert!(vault.is_pas(), ENotPasVault);
+    assert!(owner_account.owner() == request.owner(), EWrongAccount);
+    assert!(vault.is_listed(request.owner()), ENotListed);
+    let shares = vault.cancel_withdrawal(registry, request, canceller);
+    owner_account.deposit_balance(shares);
 }
