@@ -196,6 +196,41 @@ flowchart LR
     account -- "clawback, seize_request" --> owner(["Owner's<br/>PAS account"])
 ```
 
+Shares leave an account only through a PAS request. The request resolves only with the approval that the vault's Policy requires for its kind, and only `pas_entry` makes those approvals. A deposit needs no request: its shares go straight into the receiver's account.
+
+```mermaid
+sequenceDiagram
+    actor H as Holder, or the Owner
+    participant A as Holder's PAS account
+    participant P as pas_entry
+    participant PAS as PAS Policy
+    participant V as Vault
+
+    alt transfer to a listed holder
+        H->>A: send_balance
+        A-->>H: send request
+        H->>P: approve_transfer, added by the wallet from the vault's template
+        P-->>H: approval, if the sender and the recipient are listed
+        H->>PAS: resolve_balance
+        PAS->>PAS: the shares reach the recipient's account
+    else redeem or request a withdrawal
+        H->>A: unlock_balance
+        A-->>H: unlock request
+        H->>P: redeem or request_withdrawal
+        P->>PAS: approve and resolve
+        PAS-->>P: the shares
+        P->>V: burn them, or escrow them in a request
+    else clawback by the Owner
+        H->>A: clawback_balance
+        A-->>H: clawback request
+        H->>P: clawback, with the Owner's Auth
+        P->>PAS: approve and resolve
+        PAS-->>P: the shares
+        P->>P: put them into the Owner's account
+    end
+    Note over H,V: each request is made, approved and resolved in one PTB
+```
+
 | Call                                               | Caller        | Effect                                                                                                                          |
 | -------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `create_vault`, `create_vault_and_share`           | VaultCreator  | Create the vault and its PAS Policy, and register the transfer template. Needs the Registry's minimum version to be at least 2. |
