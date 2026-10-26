@@ -191,7 +191,7 @@ flowchart LR
     wallet(["Holder's wallet<br/>(asset Coin)"]) -- "deposit" --> account(["PAS account<br/>(shares)"])
     account -- "unlock, then redeem" --> wallet
     account -- "unlock, then request_withdrawal" --> request["Withdrawal<br/>request"]
-    request -- "cancel_withdrawal" --> account
+    request -- "cancel_withdrawal,<br/>cancel_withdrawal_as_object" --> account
     account <-- "PAS send,<br/>approve_transfer" --> other(["Listed holder's<br/>PAS account"])
     account -- "clawback, seize_request" --> owner(["Owner's<br/>PAS account"])
 ```
