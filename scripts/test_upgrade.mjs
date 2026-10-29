@@ -8,7 +8,10 @@
 //   when the working tree raised `breaking_version!()`, retirement through the new package stops
 //     the release and the new package still deposits into the release's vault; otherwise both
 //     packages deposit.
+// Before the first release, with no tag and no network in the core package's Published.toml, it
+// checks nothing more.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -34,7 +37,16 @@ const TAG_FORM = "release/<network>/v<N>";
 const pass = (text) => console.log(`  PASS  ${text}`);
 const git = (...args) => command(["git", "-C", ROOT, ...args]);
 
-// The highest release tag of each network, one baseline per commit.
+// The networks the core package's Published.toml records, which the runbooks commit after tagging.
+async function publishedNetworks() {
+  const path = join(ROOT, "packages/upshift_vault/Published.toml");
+  if (!existsSync(path)) return [];
+  return [...(await readFile(path, "utf8")).matchAll(/^\[published\.([^\]]+)\]/gm)].map(
+    (match) => match[1],
+  );
+}
+
+// The highest release tag of each network, one baseline per commit; none before the first release.
 async function baselines() {
   const latest = new Map();
   for (const tag of (await git("tag", "--list", "release/*/v*")).split("\n")) {
@@ -43,10 +55,14 @@ async function baselines() {
       latest.set(match[1], { tag, version: Number(match[2]) });
     }
   }
-  assert(
-    latest.size > 0,
-    `No release tag found; expected a tag of the form ${TAG_FORM}, such as release/testnet/v1`,
-  );
+  if (latest.size === 0) {
+    const networks = await publishedNetworks();
+    assert.equal(
+      networks.length,
+      0,
+      `Published.toml records ${networks.join(", ")}, but no release tag was found; expected a tag of the form ${TAG_FORM}, such as release/testnet/v1`,
+    );
+  }
   const byCommit = new Map();
   for (const { tag } of latest.values()) {
     const commit = (await git("rev-list", "-n", "1", tag)).trim();
@@ -81,7 +97,7 @@ const verifyUpgradeFrom =
         "--skip-dependency-verification",
       );
 
-    // 1. PAS, which the working tree needs and a release may need.
+    // 1. PAS, which the release and the working tree depend on.
     const pasCopies = await fetchPas(join(temporary, "pas-source"));
     await publishPas(client, pasCopies, publish);
 
@@ -96,9 +112,7 @@ const verifyUpgradeFrom =
     const corePath = join(temporary, "core");
     await rename(join(extracted, "packages/upshift_vault"), corePath);
     await rm(join(corePath, "Published.toml"), { force: true });
-    if (/^(?:pas|ptb) = \{/m.test(await readFile(join(corePath, "Move.toml"), "utf8"))) {
-      await usePasCopies(join(corePath, "Move.toml"), pasCopies);
-    }
+    await usePasCopies(join(corePath, "Move.toml"), pasCopies);
     const releaseMarker = await breakingVersion(corePath);
     const published = await publish(corePath);
     const core = publishedPackage(published, "registry");
@@ -308,7 +322,11 @@ const verifyUpgradeFrom =
 console.log(
   "test_upgrade: the working tree's upgrade from each network's latest release on a temporary local Sui network.\n",
 );
-for (const baseline of await baselines()) {
+const releases = await baselines();
+if (releases.length === 0) {
+  pass("no release yet: no release tag, and Published.toml records no network");
+}
+for (const baseline of releases) {
   console.log(`${baseline.name} (${baseline.commit})`);
   await withLocalNetwork("upshift-upgrade-", verifyUpgradeFrom(baseline));
 }

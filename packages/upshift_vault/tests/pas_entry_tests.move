@@ -241,10 +241,10 @@ fun retire_current_version(env: &mut Env) {
     env.registry.set_min_version_for_testing(versioning::breaking_version!() + 1);
 }
 
-#[test, expected_failure(abort_code = pas_entry::EPasNotActive)]
-fun create_vault_requires_version_one_retired() {
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun create_vault_aborts_for_a_retired_version() {
     let (mut env, treasury, metadata) = setup();
-    env.registry.set_min_version_for_testing(1);
+    env.retire_current_version();
     let (vault, policy) = env.create(treasury, metadata, config());
     destroy(vault);
     destroy(policy);

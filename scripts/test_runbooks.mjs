@@ -478,7 +478,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   });
   const registry = (await client("object", registryId)).content;
   assert.equal(registry.protocol_admin_count, "2");
-  assert.equal(registry.versioning.min_version, "2");
+  assert.equal(registry.versioning.min_version, "1");
   const cap = (await client("object", upgradeCap.objectId)).content;
   assert.equal(Number(cap.policy), 0);
   assert.equal(cap.version, "1");
@@ -1268,8 +1268,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   // === upgrade.md ===
   console.log("\nupgrade.md");
   const upgrading = await runbook("upgrade.md");
-  // The upgrade does what the PAS release will: it adds a dependency, a module and a dynamic
-  // field on a vault that already exists, and raises the compatibility marker.
+  // The upgrade adds a dependency, a module and a dynamic field on a vault that already exists,
+  // and raises the compatibility marker.
   const corePath = join(repo, "packages/upshift_vault");
   const dependencyPath = join(repo, "packages/dependency");
   await mkdir(join(dependencyPath, "sources"), { recursive: true });
@@ -1291,8 +1291,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   await replaceIn(
     join(corePath, "sources/versioning.move"),
+    "public macro fun breaking_version(): u64 {\n    1\n}",
     "public macro fun breaking_version(): u64 {\n    2\n}",
-    "public macro fun breaking_version(): u64 {\n    3\n}",
   );
   await replaceIn(
     join(corePath, "sources/vault.move"),
@@ -1385,7 +1385,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
       core,
       "MinVersionRaised",
     ),
-    [{ registry_id: registryId, previous_min_version: "2", min_version: "3" }],
+    [{ registry_id: registryId, previous_min_version: "1", min_version: "2" }],
   );
   assert.match(retired.stdout, /failure due to MoveAbort.*Identifier\("versioning"\)/);
   // Run again, the step keeps the record of the raise instead of one without the event.

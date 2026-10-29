@@ -8,7 +8,7 @@ use upshift_vault::versioning;
 fun new_state_starts_at_this_package_version() {
     let state = versioning::new();
     let current = versioning::breaking_version!();
-    assert_eq!(current, 2);
+    assert_eq!(current, 1);
     assert_eq!(state.min_version(), current);
     assert!(state.is_valid_version(current));
     assert!(state.is_valid_version(current + 1));

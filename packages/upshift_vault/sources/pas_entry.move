@@ -36,19 +36,14 @@ use fun vault::new as Registry.new_vault;
 
 /// Name that the Move Registry (MVR) resolves to this package, used by the transfer template.
 const PACKAGE_NAME: vector<u8> = b"@upshiftfinance/vault";
-/// Oldest compatibility version that may create PAS vaults. Earlier versions are retired first,
-/// so that no code that predates PAS can handle a PAS vault.
-const PAS_MIN_VERSION: u64 = 2;
 
 #[error(code = 0)]
-const EPasNotActive: vector<u8> = b"Earlier package versions must be retired before PAS vaults";
-#[error(code = 1)]
 const ENotPasVault: vector<u8> = b"Vault has no PAS policy";
-#[error(code = 2)]
+#[error(code = 1)]
 const ENotListed: vector<u8> = b"Address is not listed for this vault";
-#[error(code = 3)]
+#[error(code = 2)]
 const EWrongAccount: vector<u8> = b"Account belongs to another owner than the request";
-#[error(code = 4)]
+#[error(code = 3)]
 const ENoAllocation: vector<u8> = b"Address has no allocation";
 
 /// Approval of a transfer of Share from a PAS account.
@@ -61,7 +56,6 @@ public struct ShareUnlockApproval<phantom Share>() has drop;
 public struct ShareClawbackApproval<phantom Share>() has drop;
 
 /// Create a PAS vault and its Policy; share both in the same PTB with share_vault.
-/// Aborts unless earlier package versions are retired.
 /// Pending: creation authority and activation prerequisites.
 public fun create_vault<Asset, Share: key>(
     registry: &mut Registry,
@@ -77,7 +71,6 @@ public fun create_vault<Asset, Share: key>(
     ctx: &mut TxContext,
 ): (Vault<Asset, Share>, Policy<Balance<Share>>) {
     registry.assert_valid_version();
-    assert!(registry.min_version() >= PAS_MIN_VERSION, EPasNotActive);
 
     let (mut policy, policy_cap) = policy::new_for_currency(namespace, &mut treasury_cap, true);
     policy.set_required_approval<_, ShareTransferApproval<Share>>(

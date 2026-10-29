@@ -6,7 +6,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 
 - **`ADMIN` publishes.** The publisher receives ProtocolAdminRole and the UpgradeCap, so publishing from `ADMIN` leaves nothing to hand over. If `ADMIN`'s wallet cannot sign a publish transaction, follow [Fallback: publish from a deployer key](#fallback-publish-from-a-deployer-key).
 - **`CREATOR`**, the address that creates vaults. It may be `ADMIN`.
-- **Keep the UpgradeCap on the compatible policy.** The PAS release is an upgrade of this package. Do not restrict the cap or make the package immutable.
+- **Keep the UpgradeCap on the compatible policy.** Fixes and later releases are upgrades of this package. Do not restrict the cap or make the package immutable.
 - **A second ProtocolAdmin.** If `ADMIN`'s key is lost, no one can grant or revoke protocol roles until an upgrade adds a way. A second ProtocolAdmin, held apart from `ADMIN`, is the only recovery inside the contracts (step 4).
 
 ## Before you start
@@ -88,7 +88,7 @@ sui client object "${REGISTRY}" --json | jq '.content | {protocol_admin_count, m
 sui client object "${UPGRADE_CAP}" --json | jq '{owner, policy: .content.policy, version: .content.version}'
 ```
 
-- `roles` lists each ProtocolAdmin and `CREATOR`'s VaultCreatorRole. `min_version` is the published code's `versioning::breaking_version!()`, `2` since the PAS release.
+- `roles` lists each ProtocolAdmin and `CREATOR`'s VaultCreatorRole. `min_version` is `1`.
 - The UpgradeCap's owner is `ADMIN`, its `policy` `0` (compatible) and its `version` `1`.
 
 ## 6. Tag the release
