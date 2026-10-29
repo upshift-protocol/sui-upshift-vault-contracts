@@ -1059,6 +1059,27 @@ fun cancel_rejects_another_owners_account() {
     env.teardown();
 }
 
+#[test, expected_failure(abort_code = vault::ENotRequestOwner)]
+fun cancel_rejects_another_sender() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, BOB, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    ts::return_shared(account);
+    env.scenario.next_tx(BOB);
+    let account = env
+        .scenario
+        .take_shared_by_id<Account>(env.namespace.account_address(ALICE).to_id());
+    pas_entry::cancel_withdrawal(&mut vault, &env.registry, request, &account, env.scenario.ctx());
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
 /// The account of the object with `uid`, funded with 1,000 shares, and the object's request of
 /// 300 of them in request 1, paid out to PAYOUT. The next sender is ALICE.
 fun object_request(

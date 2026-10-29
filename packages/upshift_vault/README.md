@@ -186,6 +186,7 @@ Shares leave an account only through a PAS request, which resolves only with an 
 | `approve_transfer`                                 | PAS transfer  | Approve a transfer when sender and recipient are listed. Runs while paused.                                                  |
 | `clawback`, `seize_request`                        | Owner         | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned.                  |
 
+- `deposit` takes the receiver's PAS account, so it must exist first. For a new holder, call PAS's `account::create_and_share` earlier in the same PTB.
 - The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A withdrawal lowers the holder's deposited amount by the gross assets.
 - Finalization pays only a listed owner to a listed payout.
 - The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The name is registered once per network, before the first PAS vault ([create a vault](../../docs/runbooks/create-vault.md)).
