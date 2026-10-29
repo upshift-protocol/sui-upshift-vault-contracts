@@ -40,10 +40,8 @@ const PACKAGE_NAME: vector<u8> = b"@upshiftfinance/vault";
 #[error(code = 0)]
 const ENotPasVault: vector<u8> = b"Vault has no PAS policy";
 #[error(code = 1)]
-const ENotListed: vector<u8> = b"Address is not listed for this vault";
-#[error(code = 2)]
 const EWrongAccount: vector<u8> = b"Account belongs to another owner than the request";
-#[error(code = 3)]
+#[error(code = 2)]
 const ENoAllocation: vector<u8> = b"Address has no allocation";
 
 /// Approval of a transfer of Share from a PAS account.
@@ -218,8 +216,8 @@ public fun deposit<Asset, Share>(
 ) {
     registry.assert_valid_version();
     assert!(vault.is_pas(), ENotPasVault);
-    assert!(vault.is_listed(ctx.sender()), ENotListed);
-    assert!(vault.is_listed(receiver.owner()), ENotListed);
+    vault.assert_listed(ctx.sender());
+    vault.assert_listed(receiver.owner());
     let shares = vault.deposit(
         registry,
         payment.into_balance(),
@@ -244,8 +242,8 @@ public fun redeem<Asset, Share>(
     registry.assert_valid_version();
     assert!(vault.is_pas(), ENotPasVault);
     let holder = request.data().owner();
-    assert!(vault.is_listed(holder), ENotListed);
-    assert!(vault.is_listed(ctx.sender()), ENotListed);
+    vault.assert_listed(holder);
+    vault.assert_listed(ctx.sender());
     request.approve(ShareUnlockApproval<Share>());
     let shares = unlock_funds::resolve(request, policy);
     vault.redeem(registry, shares, holder, ctx.sender(), min_assets_out).into_coin(ctx)
@@ -266,8 +264,8 @@ public fun request_withdrawal<Asset, Share>(
     registry.assert_valid_version();
     assert!(vault.is_pas(), ENotPasVault);
     let owner = request.data().owner();
-    assert!(vault.is_listed(owner), ENotListed);
-    assert!(vault.is_listed(payout), ENotListed);
+    vault.assert_listed(owner);
+    vault.assert_listed(payout);
     request.approve(ShareUnlockApproval<Share>());
     let shares = unlock_funds::resolve(request, policy);
     vault.request_withdrawal(registry, shares, owner, request_id, payout, finalizer, clock)
@@ -358,8 +356,8 @@ public fun approve_transfer<Asset, Share>(
 ) {
     registry.assert_valid_version();
     assert!(vault.is_pas(), ENotPasVault);
-    assert!(vault.is_listed(request.data().sender()), ENotListed);
-    assert!(vault.is_listed(request.data().recipient()), ENotListed);
+    vault.assert_listed(request.data().sender());
+    vault.assert_listed(request.data().recipient());
     request.approve(ShareTransferApproval<Share>());
 }
 
@@ -391,7 +389,7 @@ fun cancel_into_account<Asset, Share>(
     registry.assert_valid_version();
     assert!(vault.is_pas(), ENotPasVault);
     assert!(owner_account.owner() == request.owner(), EWrongAccount);
-    assert!(vault.is_listed(request.owner()), ENotListed);
+    vault.assert_listed(request.owner());
     let shares = vault.cancel_withdrawal(registry, request, canceller);
     owner_account.deposit_balance(shares);
 }

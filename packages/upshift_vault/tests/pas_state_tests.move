@@ -15,8 +15,8 @@ fun limit_is_none_at_full_bps() {
 }
 
 #[test]
-fun limit_is_none_without_deposit_cap() {
-    assert_eq!(pas_state::new_allocation(5_000, 0).limit(0), option::none());
+fun limit_is_zero_with_a_zero_deposit_cap() {
+    assert_eq!(pas_state::new_allocation(5_000, 0).limit(0), option::some(0));
 }
 
 #[test]

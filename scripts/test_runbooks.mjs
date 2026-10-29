@@ -815,7 +815,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   ];
   // The empty list blocks the deposit.
   await reject(
-    "pas_entry::ENotListed",
+    "vault::ENotListed",
     "ptb",
     ...(await depositArgs(DEPOSIT)),
     "--sender",
@@ -902,7 +902,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   await sh.block(listBook(listing, 0), { values: { HOLDER: user, ALLOCATION_BPS: "0" } });
   assert.deepEqual(await allocationEvents(), [[user, "0"]]);
   await reject(
-    "pas_entry::ENotListed",
+    "vault::ENotListed",
     "ptb",
     ...(await depositArgs(DEPOSIT)),
     "--sender",

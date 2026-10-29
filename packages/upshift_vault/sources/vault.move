@@ -1002,7 +1002,10 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
     let (owner, payout) = (request.owner(), request.payout());
     // A PAS vault pays only listed addresses, and the check precedes the burn and the payout.
-    if (vault.is_pas()) assert!(vault.is_listed(owner) && vault.is_listed(payout), ENotListed);
+    if (vault.is_pas()) {
+        vault.assert_listed(owner);
+        vault.assert_listed(payout);
+    };
     let burned = request.shares();
     // Valued and capped at the price and cap of this moment, not those of the request.
     let assets = vault.assets_for(burned);
@@ -1541,6 +1544,11 @@ fun release_allocation<Asset, Share>(vault: &mut Vault<Asset, Share>, addr: addr
 /// Whether the address has an allocation above zero basis points.
 public(package) fun is_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
     vault.allocation(addr).is_listed()
+}
+
+/// Aborts unless the address is listed, with the one error every PAS path reports for it.
+public(package) fun assert_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
+    assert!(vault.is_listed(addr), ENotListed);
 }
 
 // === Private helpers ===

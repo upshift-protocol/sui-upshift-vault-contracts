@@ -676,7 +676,7 @@ fun deposit_counts_the_receiver_not_the_payer() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun deposit_rejects_an_unlisted_payer() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.allow(&mut vault, ALICE, 10_000);
@@ -689,7 +689,7 @@ fun deposit_rejects_an_unlisted_payer() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun deposit_rejects_an_unlisted_receiver() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.allow(&mut vault, ALICE, 10_000);
@@ -868,7 +868,7 @@ fun redeem_stops_deposited_at_zero() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun redeem_rejects_a_delisted_holder() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.allow(&mut vault, ALICE, 10_000);
@@ -883,7 +883,7 @@ fun redeem_rejects_a_delisted_holder() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun redeem_from_an_object_account_needs_the_sender_listed() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let mut uid = object::new(env.scenario.ctx());
@@ -948,7 +948,7 @@ fun request_withdrawal_escrows_from_the_account() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun request_withdrawal_rejects_an_unlisted_payout() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.attach_queue(&mut vault);
@@ -962,7 +962,7 @@ fun request_withdrawal_rejects_an_unlisted_payout() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun request_withdrawal_rejects_a_delisted_owner() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.attach_queue(&mut vault);
@@ -1026,7 +1026,7 @@ fun cancel_returns_shares_to_the_owner_account() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun cancel_rejects_a_delisted_owner() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.attach_queue(&mut vault);
@@ -1161,7 +1161,7 @@ fun cancel_as_object_rejects_another_object() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun cancel_as_object_rejects_a_delisted_object() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     let mut uid = object::new(env.scenario.ctx());
@@ -1300,7 +1300,7 @@ fun approve_transfer_moves_shares_between_listed_holders() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun approve_transfer_rejects_an_unlisted_recipient() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.allow(&mut vault, ALICE, 10_000);
@@ -1314,7 +1314,7 @@ fun approve_transfer_rejects_an_unlisted_recipient() {
     env.teardown();
 }
 
-#[test, expected_failure(abort_code = pas_entry::ENotListed)]
+#[test, expected_failure(abort_code = vault::ENotListed)]
 fun approve_transfer_rejects_an_unlisted_sender() {
     let (mut env, mut vault, policy) = setup_pas_vault(config());
     env.allow(&mut vault, ALICE, 10_000);

@@ -52,10 +52,9 @@ public(package) fun is_listed(allocation: &Allocation): bool {
     allocation.bps > 0
 }
 
-/// Return ceil(deposit_cap * bps / 10000), or none when it is not limited:
-/// at full basis points or without a deposit cap.
+/// Return ceil(deposit_cap * bps / 10000), or none at full basis points, which are not limited.
 public(package) fun limit(allocation: &Allocation, deposit_cap: u64): Option<u64> {
-    if (allocation.bps == FULL_BPS || deposit_cap == 0) return option::none();
+    if (allocation.bps == FULL_BPS) return option::none();
     let (cap, bps) = (deposit_cap as u128, allocation.bps as u128);
     option::some((cap * bps).div_ceil(FULL_BPS as u128) as u64)
 }

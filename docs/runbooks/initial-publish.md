@@ -120,4 +120,4 @@ run_and_record "deployments/${NETWORK}/core/handover.json" sui client ptb \
 
 - The authorization taken at the start stays usable after the revocation in the same transaction, and the revocation passes because `ADMIN` was granted first.
 - Check `RoleGranted` for `ADMIN` and `RoleRevoked` for `DEPLOYER`, then the UpgradeCap's owner as in step 5.
-- The client executed this publish, so it wrote `Published.toml` itself; `record_publication` leaves it unchanged. Continue with step 2, then step 3.
+- The client executed this publish, so it wrote `Published.toml` itself; `record_publication` leaves it unchanged. Continue from step 2 to step 6.

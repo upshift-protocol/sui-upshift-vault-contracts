@@ -2,14 +2,15 @@
 // Check that the working tree can upgrade each network's latest release, on a temporary local Sui
 // network with its own keys; the user's wallet and the public networks are never used. A release is
 // a tag `release/<network>/v<N>` that the publish and upgrade runbooks create. For each network's
-// highest tag, the core package at that commit is published, a Coin vault takes a deposit, and the
-// working tree upgrades it under the compatibility check:
+// highest tag, the core package at that commit is published, a Coin vault and a PAS vault take a
+// deposit each, and the working tree upgrades it under the compatibility check:
 //   the upgrade passes the compatibility check, or the script names the tag it cannot upgrade from;
 //   when the working tree raised `breaking_version!()`, retirement through the new package stops
-//     the release and the new package still deposits into the release's vault; otherwise both
-//     packages deposit.
-// Before the first release, with no tag and no network in the core package's Published.toml, it
-// checks nothing more.
+//     the release and the new package still deposits into the release's vaults; otherwise both
+//     packages deposit;
+//   the PAS deposits count in the holder's allocation that the release created.
+// Each version that the core package's Published.toml records needs its tag, so an untagged publish
+// fails here. Before the first release there is neither, and it checks nothing more.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
@@ -32,36 +33,41 @@ const COIN_REGISTRY = "@0xC";
 const U64_MAX = String(2n ** 64n - 1n);
 const INSTANT_FEE_BPS = 50n;
 const DEPOSIT = 1_000_000n;
-const TAG_FORM = "release/<network>/v<N>";
 
 const pass = (text) => console.log(`  PASS  ${text}`);
 const git = (...args) => command(["git", "-C", ROOT, ...args]);
 
-// The networks the core package's Published.toml records, which the runbooks commit after tagging.
-async function publishedNetworks() {
+// The version that the core package's Published.toml records for each network. The runbooks
+// commit it after tagging the release.
+async function publishedVersions() {
   const path = join(ROOT, "packages/upshift_vault/Published.toml");
-  if (!existsSync(path)) return [];
-  return [...(await readFile(path, "utf8")).matchAll(/^\[published\.([^\]]+)\]/gm)].map(
-    (match) => match[1],
-  );
+  const versions = new Map();
+  if (!existsSync(path)) return versions;
+  let network;
+  for (const line of (await readFile(path, "utf8")).split("\n")) {
+    if (line.startsWith("[")) network = line.match(/^\[published\.([^\]]+)\]$/)?.[1];
+    const version = line.match(/^version = (\d+)$/)?.[1];
+    if (network && version) versions.set(network, Number(version));
+  }
+  return versions;
 }
 
 // The highest release tag of each network, one baseline per commit; none before the first release.
 async function baselines() {
+  const tags = (await git("tag", "--list", "release/*/v*")).split("\n").filter(Boolean);
+  for (const [network, version] of await publishedVersions()) {
+    const tag = `release/${network}/v${version}`;
+    assert(
+      tags.includes(tag),
+      `Published.toml records ${network} at version ${version}, but the tag ${tag} is missing; tag the published commit as the runbooks do`,
+    );
+  }
   const latest = new Map();
-  for (const tag of (await git("tag", "--list", "release/*/v*")).split("\n")) {
+  for (const tag of tags) {
     const match = tag.match(/^release\/([^/]+)\/v(\d+)$/);
     if (match && Number(match[2]) > (latest.get(match[1])?.version ?? 0)) {
       latest.set(match[1], { tag, version: Number(match[2]) });
     }
-  }
-  if (latest.size === 0) {
-    const networks = await publishedNetworks();
-    assert.equal(
-      networks.length,
-      0,
-      `Published.toml records ${networks.join(", ")}, but no release tag was found; expected a tag of the form ${TAG_FORM}, such as release/testnet/v1`,
-    );
   }
   const byCommit = new Map();
   for (const { tag } of latest.values()) {
@@ -69,6 +75,12 @@ async function baselines() {
     byCommit.set(commit, [...(byCommit.get(commit) ?? []), tag]);
   }
   return [...byCommit].map(([commit, tags]) => ({ commit, name: tags.join(", ") }));
+}
+
+// The PAS revision that the package's Move.toml pins.
+async function pasRevision(packagePath) {
+  const manifest = await readFile(join(packagePath, "Move.toml"), "utf8");
+  return manifest.match(/^pas = \{.*\brev = "([0-9a-f]{40})"/m)?.[1];
 }
 
 // The package's compatibility marker.
@@ -99,7 +111,7 @@ const verifyUpgradeFrom =
 
     // 1. PAS, which the release and the working tree depend on.
     const pasCopies = await fetchPas(join(temporary, "pas-source"));
-    await publishPas(client, pasCopies, publish);
+    const { pasPackage, namespace, templates } = await publishPas(client, pasCopies, publish);
 
     // 2. The release's core package, as it is on the network.
     const archive = join(temporary, "release.tar");
@@ -112,6 +124,12 @@ const verifyUpgradeFrom =
     const corePath = join(temporary, "core");
     await rename(join(extracted, "packages/upshift_vault"), corePath);
     await rm(join(corePath, "Published.toml"), { force: true });
+    // Only the working tree's PAS is published here, so the release must pin the same revision.
+    assert.equal(
+      await pasRevision(corePath),
+      await pasRevision(join(ROOT, "packages/upshift_vault")),
+      `${name} pins another PAS revision than the working tree, and this script publishes only the working tree's`,
+    );
     await usePasCopies(join(corePath, "Move.toml"), pasCopies);
     const releaseMarker = await breakingVersion(corePath);
     const published = await publish(corePath);
@@ -120,7 +138,7 @@ const verifyUpgradeFrom =
     const registryId = created(published, `${core}::registry::Registry`).objectId;
     const upgradeCap = created(published, "0x2::package::UpgradeCap").objectId;
 
-    // 3. A Coin vault with one deposit, made through the release.
+    // 3. A Coin vault and a PAS vault with one deposit each, made through the release.
     const ptb = (...args) =>
       client("ptb", ...args, "--sender", `@${owner}`, "--gas-budget", GAS_BUDGET, "--json");
     await ptb(
@@ -183,11 +201,12 @@ const verifyUpgradeFrom =
       ).objectId;
     const asset = await publishCurrency("asset");
     const share = await publishCurrency("share");
-    const types = `<${asset.type},${share.type}>`;
+    const pasShare = await publishCurrency("pas_share");
+    const [types, pasTypes] = [share, pasShare].map(({ type }) => `<${asset.type},${type}>`);
 
     // No cooldown. Types name the defining package, calls any package of the line; these public
     // functions exist in every version.
-    const creation = await ptb(
+    const creationOf = (entry, vaultShare, inputs) => [
       "--make-move-vec",
       `<${core}::fees::Collector>`,
       "[]",
@@ -230,36 +249,98 @@ const verifyUpgradeFrom =
       "--assign",
       "authorization",
       "--move-call",
-      `${core}::coin_entry::create_vault_and_share${types}`,
-      `@${registryId}`,
-      `@${share.treasury}`,
-      `@${share.metadata}`,
+      `${entry}<${asset.type},${vaultShare.type}>`,
+      ...inputs,
+      `@${vaultShare.treasury}`,
+      `@${vaultShare.metadata}`,
       `@${asset.currency}`,
-      `@${share.currency}`,
+      `@${vaultShare.currency}`,
       "authorization",
       "params",
       CLOCK,
+    ];
+    const vaultOf = (transaction) => {
+      const vaults = transaction.objectChanges.filter(
+        (change) =>
+          change.type === "created" && change.objectType.startsWith(`${core}::vault::Vault<`),
+      );
+      assert.equal(vaults.length, 1, JSON.stringify(vaults));
+      return vaults[0].objectId;
+    };
+    const vaultId = vaultOf(
+      await ptb(
+        ...creationOf(`${core}::coin_entry::create_vault_and_share`, share, [`@${registryId}`]),
+      ),
     );
-    const vaults = creation.objectChanges.filter(
-      (change) =>
-        change.type === "created" && change.objectType.startsWith(`${core}::vault::Vault<`),
+    const pasVaultId = vaultOf(
+      await ptb(
+        ...creationOf(`${core}::pas_entry::create_vault_and_share`, pasShare, [
+          `@${registryId}`,
+          `@${namespace}`,
+          `@${templates}`,
+        ]),
+      ),
     );
-    assert.equal(vaults.length, 1, JSON.stringify(vaults));
-    const vaultId = vaults[0].objectId;
-    const depositThrough = (pkg, payment) => [
+    // The Owner lists itself without a limit and holds its PAS shares in its own account.
+    await ptb(
+      "--move-call",
+      `${core}::vault::auth<${asset.type},${pasShare.type},${core}::roles::OwnerRole>`,
+      `@${pasVaultId}`,
+      `@${registryId}`,
+      "--assign",
+      "owner_auth",
+      "--move-call",
+      `${core}::pas_entry::set_allowed${pasTypes}`,
+      `@${pasVaultId}`,
+      `@${registryId}`,
+      "owner_auth",
+      `@${owner}`,
+      "10000",
+    );
+    const account = created(
+      await ptb(
+        "--move-call",
+        `${pasPackage}::account::create_and_share`,
+        `@${namespace}`,
+        `@${owner}`,
+      ),
+      `${pasPackage}::account::Account`,
+    ).objectId;
+    // One PTB deposits into both vaults through the given package.
+    const depositThrough = async (pkg) => [
       "--move-call",
       `${pkg}::coin_entry::deposit${types}`,
       `@${vaultId}`,
       `@${registryId}`,
-      `@${payment}`,
+      `@${await mint(asset)}`,
       "--assign",
       "shares",
       "--transfer-objects",
       "[shares]",
       `@${owner}`,
+      "--move-call",
+      `${pkg}::pas_entry::deposit${pasTypes}`,
+      `@${pasVaultId}`,
+      `@${registryId}`,
+      `@${await mint(asset)}`,
+      `@${account}`,
+      "0",
     ];
-    await ptb(...depositThrough(core, await mint(asset)));
-    pass(`${name}: the release at ${core} took a deposit of ${DEPOSIT} into a Coin vault`);
+    // The assets the Owner's allocation counts as deposited.
+    const depositedByOwner = async () => {
+      const { dynamicFields } = await client("dynamic-field", pasVaultId);
+      const entries = dynamicFields.filter(
+        ({ name, fieldObject }) =>
+          name.name === `${core}::pas_state::AllocationKey` && fieldObject.json.name.pos0 === owner,
+      );
+      assert.equal(entries.length, 1, JSON.stringify(dynamicFields));
+      return BigInt(entries[0].fieldObject.json.value.deposited);
+    };
+    await ptb(...(await depositThrough(core)));
+    assert.equal(await depositedByOwner(), DEPOSIT);
+    pass(
+      `${name}: the release at ${core} took a deposit of ${DEPOSIT} into a Coin vault and one into a PAS vault`,
+    );
 
     // 4. The working tree upgrades the release under the compatibility check.
     await rm(corePath, { recursive: true });
@@ -301,22 +382,25 @@ const verifyUpgradeFrom =
       await reject(
         "versioning::EVersionRetired",
         "ptb",
-        ...depositThrough(core, await mint(asset)),
+        ...(await depositThrough(core)),
         "--sender",
         `@${owner}`,
         "--gas-budget",
         GAS_BUDGET,
         "--json",
       );
-      await ptb(...depositThrough(latest, await mint(asset)));
+      await ptb(...(await depositThrough(latest)));
+      assert.equal(await depositedByOwner(), 2n * DEPOSIT);
       pass(
-        `${name}: after retirement the release aborts with EVersionRetired and the working tree deposits into its vault`,
+        `${name}: after retirement the release aborts with EVersionRetired and the working tree deposits into its vaults`,
       );
     } else {
-      await ptb(...depositThrough(core, await mint(asset)));
-      await ptb(...depositThrough(latest, await mint(asset)));
+      await ptb(...(await depositThrough(core)));
+      await ptb(...(await depositThrough(latest)));
+      assert.equal(await depositedByOwner(), 3n * DEPOSIT);
       pass(`${name}: the marker is unchanged, so the release and the working tree both deposit`);
     }
+    pass(`${name}: each PAS deposit counts in the allocation that the release created`);
   };
 
 console.log(

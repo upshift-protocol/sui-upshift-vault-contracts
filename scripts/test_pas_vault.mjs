@@ -328,7 +328,7 @@ async function verifyPasVault({ client, reject, temporary }) {
     `@${policyId}`,
   ];
   await reject(
-    "pas_entry::ENotListed",
+    "vault::ENotListed",
     "ptb",
     ...transfer(alice, accounts.alice, accounts.owner, 1),
     "--sender",
