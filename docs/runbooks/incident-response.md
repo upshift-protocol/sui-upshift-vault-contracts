@@ -196,7 +196,7 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-To find the holder's Account ID, open the holder's deposit transaction in an explorer and take the shared `Account` among its input objects, or search for the `Account` object whose owner is the holder.
+The holder's Account ID is derived from the holder's address: `${PAS}::namespace::account_address(@${PAS_NAMESPACE}, holder)` returns it. Or open the holder's deposit transaction in an explorer and take the shared `Account` among its input objects.
 
 **From a pending request**, expired or not, whether its owner is listed or not:
 
