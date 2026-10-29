@@ -183,6 +183,35 @@ public struct QueueDetached<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
 }
 
+/// Emitted after VaultCreated when the vault is created with a PAS policy.
+public struct PasVaultCreated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    policy_id: ID,
+}
+
+/// Emitted when the Owner sets an address's allocation in basis points of the deposit cap.
+public struct AllocationUpdated<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    addr: address,
+    bps: u64,
+}
+
+/// Emitted when the Owner overwrites the assets counted as deposited by an address.
+public struct DepositedSet<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    addr: address,
+    deposited: u64,
+}
+
+public struct SharesSeized<phantom Asset, phantom Share> has copy, drop {
+    vault_id: ID,
+    from: address,
+    to: address,
+    shares: u64,
+    /// The withdrawal request that held the shares, or none for a clawback from an account.
+    request_id: Option<ID>,
+}
+
 public struct VaultCreated<phantom Asset, phantom Share> has copy, drop {
     vault_id: ID,
     owner: address,
@@ -522,6 +551,28 @@ public(package) fun emit_vault_created<Asset, Share>(vault_id: ID, owner: addres
     event::emit(VaultCreated<Asset, Share> { vault_id, owner });
 }
 
+public(package) fun emit_pas_vault_created<Asset, Share>(vault_id: ID, policy_id: ID) {
+    event::emit(PasVaultCreated<Asset, Share> { vault_id, policy_id });
+}
+
+public(package) fun emit_allocation_updated<Asset, Share>(vault_id: ID, addr: address, bps: u64) {
+    event::emit(AllocationUpdated<Asset, Share> { vault_id, addr, bps });
+}
+
+public(package) fun emit_deposited_set<Asset, Share>(vault_id: ID, addr: address, deposited: u64) {
+    event::emit(DepositedSet<Asset, Share> { vault_id, addr, deposited });
+}
+
+public(package) fun emit_shares_seized<Asset, Share>(
+    vault_id: ID,
+    from: address,
+    to: address,
+    shares: u64,
+    request_id: Option<ID>,
+) {
+    event::emit(SharesSeized<Asset, Share> { vault_id, from, to, shares, request_id });
+}
+
 public(package) fun emit_change_scheduled<Asset, Share>(
     vault_id: ID,
     action: String,
@@ -620,6 +671,43 @@ public fun vault_created_for_testing<Asset, Share>(
     owner: address,
 ): VaultCreated<Asset, Share> {
     VaultCreated { vault_id, owner }
+}
+
+#[test_only]
+public fun pas_vault_created_for_testing<Asset, Share>(
+    vault_id: ID,
+    policy_id: ID,
+): PasVaultCreated<Asset, Share> {
+    PasVaultCreated { vault_id, policy_id }
+}
+
+#[test_only]
+public fun allocation_updated_for_testing<Asset, Share>(
+    vault_id: ID,
+    addr: address,
+    bps: u64,
+): AllocationUpdated<Asset, Share> {
+    AllocationUpdated { vault_id, addr, bps }
+}
+
+#[test_only]
+public fun deposited_set_for_testing<Asset, Share>(
+    vault_id: ID,
+    addr: address,
+    deposited: u64,
+): DepositedSet<Asset, Share> {
+    DepositedSet { vault_id, addr, deposited }
+}
+
+#[test_only]
+public fun shares_seized_for_testing<Asset, Share>(
+    vault_id: ID,
+    from: address,
+    to: address,
+    shares: u64,
+    request_id: Option<ID>,
+): SharesSeized<Asset, Share> {
+    SharesSeized { vault_id, from, to, shares, request_id }
 }
 
 #[test_only]

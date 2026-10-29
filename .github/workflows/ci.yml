@@ -124,9 +124,13 @@ jobs:
       matrix:
         script: ${{ fromJSON(needs.list-scripts.outputs.scripts) }}
     steps:
+      # test_upgrade.mjs archives the commits of the release tags, which only a full fetch includes.
       - uses: actions/checkout@v7
         with:
+          fetch-depth: ${{ matrix.script == 'scripts/test_upgrade.mjs' && '0' || '1' }}
           persist-credentials: false
+      # The container runs as root over a checkout the runner's user owns, which git refuses to read.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v7
         with:
           node-version: 22

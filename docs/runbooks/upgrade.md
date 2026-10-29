@@ -4,9 +4,10 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 
 ## Decide first
 
-- **Raise the marker or not.** Raise `versioning::breaking_version!()` when earlier versions must stop: a security fix, a change to accounting rules, or a release that earlier code cannot handle. The PAS release raises it to 2, and PAS vault creation aborts until the Registry's minimum is 2. Without a raised marker, earlier versions keep running.
+- **Raise the marker or not.** Raise `versioning::breaking_version!()` when earlier versions must stop: a security fix, a change to accounting rules, or a release that earlier code cannot handle. Without a raised marker, earlier versions keep running.
 - **Compatibility.** No module, public function or struct may be removed, and no public signature or struct layout may change. Modules, functions, types, dependencies and dynamic fields on existing objects may be added. The CLI rejects an incompatible upgrade before anything is signed.
-- **Who switches to the new package ID.** Front ends, keepers, indexers and integrators such as Fluid. With a raised marker, anything still calling an earlier version stops at step 4.
+- **Who switches to the new package ID.** Front ends, keepers, indexers and integrators. With a raised marker, anything still calling an earlier version stops at step 5.
+- **MVR.** PAS vaults' transfer templates name the package as `@upshiftfinance/vault` in the Move Registry, which follows upgrades by itself. On a network that has PAS vaults, retire only once MVR returns the new `CORE` (step 5).
 
 ## Before you start
 
@@ -49,18 +50,31 @@ record_publication packages/upshift_vault "deployments/${NETWORK}/core/upgrade-$
 sui client verify-source packages/upshift_vault
 ```
 
-This network's entry gets the new `CORE` as `published-at` and `VERSION` as `version`; `original-id` and `upgrade-capability` stay. Expect `Source verification succeeded!`, and commit the file with the record.
+This network's entry gets the new `CORE` as `published-at` and `VERSION` as `version`; `original-id` and `upgrade-capability` stay. Expect `Source verification succeeded!`.
 
-## 3. Switch callers to the new `CORE`
+## 3. Tag the release
 
-Both versions run now. Switch every caller before step 4.
+CI's `scripts/test_upgrade.mjs` checks that the code can upgrade from each network's latest release tag. Tag the commit that was published: it is still checked out, as the records are not committed yet.
+
+```sh
+git tag -m "$(release_tag)" "$(release_tag)"
+git push origin "$(release_tag)"
+```
+
+`release_tag` prints `release/<network>/v<version>`. Then commit `packages/upshift_vault/Published.toml` and the record in `deployments/<network>/core`, so that the new `CORE` reaches every checkout before step 5.
+
+## 4. Switch callers to the new `CORE`
+
+Both versions run now. Switch every caller before step 5.
 
 - Call targets change to the new `CORE`. Types and the events of existing types keep `ORIGINAL`.
 - Types and events added by this upgrade carry the new `CORE`'s ID.
 
-## 4. Retire earlier versions (any address), only if the marker was raised
+## 5. Retire earlier versions (any address), only if the marker was raised
 
-Step 3 can take days, so this block reads `VERSION` and `OLD_CORE` from the UpgradeCap and the records. It needs no role: the client's active address sends it.
+Step 4 can take days, so this block reads `VERSION` and `OLD_CORE` from the UpgradeCap and the records. It needs no role: the client's active address sends it.
+
+On a network that has PAS vaults, first check that MVR returns the new `CORE`, and wait until it does: `curl -s "https://${NETWORK}.mvr.mystenlabs.com/v1/resolution/@upshiftfinance/vault"`. Retiring earlier than that stops share transfers from wallets until MVR catches up.
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')

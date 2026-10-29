@@ -2,6 +2,7 @@
 /// Provides accounting, governance, capital movement and queue interfaces.
 module upshift_vault::vault;
 
+use pas::policy::PolicyCap;
 use std::{string::String, type_name};
 use sui::{
     balance::{Self, Balance},
@@ -9,6 +10,7 @@ use sui::{
     coin::{Coin, TreasuryCap},
     coin_registry::{Currency, MetadataCap},
     derived_object,
+    dynamic_field as df,
     dynamic_object_field as dof,
     table::{Self, Table}
 };
@@ -17,6 +19,7 @@ use upshift_vault::{
     auth::{Self, Auth},
     events,
     fees::{Self, Collector, FeeState},
+    pas_state::{Self, Allocation},
     registry::Registry,
     roles::{Self, Roles, OwnerRole, OperatorRole, PauserRole, VaultCreatorRole},
     share_math,
@@ -130,6 +133,10 @@ const EInvalidOwner: vector<u8> = b"Owner must not be the vault or Registry addr
 const EDecimalsTooLarge: vector<u8> = b"Share and asset decimals must not exceed 18";
 #[error(code = 35)]
 const ENotPauser: vector<u8> = b"Only the Owner or a Pauser may pause";
+#[error(code = 36)]
+const ENotListed: vector<u8> = b"Address is not listed for this vault";
+#[error(code = 37)]
+const EPasVault: vector<u8> = b"Vault holds PAS shares; use pas_entry";
 
 // === Types ===
 
@@ -994,6 +1001,11 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     assert!(now_ms >= request.eligible_at_ms(), ENotEligibleYet);
     request.expires_at_ms().do!(|expires_at_ms| assert!(now_ms < expires_at_ms, ERequestExpired));
     let (owner, payout) = (request.owner(), request.payout());
+    // A PAS vault pays only listed addresses, and the check precedes the burn and the payout.
+    if (vault.is_pas()) {
+        vault.assert_listed(owner);
+        vault.assert_listed(payout);
+    };
     let burned = request.shares();
     // Valued and capped at the price and cap of this moment, not those of the request.
     let assets = vault.assets_for(burned);
@@ -1006,6 +1018,7 @@ public fun finalize_withdrawal_checked<Asset, Share>(
     let request_id = object::id(&request);
     vault.borrow_treasury_cap_mut().supply_mut().decrease_supply(request.destroy());
     vault.close_request(burned);
+    vault.release_allocation(owner, assets);
     // The caller may not be the recipient, so the payout goes to the address balance.
     vault.idle.split(assets).send_funds(payout);
     events::emit_withdrawal_finalized<Asset, Share>(
@@ -1061,6 +1074,12 @@ public(package) fun deposit<Asset, Share>(
     assert!(shares >= min_shares_out, ESlippageExceeded);
     assert!(shares > 0, EZeroShares);
 
+    if (vault.is_pas()) {
+        // The receiver's allocation limits what it deposits, whoever pays.
+        let mut allocation = vault.allocation(receiver);
+        allocation.record_deposit(assets, vault.deposit_cap);
+        vault.set_allocation(receiver, allocation);
+    };
     vault.idle.join(payment);
     let minted = vault.borrow_treasury_cap_mut().mint_balance(shares);
     events::emit_deposited<Asset, Share>(
@@ -1100,6 +1119,7 @@ public(package) fun redeem<Asset, Share>(
     assert!(net <= vault.idle.value(), EInsufficientLiquidity);
 
     vault.borrow_treasury_cap_mut().supply_mut().decrease_supply(shares);
+    vault.release_allocation(holder, gross);
     let payout = vault.idle.split(net);
     // The fee stays in idle and is netted out of NAV until it is collected.
     vault.total_collectable_fees = vault.total_collectable_fees + fee;
@@ -1181,8 +1201,28 @@ public(package) fun cancel_withdrawal<Asset, Share>(
 ): Balance<Share> {
     registry.assert_valid_version();
     vault.assert_own_request(&request);
+    assert!(sender == request.owner(), ENotRequestOwner);
+    vault.close_request_with_event(request)
+}
+
+/// Consume the request of any owner and return its escrow, for the Owner's seizure.
+/// The caller authorizes it; the request may be expired.
+public(package) fun close_seized_request<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+): Balance<Share> {
+    registry.assert_valid_version();
+    vault.assert_own_request(&request);
+    vault.close_request_with_event(request)
+}
+
+/// Shared body of cancellation and seizure: close the counters and emit WithdrawalCancelled.
+fun close_request_with_event<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    request: WithdrawalRequest<Share>,
+): Balance<Share> {
     let (owner, request_id) = (request.owner(), object::id(&request));
-    assert!(sender == owner, ENotRequestOwner);
     let shares = request.destroy();
     vault.close_request(shares.value());
     events::emit_withdrawal_cancelled<Asset, Share>(
@@ -1194,6 +1234,80 @@ public(package) fun cancel_withdrawal<Asset, Share>(
         vault.total_supply(),
     );
     shares
+}
+
+// === Coin vault flows ===
+
+// coin_entry reaches the flows above only through these, which abort for a PAS vault, so that
+// its shares never leave PAS accounts as a Coin.
+
+/// Share a new Coin vault.
+public(package) fun share_coin_vault<Asset, Share>(vault: Vault<Asset, Share>) {
+    vault.assert_coin_vault();
+    vault.share();
+}
+
+/// Deposit the sender's payment and return the shares as a Coin.
+public(package) fun deposit_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    payment: Coin<Asset>,
+    min_shares_out: u64,
+    ctx: &mut TxContext,
+): Coin<Share> {
+    vault.assert_coin_vault();
+    // A Coin deposit is paid by the sender and returns its shares to the same PTB.
+    vault
+        .deposit(registry, payment.into_balance(), ctx.sender(), ctx.sender(), min_shares_out)
+        .into_coin(ctx)
+}
+
+/// Redeem the sender's shares for an asset Coin.
+public(package) fun redeem_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    min_assets_out: u64,
+    ctx: &mut TxContext,
+): Coin<Asset> {
+    vault.assert_coin_vault();
+    vault
+        .redeem(registry, shares.into_balance(), ctx.sender(), ctx.sender(), min_assets_out)
+        .into_coin(ctx)
+}
+
+/// Escrow the sender's shares in a request.
+public(package) fun request_withdrawal_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    shares: Coin<Share>,
+    request_id: u64,
+    payout: address,
+    finalizer: Option<address>,
+    clock: &Clock,
+    ctx: &TxContext,
+): WithdrawalRequest<Share> {
+    vault.assert_coin_vault();
+    vault.request_withdrawal(
+        registry,
+        shares.into_balance(),
+        ctx.sender(),
+        request_id,
+        payout,
+        finalizer,
+        clock,
+    )
+}
+
+/// Cancel the sender's request and return its shares as a Coin.
+public(package) fun cancel_withdrawal_coin<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    registry: &Registry,
+    request: WithdrawalRequest<Share>,
+    ctx: &mut TxContext,
+): Coin<Share> {
+    vault.assert_coin_vault();
+    vault.cancel_withdrawal(registry, request, ctx.sender()).into_coin(ctx)
 }
 
 // === Reads and previews ===
@@ -1377,6 +1491,66 @@ public fun has_treasury_cap<Asset, Share>(vault: &Vault<Asset, Share>): bool {
     dof::exists_with_type<TreasuryCapKey, TreasuryCap<Share>>(&vault.id, TreasuryCapKey())
 }
 
+/// Attach the PAS PolicyCap, which marks the vault as a PAS vault.
+public(package) fun attach_policy_cap<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    policy_cap: PolicyCap<Balance<Share>>,
+) {
+    vault.id.add(pas_state::policy_cap_key(), policy_cap);
+}
+
+/// Whether the vault was created with a PAS policy.
+public(package) fun is_pas<Asset, Share>(vault: &Vault<Asset, Share>): bool {
+    dof::exists(&vault.id, pas_state::policy_cap_key())
+}
+
+/// The address's allocation, or a zero allocation when it has none.
+public(package) fun allocation<Asset, Share>(
+    vault: &Vault<Asset, Share>,
+    addr: address,
+): Allocation {
+    let key = pas_state::allocation_key(addr);
+    if (df::exists(&vault.id, key)) *df::borrow(&vault.id, key) else pas_state::new_allocation(0, 0)
+}
+
+public(package) fun has_allocation<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    df::exists(&vault.id, pas_state::allocation_key(addr))
+}
+
+/// Store the address's allocation, replacing any earlier one.
+public(package) fun set_allocation<Asset, Share>(
+    vault: &mut Vault<Asset, Share>,
+    addr: address,
+    allocation: Allocation,
+) {
+    let key = pas_state::allocation_key(addr);
+    if (df::exists(&vault.id, key)) {
+        *df::borrow_mut(&mut vault.id, key) = allocation;
+    } else {
+        df::add(&mut vault.id, key, allocation);
+    }
+}
+
+/// Lower the deposited assets of an address that has an allocation in a PAS vault, stopping at
+/// zero. An address without an entry gets none, so a withdrawal never creates one.
+fun release_allocation<Asset, Share>(vault: &mut Vault<Asset, Share>, addr: address, assets: u64) {
+    if (vault.is_pas() && vault.has_allocation(addr)) {
+        let mut allocation = vault.allocation(addr);
+        allocation.record_withdrawal(assets);
+        vault.set_allocation(addr, allocation);
+    }
+}
+
+/// Whether the address has an allocation above zero basis points.
+public(package) fun is_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
+    vault.allocation(addr).is_listed()
+}
+
+/// Aborts unless the address is listed, with the one error every PAS path reports for it.
+public(package) fun assert_listed<Asset, Share>(vault: &Vault<Asset, Share>, addr: address) {
+    assert!(vault.is_listed(addr), ENotListed);
+}
+
 // === Private helpers ===
 
 fun assert_cooldown(cooldown_ms: u64) {
@@ -1409,6 +1583,10 @@ fun assert_fee_recipients<Asset, Share>(
         !recipients.contains_address(registry_address),
         EInvalidFeeRecipient,
     );
+}
+
+fun assert_coin_vault<Asset, Share>(vault: &Vault<Asset, Share>) {
+    assert!(!vault.is_pas(), EPasVault);
 }
 
 /// One vault exists per share type, so a request of this share type is this vault's. The ID

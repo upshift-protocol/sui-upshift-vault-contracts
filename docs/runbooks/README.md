@@ -5,11 +5,11 @@ Procedures for the people who operate the Upshift vault contracts on Sui. Each r
 | Runbook                                   | Use it                                                                                                                         |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | [Initial publish](initial-publish.md)     | Once per network: publish the core package and set up the protocol roles.                                                      |
-| [Create a vault](create-vault.md)         | For each vault: publish its share currency, create the vault and configure it.                                                 |
+| [Create a vault](create-vault.md)         | For each vault, Coin or PAS: publish its share currency, create the vault and configure it.                                    |
 | [Upgrade](upgrade.md)                     | For each upgrade of the core package, and to retire earlier versions.                                                          |
 | [Routine operations](operations.md)       | For each vault, as capital moves: send and return capital, report AUM, bring requests forward, finalize them and collect fees. |
-| [Settings and roles](settings.md)         | When the Owner changes a vault's settings, fees or Owner, and when a protocol role changes hands.                              |
-| [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong.                                                                              |
+| [Settings and roles](settings.md)         | When the Owner changes a vault's settings, fees, list or Owner, and when a protocol role changes hands.                        |
+| [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong, and to seize a PAS vault's shares.                                           |
 
 [scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs the runbooks' blocks as written on a local network, in bash. Run it after changing a runbook or the package. [scripts/check_published_toml.mjs](../../scripts/check_published_toml.mjs) also runs the shell functions in zsh, with a stand-in `sui`. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 
@@ -35,22 +35,26 @@ The bytes fix the gas coin and the versions of the address's owned objects. If t
 
 Each runbook sets the variables it uses. One address may hold several roles.
 
-| Variable      | Value                                                                                              |
-| ------------- | -------------------------------------------------------------------------------------------------- |
-| `NETWORK`     | `mainnet` or `testnet`.                                                                            |
-| `ADMIN`       | Address with ProtocolAdminRole; it also holds the core package's UpgradeCap.                       |
-| `CREATOR`     | Address with VaultCreatorRole.                                                                     |
-| `OWNER`       | Address that owns a vault.                                                                         |
-| `OPERATOR`    | Address with OperatorRole on a vault.                                                              |
-| `PAUSER`      | Address with PauserRole on a vault, such as an alerting system.                                    |
-| `CORE`        | Latest core package ID. Call functions through it.                                                 |
-| `ORIGINAL`    | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade. |
-| `REGISTRY`    | The shared Registry.                                                                               |
-| `UPGRADE_CAP` | The core package's UpgradeCap.                                                                     |
-| `SYMBOL`      | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`.           |
-| `ASSET`       | A vault's deposit asset's coin type.                                                               |
-| `SHARE`       | A vault's share type, such as `<share package ID>::upusdc::UPUSDC`.                                |
-| `VAULT`       | A shared Vault.                                                                                    |
+| Variable        | Value                                                                                                                                                                                    |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NETWORK`       | `mainnet` or `testnet`.                                                                                                                                                                  |
+| `ADMIN`         | Address with ProtocolAdminRole; it also holds the core package's UpgradeCap.                                                                                                             |
+| `CREATOR`       | Address with VaultCreatorRole.                                                                                                                                                           |
+| `OWNER`         | Address that owns a vault.                                                                                                                                                               |
+| `OPERATOR`      | Address with OperatorRole on a vault.                                                                                                                                                    |
+| `PAUSER`        | Address with PauserRole on a vault, such as an alerting system.                                                                                                                          |
+| `CORE`          | Latest core package ID. Call functions through it.                                                                                                                                       |
+| `ORIGINAL`      | Core package ID of the first publish. Name types with it. Equal to `CORE` until the first upgrade.                                                                                       |
+| `REGISTRY`      | The shared Registry.                                                                                                                                                                     |
+| `UPGRADE_CAP`   | The core package's UpgradeCap.                                                                                                                                                           |
+| `SYMBOL`        | A vault's share symbol. Its records are under `deployments/${NETWORK}/vaults/${SYMBOL}`.                                                                                                 |
+| `ASSET`         | A vault's deposit asset's coin type.                                                                                                                                                     |
+| `SHARE`         | A vault's share type, such as `<share package ID>::upusdc::UPUSDC`.                                                                                                                      |
+| `VAULT`         | A shared Vault.                                                                                                                                                                          |
+| `PAS_NAMESPACE` | The network's PAS Namespace. Testnet `0xf7c77ac8bbbdf47f7b1cf8ac8aa489cfc4dff25847f3e2e1db53bde5c454be2b`, mainnet `0xf4d3d9ecc611dcb361aae1548ff08792da4bf9d8a78b1398dbdc601e1e3b118e`. |
+| `PAS_TEMPLATES` | The network's PAS Templates. Testnet `0x094eabbc951fd6284adc8ca20534f59df892f3a60c277fd8e9db62207a07c529`, mainnet `0x5afadef1b6bc6c01bc9c2a5869134743d5a61e95a3c8d3a338c7b212e4e9c673`. |
+| `PAS`           | The latest PAS package, read from the UpgradeCap that the Namespace names.                                                                                                               |
+| `POLICY`        | A PAS vault's PAS Policy, from its `PasVaultCreated` event.                                                                                                                              |
 
 `load_ids` sets the IDs from the [records](#records). `@0x6` is the Clock and `@0xc` the CoinRegistry. Keep `${...}` braces and the quotes around type arguments: `<` and `>` are redirections in a shell.
 
@@ -87,7 +91,9 @@ deployments/<network>/
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `load_ids [<symbol>]`                                                                                    | Sets and prints the IDs the network's successful records hold: the core's, and with a symbol the vault's. It first forgets the IDs of an earlier network or vault, except `ASSET`, which create-vault sets by hand before the vault exists.                                                                                                                                                         |
 | `build_tx <sender> <client command>...`                                                                  | Writes the transaction's unsigned bytes to `tx.b64` and keeps them only if their simulation succeeds. The sender is an address or the name of a variable that holds one, such as `OWNER`. It stops on an unset sender or an argument that an unset variable left empty, and names which of the runbooks' IDs and addresses are not set. It also stops when the active environment is not `NETWORK`. |
+| `allocation <vault> <address>`                                                                           | Prints a PAS vault's allocation of an address, as bps and assets deposited. The address is given as `build_tx`'s sender is. An address with no entry reads zeros.                                                                                                                                                                                                                                   |
 | `sign_tx <signer>`                                                                                       | Prints the signature of `tx.b64` by the signer's key in the client's keystore. The signer is given as `build_tx`'s sender is.                                                                                                                                                                                                                                                                       |
+| `release_tag [<package dir>]`                                                                            | Prints `release/<network>/v<version>`, the version being the one `Published.toml` records for `NETWORK`. The package is the core package unless given. It fails while the entry is missing.                                                                                                                                                                                                         |
 | `upgrade_record`                                                                                         | Prints the record of the core package's next upgrade, and refuses while `Published.toml` lacks the last one.                                                                                                                                                                                                                                                                                        |
 | `execute_and_record <record> <signature>`                                                                | Executes the signed `tx.b64` through `run_and_record`, then removes the bytes if they reached the chain.                                                                                                                                                                                                                                                                                            |
 | `run_and_record <record> <command>...`                                                                   | Runs a client command that executes a transaction, keeps its output in the record and prints `success` and each event.                                                                                                                                                                                                                                                                              |

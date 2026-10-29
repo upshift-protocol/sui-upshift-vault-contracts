@@ -59,6 +59,52 @@ Each call takes `"@${VAULT}" "@${REGISTRY}" owner_auth`, then:
 
 `ConfigUpdated` names the call in `action`. `pause` also takes the caller's role as a third type argument: `pause<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>`.
 
+## List an address and its deposit allocation (`OWNER`)
+
+For a PAS vault. Only listed addresses use the vault. An address is listed while its allocation is above 0 bps.
+
+```sh
+HOLDER=0x...                      # the address to list
+ALLOCATION_BPS=2500               # share of the deposit cap; 10000 for no limit, 0 to remove
+build_tx OWNER ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::pas_entry::set_allowed<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${HOLDER}" "${ALLOCATION_BPS}"
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+```
+
+- The assets that the address may deposit in all are at most `ceil(deposit_cap × bps / 10,000)`. At 10,000 bps there is no per-address limit. A deposit cap of 0 closes deposits.
+- A deposit counts against its receiver, not its payer. A redemption lowers the holder's count by the gross assets.
+- Bps 0 removes the address from the list but keeps the amount it has used; listing it again restores that amount.
+- A new vault's list is empty, which blocks every user flow. List the first addresses right after creation, one `set_allowed` call each in the same transaction.
+- Removing a holder freezes it: [incident response](incident-response.md#6-seize-shares-owner).
+- Check `AllocationUpdated`. An unchanged bps emits nothing.
+
+To overwrite the assets that an address with an entry counts as deposited, for example after a correction off chain, call `set_deposited` with the same arguments, the amount in asset base units in place of the bps. Check `DepositedSet`. An unchanged amount emits nothing.
+
+```sh
+DEPOSITED=0
+build_tx OWNER ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::pas_entry::set_deposited<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${HOLDER}" "${DEPOSITED}"
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+```
+
+Read an address's allocation, as bps and assets deposited. An address with no entry reads zeros:
+
+```sh
+allocation "${VAULT}" "${HOLDER}"
+```
+
+It reads the entry that `pas_entry::allocation` returns, from the vault's fields: the client prints no return values of a dev-inspect.
+
 ## Fee recipients (`OWNER`)
 
 ```sh

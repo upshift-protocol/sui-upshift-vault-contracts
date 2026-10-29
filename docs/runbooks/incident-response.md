@@ -154,3 +154,62 @@ execute_and_record result.json "${SIGNATURE}"
 ```
 
 Check `Unpaused`.
+
+## 6. Seize shares (`OWNER`)
+
+For a PAS vault, when a holder must lose its shares, such as a sanctioned or compromised one. The shares go to the Owner's own PAS account and are never burned; the holder's allocation and used amount stay as they are.
+
+**De-list first.** A holder with allocation 0 bps cannot transfer, redeem, request, finalize or cancel, so its shares stay where they are ([list](settings.md#list-an-address-and-its-deposit-allocation-owner)). Its shares in a pending request are held by the vault until seized.
+
+Set the PAS package, the Policy and the Owner's account. If `OWNER` has no PAS account yet, the second block creates one. The Namespace names PAS's UpgradeCap, which holds the latest PAS package: calls through it keep working after PAS blocks an earlier version.
+
+```sh
+PAS_NAMESPACE=0x...               # the PAS Namespace of the network (README, Variables)
+PAS_UPGRADE_CAP=$(sui client object "${PAS_NAMESPACE}" --json | jq -er '.content.upgrade_cap_id')
+PAS=$(sui client object "${PAS_UPGRADE_CAP}" --json | jq -er '.content.package')
+POLICY=$(emitted ::events::PasVaultCreated policy_id "deployments/${NETWORK}/vaults/${SYMBOL}/create-vault.json")
+```
+
+```sh
+build_tx OWNER ptb --move-call "${PAS}::account::create_and_share" "@${PAS_NAMESPACE}" "@${OWNER}"
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+OWNER_ACCOUNT=$(created ::account::Account result.json)
+```
+
+With an account already, set `OWNER_ACCOUNT` to its object ID instead.
+
+**From an account.** The clawback request is created from the holder's account and resolved by the vault in the same transaction:
+
+```sh
+HOLDER_ACCOUNT=0x...              # the PAS Account object of the holder, see below
+SHARES=1000000                    # share base units to take
+build_tx OWNER ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${PAS}::account::clawback_balance<${SHARE}>" "@${HOLDER_ACCOUNT}" "${SHARES}" \
+  --assign clawback \
+  --move-call "${CORE}::pas_entry::clawback<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${POLICY}" clawback "@${OWNER_ACCOUNT}"
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+```
+
+The holder's Account ID is derived from the holder's address: `${PAS}::namespace::account_address(@${PAS_NAMESPACE}, holder)` returns it. Or open the holder's deposit transaction in an explorer and take the shared `Account` among its input objects.
+
+**From a pending request**, expired or not, whether its owner is listed or not:
+
+```sh
+REQUEST=0x...                     # the shared WithdrawalRequest object of the request to seize
+build_tx OWNER ptb \
+  --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
+    "@${VAULT}" "@${REGISTRY}" \
+  --assign owner_auth \
+  --move-call "${CORE}::pas_entry::seize_request<${ASSET},${SHARE}>" \
+    "@${VAULT}" "@${REGISTRY}" owner_auth "@${REQUEST}" "@${OWNER_ACCOUNT}"
+SIGNATURE=$(sign_tx OWNER)
+execute_and_record result.json "${SIGNATURE}"
+```
+
+Check `SharesSeized`: `from`, `shares`, and `request_id`, which is empty for a clawback. To pay the seized shares out, `OWNER` must be listed too, like any holder.

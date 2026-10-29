@@ -47,19 +47,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # PAS, a dependency of the core, at the revision the core's Move.toml pins.
+      - run: |
+          rev=$(sed -nE 's/^pas = .*rev = "([0-9a-f]{40})".*/\1/p' packages/upshift_vault/Move.toml)
+          test -n "$rev"
+          echo "PAS_REV=$rev" >> "$GITHUB_ENV"
       # Boogie runs on .NET 8.
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
-      # Keyed on this file, which holds the versions and how the tools are built: changing
-      # either builds them again.
+      # Keyed on this file, which holds the versions and how the tools are built, and on the
+      # core's Move.toml, which pins PAS: changing any of them builds them again.
       - id: cache
         uses: actions/cache/restore@v6
         with:
           path: |
             ~/.sui-prover
             ~/.move
-          key: sui-prover-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/prover.yml') }}
+          key: sui-prover-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/prover.yml', 'packages/upshift_vault/Move.toml') }}
       - run: |
           echo "$HOME/.sui-prover/bin" >> "$GITHUB_PATH"
           echo "BOOGIE_EXE=$HOME/.sui-prover/boogie/BoogieDriver" >> "$GITHUB_ENV"
@@ -89,7 +94,7 @@ jobs:
         run: echo "$Z3_SHA256  $RUNNER_TEMP/z3.zip" | sha256sum --check
       - if: steps.cache.outputs.cache-hit != 'true'
         run: unzip -j "$RUNNER_TEMP/z3.zip" "z3-$Z3_VERSION-x64-glibc-2.39/bin/z3" -d ~/.sui-prover/z3
-      # The spec library and the Sui framework fork, cloned where and as the prover clones them.
+      # The spec library, the Sui framework fork and PAS (a dependency of the core), cloned where and as the prover clones them.
       # Finding them there, it uses them as they are; otherwise it clones their branch heads.
       - if: steps.cache.outputs.cache-hit != 'true'
         run: >-
@@ -103,6 +108,12 @@ jobs:
           ~/.move/https___github_com_asymptotic-code_sui_git_next
       - if: steps.cache.outputs.cache-hit != 'true'
         run: git -C ~/.move/https___github_com_asymptotic-code_sui_git_next checkout --detach "$SUI_FRAMEWORK_REV"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          git clone --filter=tree:0 https://github.com/MystenLabs/pas.git
+          ~/.move/https___github_com_MystenLabs_pas_git_"$PAS_REV"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git -C ~/.move/https___github_com_MystenLabs_pas_git_"$PAS_REV" checkout --detach "$PAS_REV"
       # Saved before verifying, so that a failing spec does not mean a cold build every run.
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

@@ -10,7 +10,8 @@
 //     wrong network, chain, version, client or UpgradeCap is refused.
 //   Shell functions, in bash and in zsh when installed: published, created and emitted read one ID
 //     or fail; roles lists the Owner, its nominee, then the other holders, and fails past 50
-//     holders, for an object without roles or one it cannot read; record_publication writes
+//     holders, for an object without roles or one it cannot read; allocation reads a holder's entry,
+//     by a short or full address, from any page of a vault's fields, or zeros; record_publication writes
 //     Published.toml, says what it wrote and leaves it as it was on a refusal; execute_and_record keeps each record,
 //     never overwrites a successful one, prints its events, shows what the client printed instead
 //     of a transaction, executes nothing without a signature and removes the bytes once they
@@ -21,7 +22,8 @@
 //     page of the vault's fields, and nothing when it cannot read them; asset_decimals reads a
 //     Currency's decimals only for its asset; sign_tx signs with a key in the client's keystore or says
 //     what to do without one; load_ids reads and prints the IDs the successful records hold and
-//     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded.
+//     forgets an earlier vault's; upgrade_record names the next upgrade once the last is recorded;
+//     release_tag names the release's tag from the recorded version, or fails.
 //   Pasted into an interactive zsh, a runbook's block reads its comments as comments.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -303,6 +305,10 @@ const holder = (role, addr) => ({
   name: { name: `${CORE}::roles::RoleKey<${CORE}::roles::${role}>` },
   fieldObject: { json: { name: { pos0: addr } } },
 });
+const allocated = (addr, bps, deposited) => ({
+  name: { name: `${CORE}::pas_state::AllocationKey` },
+  fieldObject: { json: { name: { pos0: addr }, value: { bps, deposited } } },
+});
 const VAULT_TYPE = `${CORE}::vault::Vault<0x2::sui::SUI,${SHARE}::upv::UPV>`;
 const withRoles = (objectId, owner, pendingOwner, bag) => ({
   objectId,
@@ -373,6 +379,22 @@ const OBJECTS = {
     nextPageToken: "AAAA",
   },
   [id("e")]: { objectId: id("e"), content: { balance: "1" } },
+  // A PAS vault and its fields on two pages: its other fields, a key of another package and
+  // listed addresses, one with leading zeros, then another listed address (the second page).
+  [id("8")]: { objectId: id("8"), objType: VAULT_TYPE },
+  [`${id("8")}.fields`]: {
+    dynamicFields: [
+      {
+        name: { name: `${CORE}::vault::TreasuryCapKey` },
+        fieldObject: { json: { name: {}, value: id("1") } },
+      },
+      { ...allocated(id("3"), "9000", "1"), name: { name: `${SHARE}::pas_state::AllocationKey` } },
+      allocated(id("2"), "2500", "7"),
+      allocated(`0x${"0".repeat(62)}2a`, "100", "5"),
+    ],
+    nextPageToken: "PAGE2",
+  },
+  [`${id("8")}.fields.PAGE2`]: { dynamicFields: [allocated(id("9"), "0", "123")] },
   // The UpgradeCap after an upgrade: load_ids reads the latest package from it.
   [CAP]: { objectId: CAP, content: { package: LATEST, version: "2" } },
   // A deposit asset's Currency: the framework's address short, the asset's in full.
@@ -515,6 +537,37 @@ for (const shell of ["bash", "zsh"].filter(
     console.log(
       "  PASS  roles: the object, its Owner, a nominee and each role's holders, or an error",
     );
+
+    // allocation finds a holder's entry on any page, by address, short or in full, or by the
+    // variable that holds it, and reads zeros for an address with none in this package.
+    assert.deepEqual(JSON.parse(output(`allocation ${id("8")} ${id("2")}`)), {
+      holder: id("2"),
+      bps: "2500",
+      deposited: "7",
+    });
+    assert.deepEqual(JSON.parse(output(`HOLDER=${id("9")}\nallocation ${id("8")} HOLDER`)), {
+      holder: id("9"),
+      bps: "0",
+      deposited: "123",
+    });
+    assert.deepEqual(JSON.parse(output(`allocation ${id("8")} ${id("3")}`)), {
+      holder: id("3"),
+      bps: "0",
+      deposited: "0",
+    });
+    assert.deepEqual(JSON.parse(output(`allocation ${id("8")} 0x2A`)), {
+      holder: `0x${"0".repeat(62)}2a`,
+      bps: "100",
+      deposited: "5",
+    });
+    assert.deepEqual(JSON.parse(output(`allocation ${QUIET_VAULT} ${id("2")}`)), {
+      holder: id("2"),
+      bps: "0",
+      deposited: "0",
+    });
+    assert.match(run(`allocation ${id("8")} ''`).stderr, /allocation: name the signer/);
+    assert.match(run(`allocation ${id("0")} ${id("2")}`).stderr, /No such file/);
+    console.log("  PASS  allocation: a holder's entry on any page, or zeros");
 
     // No Published.toml before the first publication.
     const toml = join(pkg, "Published.toml");
@@ -893,6 +946,39 @@ for (const shell of ["bash", "zsh"].filter(
       /the UpgradeCap is at version 2, but Published.toml records 1 for testnet/,
     );
     console.log("  PASS  upgrade_record: the next upgrade's record, once the last one is recorded");
+
+    // release_tag names the tag from the version Published.toml records for NETWORK.
+    recordedAt(2);
+    assert.equal(load("release_tag").stdout, "release/testnet/v2\n");
+    assert.equal(load("NETWORK=localnet\nrelease_tag packages/upshift_vault").status, 1);
+    mkdirSync(join(ids, "packages/other"), { recursive: true });
+    writeFileSync(
+      join(ids, "packages/other/Published.toml"),
+      `${entry({ network: "mainnet", chain: MAINNET, at: SHARE, version: 1 })}\n`,
+    );
+    assert.equal(
+      load("NETWORK=mainnet\nrelease_tag packages/other").stdout,
+      "release/mainnet/v1\n",
+    );
+    for (const [command, message] of [
+      [
+        "NETWORK=mainnet\nrelease_tag",
+        /packages\/upshift_vault\/Published.toml has no version for \[published.mainnet\]; record the publication first/,
+      ],
+      [
+        "release_tag packages/missing",
+        /packages\/missing\/Published.toml has no version for \[published.testnet\]/,
+      ],
+      ["NETWORK=\nrelease_tag", /no version for \[published.<NETWORK unset>\]/],
+    ]) {
+      const refused = load(command);
+      assert.equal(refused.status, 1, command);
+      assert.equal(refused.stdout, "");
+      assert.match(refused.stderr, message);
+    }
+    console.log(
+      "  PASS  release_tag: release/<network>/v<version> from Published.toml, or an error",
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -70,7 +70,7 @@ flowchart TD
     redeem --> paid(["Asset Coin,<br/>net of the fee"])
     queue -- yes --> request["Withdrawal<br/>request"]
     request --> escrow(["Shares<br/>escrowed"])
-    escrow -- "after the cooldown,<br/>before expiry" --> finalize["Finalize"]
+    escrow -- "after the cooldown or expedition,<br/>before expiry" --> finalize["Finalize"]
     finalize --> payout(["Assets at the<br/>payout address,<br/>no fee"])
     escrow -- "any time" --> cancel["Cancel"]
     cancel --> hold
@@ -83,28 +83,6 @@ flowchart TD
 | Withdrawal request | `coin_entry::request_withdrawal` | share Coin, request ID, payout address, optional finalizer | the request, to share in the same PTB                  |
 | Finalize           | `vault::finalize_withdrawal`     | the request                                                | nothing: the assets go to the payout's address balance |
 | Cancel             | `coin_entry::cancel_withdrawal`  | the request                                                | share Coin                                             |
-
-## Withdrawal request lifecycle
-
-A request can be finalized after its cooldown and until its window ends. It can be cancelled at any time.
-
-```mermaid
-%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
-stateDiagram-v2
-    direction LR
-    state "In cooldown" as Cooling
-    state "Can be finalized" as Eligible
-    state "Expired" as Expired
-
-    [*] --> Cooling: request
-    Cooling --> Eligible: cooldown ends
-    Cooling --> Eligible: expedited
-    Eligible --> Expired: window ends
-    Eligible --> [*]: finalize
-    Cooling --> [*]: cancel
-    Eligible --> [*]: cancel
-    Expired --> [*]: cancel
-```
 
 ## Rules
 
@@ -126,7 +104,7 @@ Creation aborts for shares already minted, a regulated share currency and more t
 
 ### Queued withdrawals
 
-- A request belongs to the sender of the transaction, who shares it in the same PTB with `withdrawal::share`. A `request_id` can be used once per owner. The payout must be an account address.
+- In a Coin vault a request belongs to the sender of the transaction, who shares it in the same PTB with `withdrawal::share`. A `request_id` can be used once per owner. The payout must be an account address.
 - A request pays at the share price of the moment it is finalized. Above `max_withdrawal_amount` or idle capital, finalization aborts and the request stays pending. `vault::finalize_withdrawal_checked` adds a minimum payout.
 - The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible.
 - The Owner or an Operator expedites a request with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`.
@@ -180,6 +158,37 @@ The Owner sets these, also while paused. A call that changes nothing emits no ev
 | `update_metadata`                                    | Share name, description and icon                                                    |
 
 A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
+
+### PAS vaults
+
+A PAS vault keeps its shares in Permissioned Asset Standard accounts. `coin_entry` rejects it; the entry points are in `pas_entry`. Only listed addresses may use it: the Owner lists an address with `set_allowed`, as basis points of `deposit_cap` (0 to 10,000; 0 delists it and keeps its deposited amount).
+
+```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    wallet(["Holder's wallet<br/>(asset Coin)"]) -- "deposit" --> account(["PAS account<br/>(shares)"])
+    account -- "unlock, then redeem" --> wallet
+    account -- "unlock, then request_withdrawal" --> request["Withdrawal<br/>request"]
+    request -- "cancel_withdrawal,<br/>cancel_withdrawal_as_object" --> account
+    account <-- "PAS send,<br/>approve_transfer" --> other(["Listed holder's<br/>PAS account"])
+    account -- "clawback, seize_request" --> owner(["Owner's<br/>PAS account"])
+```
+
+Shares leave an account only through a PAS request, which resolves only with an approval from `pas_entry`.
+
+| Call                                               | Caller        | Effect                                                                                                                       |
+| -------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `create_vault`, `create_vault_and_share`           | VaultCreator  | Create the vault and its PAS Policy, and register the transfer template.                                                     |
+| `set_allowed`, `set_deposited`                     | Owner         | Set an address's allocation, or overwrite the assets counted as deposited by it.                                             |
+| `deposit`                                          | listed payer  | Pay into a listed receiver's account. The deposit counts against the receiver's allocation.                                  |
+| `redeem`, `request_withdrawal`                     | listed holder | Take unlocked shares. Both the holder and the receiver of the assets must be listed.                                         |
+| `cancel_withdrawal`, `cancel_withdrawal_as_object` | request owner | Return the shares to the owner's account. An object owner proves itself with its `&mut UID`. A delisted owner cannot cancel. |
+| `approve_transfer`                                 | PAS transfer  | Approve a transfer when sender and recipient are listed. Runs while paused.                                                  |
+| `clawback`, `seize_request`                        | Owner         | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned.                  |
+
+- The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A withdrawal lowers the holder's deposited amount by the gross assets.
+- Finalization pays only a listed owner to a listed payout.
+- The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The name is registered once per network, before the first PAS vault ([create a vault](../../docs/runbooks/create-vault.md)).
 
 ## Roles and authorization
 
@@ -275,6 +284,8 @@ The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 | [vault_params](sources/vault_params.move) | Vault creation inputs.                                  |
 | [vault](sources/vault.move)               | Vault state, accounting and administration.             |
 | [coin_entry](sources/coin_entry.move)     | Entry points for Coin shares.                           |
+| [pas_entry](sources/pas_entry.move)       | Entry points for PAS shares.                            |
+| [pas_state](sources/pas_state.move)       | Per-address allocations of a PAS vault.                 |
 | [events](sources/events.move)             | Event types and emitters.                               |
 
 ## Build and test

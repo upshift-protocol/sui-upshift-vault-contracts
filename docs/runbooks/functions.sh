@@ -172,13 +172,14 @@ asset_decimals() {
     | if (.objType | short) == $type then .content.decimals | floor
       else error("\(.objectId) is a \(.objType), not \($type)") end'
 }
-# The value of an object's dynamic field whose name has type $2, or null. The pages are read until
-# it is found and none is kept, as every withdrawal request leaves a field on its vault for good.
+# The value of an object's dynamic field whose name has type $2, and with $3 the address that the
+# name holds, or null. The pages are read until it is found and none is kept, as every withdrawal
+# request leaves a field on its vault for good.
 _dynamic_field() {
   local page value token
   local -a cursor
   while page=$(sui client dynamic-field "$1" --limit 1000 "${cursor[@]}" --json) \
-    && value=$(jq -c --arg type "$2" 'first(.dynamicFields[]? | select(.name.name == $type) | .fieldObject.json.value) // null' <<< "${page}") \
+    && value=$(jq -c --arg type "$2" --arg addr "${3-}" 'first(.dynamicFields[]? | select(.name.name == $type and ($addr == "" or (.fieldObject.json.name.pos0 | ascii_downcase) == $addr)) | .fieldObject.json.value) // null' <<< "${page}") \
     && token=$(jq -r '.nextPageToken // empty' <<< "${page}"); do
     if [ "${value}" != null ] || [ -z "${token}" ]; then
       printf '%s\n' "${value}"
@@ -212,6 +213,16 @@ roles() {
         roles: ($fields.dynamicFields // []
           | map({role: (.name.name | capture("::(?<role>\\w+)>$").role), address: .fieldObject.json.name.pos0})
           | group_by(.role) | map({key: .[0].role, value: (map(.address) | sort)}) | from_entries)}' <<< "${object}"
+}
+# The key names the address in full, so a short address is padded to 64 digits first.
+allocation() {
+  local holder object key entry
+  holder=$(_address allocation "$2") \
+    && holder=$(jq -rn --arg addr "${holder}" '$addr | ascii_downcase | ltrimstr("0x") | "0x" + ((("0" * 64) + .)[-64:])') \
+    && object=$(sui client object "$1" --json) \
+    && key=$(jq -er '.objType | sub("::vault::Vault<.*"; "::pas_state::AllocationKey")' <<< "${object}") \
+    && entry=$(_dynamic_field "$1" "${key}" "${holder}") \
+    && jq -n --arg holder "${holder}" --argjson entry "${entry}" '{holder: $holder} + ($entry // {bps: "0", deposited: "0"})'
 }
 sign_tx() {
   local signer signature
@@ -265,13 +276,26 @@ load_ids() {
     printf 'VAULT=%s\nASSET=%s\n' "${VAULT}" "${ASSET}"
   fi
 }
+# The version that a package's Published.toml records for NETWORK, or nothing.
+_recorded_version() { _entry "$1/Published.toml" 2> /dev/null | awk '$1 == "version" { print $3 }'; }
 upgrade_record() {
   local cap recorded
   cap=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.version') || return 1
-  recorded=$(_entry packages/upshift_vault/Published.toml 2> /dev/null | awk '$1 == "version" { print $3 }')
+  recorded=$(_recorded_version packages/upshift_vault)
   if [ "${recorded}" != "${cap}" ]; then
     echo "upgrade_record: the UpgradeCap is at version ${cap}, but Published.toml records ${recorded:-no version} for ${NETWORK}; record the last upgrade first" >&2
     return 1
   fi
   printf 'deployments/%s/core/upgrade-%s.json\n' "${NETWORK}" "$((cap + 1))"
+}
+release_tag() {
+  local directory="${1:-packages/upshift_vault}" version
+  version=$(_recorded_version "${directory}")
+  case "${version}" in
+    "" | *[!0-9]*)
+      echo "release_tag: ${directory}/Published.toml has no version for [published.${NETWORK:-<NETWORK unset>}]; record the publication first" >&2
+      return 1
+      ;;
+  esac
+  printf 'release/%s/v%s\n' "${NETWORK}" "${version}"
 }

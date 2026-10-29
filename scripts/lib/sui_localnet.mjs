@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -123,6 +123,61 @@ export function copyPackage(source, destination) {
     recursive: true,
     filter: (path) => !["build", "Published.toml"].includes(basename(path)),
   });
+}
+
+// PAS and its PTB library at the revision the core package depends on, fetched into `destination`.
+export async function fetchPas(destination) {
+  const manifest = await readFile(join(ROOT, "packages/upshift_vault/Move.toml"), "utf8");
+  const revisions = new Set(
+    [...manifest.matchAll(/^(?:pas|ptb) = \{.*\brev = "([0-9a-f]{40})"/gm)].map(
+      (match) => match[1],
+    ),
+  );
+  assert.equal(revisions.size, 1, "Move.toml must pin pas and ptb to one revision");
+  const [rev] = revisions;
+  await mkdir(destination, { recursive: true });
+  const git = (...args) => command(["git", "-C", destination, ...args]);
+  await git("init", "--quiet");
+  await git("fetch", "--quiet", "--depth", "1", "https://github.com/MystenLabs/pas.git", rev);
+  await git("checkout", "--quiet", "FETCH_HEAD");
+  return { pas: join(destination, "packages/pas"), ptb: join(destination, "packages/ptb") };
+}
+
+// Point the manifest's pas and ptb dependencies at local copies.
+export async function usePasCopies(manifestPath, { pas, ptb }) {
+  const directory = dirname(manifestPath);
+  const local = (path) => JSON.stringify(relative(directory, path));
+  const source = await readFile(manifestPath, "utf8");
+  const rewritten = source
+    .replace(/^pas = \{.*\}$/m, () => `pas = { local = ${local(pas)} }`)
+    .replace(/^ptb = \{.*\}$/m, () => `ptb = { local = ${local(ptb)} }`);
+  assert.notEqual(rewritten, source, `${manifestPath} has no pas or ptb dependency`);
+  await writeFile(manifestPath, rewritten);
+}
+
+// Publish ptb, then pas, with the caller's `publish(path)`, then set up PAS's Namespace and
+// Templates in one PTB as its deployer does.
+export async function publishPas(client, { pas, ptb }, publish) {
+  await publish(ptb);
+  const published = await publish(pas);
+  const pasPackage = publishedPackage(published, "namespace");
+  const namespace = created(published, `${pasPackage}::namespace::Namespace`).objectId;
+  const upgradeCap = created(published, "0x2::package::UpgradeCap").objectId;
+  const setup = await client(
+    "ptb",
+    "--move-call",
+    `${pasPackage}::namespace::setup`,
+    `@${namespace}`,
+    `@${upgradeCap}`,
+    "--move-call",
+    `${pasPackage}::templates::setup`,
+    `@${namespace}`,
+    "--gas-budget",
+    "500000000",
+    "--json",
+  );
+  const templates = created(setup, `${pasPackage}::templates::Templates`).objectId;
+  return { pasPackage, namespace, templates };
 }
 
 async function availablePort() {
