@@ -6,7 +6,7 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 
 - **Raise the marker or not.** Raise `versioning::breaking_version!()` when earlier versions must stop: a security fix, a change to accounting rules, or a release that earlier code cannot handle. Without a raised marker, earlier versions keep running.
 - **Compatibility.** No module, public function or struct may be removed, and no public signature or struct layout may change. Modules, functions, types, dependencies and dynamic fields on existing objects may be added. The CLI rejects an incompatible upgrade before anything is signed.
-- **Who switches to the new package ID.** Front ends, keepers, indexers and integrators such as Fluid. With a raised marker, anything still calling an earlier version stops at step 5.
+- **Who switches to the new package ID.** Front ends, keepers, indexers and integrators. With a raised marker, anything still calling an earlier version stops at step 5.
 - **MVR.** PAS vaults' transfer templates name the package as `@upshiftfinance/vault` in the Move Registry, which follows upgrades by itself. On a network that has PAS vaults, retire only once MVR returns the new `CORE` (step 5).
 
 ## Before you start
