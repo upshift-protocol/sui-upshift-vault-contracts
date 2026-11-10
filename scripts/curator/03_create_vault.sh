@@ -111,15 +111,14 @@ if [ ! -e "${SHARE_DIR}" ]; then
     "${SHARE_DIR}.new/sources/${MODULE}.move"
   mv "${SHARE_DIR}.new" "${SHARE_DIR}"
 fi
-sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}" > /dev/null
+succeeded "${RECORDS}/publish-share.json" \
+  || sui move --warnings-are-errors build --path "${SHARE_DIR}" --build-env "${NETWORK}" > /dev/null
 
 # 2. Publish it immutable.
 step CREATOR "${RECORDS}/publish-share.json" ptb \
   --publish "${SHARE_DIR}" --assign upgrade_cap \
   --move-call 0x2::package::make_immutable upgrade_cap
-set +e
-record_publication "${SHARE_DIR}" "${RECORDS}/publish-share.json" > /dev/null
-set -e
+record_publication "${SHARE_DIR}" "${RECORDS}/publish-share.json" > /dev/null || true
 load_ids "${SYMBOL}" > /dev/null
 
 # 3. The currency; its caps go to CREATOR until the vault takes them.

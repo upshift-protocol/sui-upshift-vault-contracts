@@ -14,7 +14,7 @@ emitted() { jq -r --arg type "$1" --arg field "$2" '[.events[]? | select(.type |
 _entry() { awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found' "$1"; }
 record_publication() {
   local toml current
-  current=$(cat "$1/Published.toml" 2>/dev/null)
+  current=$(cat "$1/Published.toml" 2>/dev/null || true)
   toml=$(jq -r -f scripts/published_toml.jq "$2" --arg network "$NETWORK" \
     --arg current "${current}" --arg manifest "$(cat "$1/Move.toml")" \
     --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") || return 1

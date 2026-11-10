@@ -20,18 +20,11 @@ if ! succeeded "${RECORD}"; then
     note "publishing commit $(git rev-parse HEAD) to mainnet, signed by ADMIN $(_address publish ADMIN)"
     typed "publish mainnet"
   fi
+  sui move --warnings-are-errors build --path "${CORE_PACKAGE}" --build-env "${NETWORK}" > /dev/null
 fi
-
-sui move --warnings-are-errors build --path "${CORE_PACKAGE}" --build-env "${NETWORK}" > /dev/null
 step ADMIN "${RECORD}" publish "${CORE_PACKAGE}"
 
-# record_publication reads a Published.toml that the first publish has not written yet, which
-# set -e would treat as fatal.
-set +e
-record_publication "${CORE_PACKAGE}" "${RECORD}"
-recorded=$?
-set -e
-[ "${recorded}" = 0 ] || die "could not record the publication in ${CORE_PACKAGE}/Published.toml"
+record_publication "${CORE_PACKAGE}" "${RECORD}" || die "could not record the publication in ${CORE_PACKAGE}/Published.toml"
 # reset.sh removes only the entry this run made.
 _entry "${CORE_PACKAGE}/Published.toml" > "${RUN}/publication"
 

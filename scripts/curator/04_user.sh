@@ -32,8 +32,13 @@ unlock() {
     --move-call "${PAS}::account::unlock_balance<${SHARE}>" "@$(account_of "${WHO}")" auth "$1" --assign unlock)
 }
 me() { _address user "${WHO}"; }
-# The request id that a request op's record made.
-recorded_request_id() { emitted ::events::WithdrawalRequested owner_request_id "$1"; }
+# pas_send_args FROM TO SHARES: the PTB commands that send SHARES from FROM's PAS account to TO's.
+pas_send_args() {
+  ARGS+=(--move-call "${PAS}::account::new_auth" --assign auth
+    --move-call "${PAS}::account::send_balance<${SHARE}>" "@$(account_of "$1")" auth "@$(account_of "$2")" "$3" --assign request
+    --move-call "${CORE}::pas_entry::approve_transfer$(vt)" "@${VAULT}" "@${REGISTRY}" request
+    --move-call "${PAS}::send_funds::resolve_balance<${SHARE}>" request "@${POLICY}")
+}
 
 op_account() {
   local holder
@@ -48,12 +53,7 @@ op_deposit() {
   [ -n "${1-}" ] || die "deposit <amount>"
   ARGS=()
   payment "${WHO}" "${ASSET}" "$1" payment || exit 1
-  if [ "${KIND}" = pas ]; then
-    ARGS+=(--move-call "${CORE}::pas_entry::deposit$(vt)" "@${VAULT}" "@${REGISTRY}" "${PAYMENT}" "@$(account_of "${WHO}")" 0)
-  else
-    ARGS+=(--move-call "${CORE}::coin_entry::deposit$(vt)" "@${VAULT}" "@${REGISTRY}" "${PAYMENT}" --assign shares
-      --transfer-objects "[shares]" "@$(me)")
-  fi
+  deposit_args "${WHO}"
   step "${WHO}" "${OP_RECORD}" ptb "${ARGS[@]}"
 }
 
@@ -88,7 +88,8 @@ op_request() {
   fi
   ARGS+=(--assign withdrawal_request --move-call "${CORE}::withdrawal::share<${SHARE}>" withdrawal_request)
   step "${WHO}" "${OP_RECORD}" ptb "${ARGS[@]}"
-  note "${WHO}'s request $(recorded_request_id "${OP_RECORD}"): $(request_object "${WHO}" "$(recorded_request_id "${OP_RECORD}")")"
+  id=$(recorded_request_id "${OP_RECORD}")
+  note "${WHO}'s request ${id}: $(request_object "${WHO}" "${id}")"
 }
 
 op_cancel() {
@@ -121,10 +122,7 @@ op_transfer() {
   to=$(_address transfer "$1") || exit 1
   ARGS=()
   if [ "${KIND}" = pas ]; then
-    ARGS+=(--move-call "${PAS}::account::new_auth" --assign auth
-      --move-call "${PAS}::account::send_balance<${SHARE}>" "@$(account_of "${WHO}")" auth "@$(account_of "$1")" "$2" --assign request
-      --move-call "${CORE}::pas_entry::approve_transfer$(vt)" "@${VAULT}" "@${REGISTRY}" request
-      --move-call "${PAS}::send_funds::resolve_balance<${SHARE}>" request "@${POLICY}")
+    pas_send_args "${WHO}" "$1" "$2"
   else
     share_coin "$2"
     ARGS+=(--transfer-objects "[${PAYMENT}]" "@${to}")
@@ -136,13 +134,13 @@ op_balance() {
   local address shares
   address=$(me)
   if [ "${KIND}" = pas ]; then
-    shares=$(shares_in "$(account_of "${WHO}" 2> /dev/null || echo 0x0)" 2> /dev/null || echo 0)
+    shares=$(address_balance "$(account_of "${WHO}" 2> /dev/null || echo 0x0)" "${SHARE}" 2> /dev/null || echo 0)
   else
     shares=$(coin_total "${address}" "${SHARE}")
   fi
   echo "${WHO} ${address}"
   echo "  shares       ${shares}"
-  echo "  ${ASSET##*::}         $(($(address_balance "${address}" "${ASSET}") + $(coin_total "${address}" "${ASSET}")))"
+  echo "  ${ASSET##*::}         $(total_balance "${address}" "${ASSET}")"
   echo "  open requests $(open_requests "${WHO}" | tr '\n' ' ')"
   [ "${KIND}" != pas ] || echo "  allocation   $(allocation "${VAULT}" "${WHO}" | jq -c '{bps, deposited}')"
 }
@@ -150,8 +148,6 @@ op_balance() {
 # The sequence, adapted to the vault's kind and to its mode now. Fixed record names make a rerun
 # skip what succeeded.
 op_all() {
-  local queued
-  queued=$(mode)
   if [ "${KIND}" = pas ]; then
     WHO=USER_A op_account USER_A
     WHO=USER_B op_account USER_B
@@ -162,13 +158,11 @@ op_all() {
   WHO=USER_B run_op user/02-deposit-b deposit 500000
   WHO=USER_B run_op user/03-transfer-b-a transfer USER_A 100000
   if [ "${KIND}" = pas ]; then
-    ARGS=(--move-call "${PAS}::account::new_auth" --assign auth
-      --move-call "${PAS}::account::send_balance<${SHARE}>" "@$(account_of USER_A)" auth "@$(account_of OWNER)" 1 --assign request
-      --move-call "${CORE}::pas_entry::approve_transfer$(vt)" "@${VAULT}" "@${REGISTRY}" request
-      --move-call "${PAS}::send_funds::resolve_balance<${SHARE}>" request "@${POLICY}")
+    ARGS=()
+    pas_send_args USER_A OWNER 1
     expect_abort "a transfer to an unlisted address (OWNER)" "${ARGS[@]}" --sender "@${USER_A}" || true
   fi
-  if [ "${queued}" = instant ]; then
+  if [ "$(mode)" = instant ]; then
     WHO=USER_B run_op user/04-redeem-b redeem 200000
     WHO=USER_A run_op user/05-redeem-a redeem 100000
   else

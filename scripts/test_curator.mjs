@@ -88,10 +88,7 @@ async function verifyCurator({ client, temporary, clientArgs }) {
 
   // A mock USDC with 6 decimals, from the share template, minted to the genesis wallet.
   const assetPath = join(temporary, "usdc");
-  await cp(join(ROOT, "packages/upshift_share_template"), assetPath, {
-    recursive: true,
-    filter: (path) => !["build", "traces"].includes(basename(path)),
-  });
+  await copyPackage(join(ROOT, "packages/upshift_share_template"), assetPath);
   const source = join(assetPath, "sources/share.move");
   await writeFile(
     source,
@@ -163,11 +160,16 @@ async function verifyCurator({ client, temporary, clientArgs }) {
     );
     return result.stdout;
   };
-  const fails = async (pattern, script, ...args) => {
-    const result = await run(script, ...args);
+  const fails = async (runner, pattern, script, ...args) => {
+    const result = await runner(script, ...args);
     assert.notEqual(result.status, 0, `${script} should have failed\n${result.stdout}`);
     assert.match(result.stderr, pattern);
   };
+  const corePackage = async () =>
+    publishedPackage(
+      JSON.parse(await readFile(join(runDir, "deployments/core/publish.json"), "utf8")),
+      "vault",
+    );
   const env = async () =>
     Object.fromEntries(
       (await readFile(config, "utf8"))
@@ -219,9 +221,7 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   await ok("01_publish.sh");
   assert.match(await ok("01_publish.sh"), /skip .*publish\.json: done already/);
   assert(await publishedEntry());
-  const firstPackage = JSON.parse(
-    await readFile(join(runDir, "deployments/core/publish.json"), "utf8"),
-  ).objectChanges.find((c) => c.type === "published").packageId;
+  const firstPackage = await corePackage();
   pass(`01: ADMIN published ${firstPackage}; a rerun publishes nothing`);
 
   await ok("02_grant_roles.sh", "--vault-creator", "CREATOR", "--protocol-admin", "OPERATOR");
@@ -277,18 +277,10 @@ async function verifyCurator({ client, temporary, clientArgs }) {
     mainnet,
     (await readFile(config, "utf8")).replace("NETWORK=localnet", "NETWORK=mainnet"),
   );
-  const onMainnet = curator(repo, { SUI_CONFIG_DIR: clientConfig, CURATOR_CONFIG: mainnet });
-  let refused = await onMainnet("01_publish.sh");
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /CURATOR_MAINNET=1/);
-  refused = await curator(repo, {
-    SUI_CONFIG_DIR: clientConfig,
-    CURATOR_CONFIG: mainnet,
-    CURATOR_MAINNET: "1",
-  })("reset.sh");
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /not mainnet/);
-  await fails(/unknown operation/, "05_admin.sh", "no-such-op");
+  const onMainnet = { SUI_CONFIG_DIR: clientConfig, CURATOR_CONFIG: mainnet };
+  await fails(curator(repo, onMainnet), /CURATOR_MAINNET=1/, "01_publish.sh");
+  await fails(curator(repo, { ...onMainnet, CURATOR_MAINNET: "1" }), /not mainnet/, "reset.sh");
+  await fails(run, /unknown operation/, "05_admin.sh", "no-such-op");
   pass("mainnet needs CURATOR_MAINNET=1 and a mainnet chain; an unknown op is refused");
 
   // === Reset and a second run: a queued PAS vault ===
@@ -300,9 +292,7 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   pass(`reset: the run is in archive/${archives[0]} and Published.toml has no localnet entry`);
 
   await ok("01_publish.sh");
-  const secondPackage = JSON.parse(
-    await readFile(join(runDir, "deployments/core/publish.json"), "utf8"),
-  ).objectChanges.find((c) => c.type === "published").packageId;
+  const secondPackage = await corePackage();
   assert.notEqual(secondPackage, firstPackage);
   await ok("02_grant_roles.sh", "--vault-creator", "CREATOR");
   await ok("03_create_vault.sh", "--kind", "pas", "--symbol", "CURPAS", "--timelock-ms", "5000");

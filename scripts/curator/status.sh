@@ -34,7 +34,7 @@ ids() {
   return 0
 }
 addresses() {
-  for role in ADMIN CREATOR OWNER OPERATOR PAUSER SUBACCOUNT FEE_RECIPIENT USER_A USER_B FINALIZER; do
+  for role in ${ROLES}; do
     eval "address=\${${role}-}"
     [ -z "${address}" ] || echo "${role}|${address}"
   done
@@ -64,6 +64,5 @@ echo
 echo "## Balances (base units)"
 addresses | while IFS='|' read -r role address; do
   printf '%-14s %s  SUI %s  %s %s\n' "${role}" "${address}" \
-    "$(($(address_balance "${address}" "${SUI_TYPE}") + $(coin_total "${address}" "${SUI_TYPE}")))" \
-    "${ASSET##*::}" "$(($(address_balance "${address}" "${ASSET}") + $(coin_total "${address}" "${ASSET}")))"
+    "$(total_balance "${address}" "${SUI_TYPE}")" "${ASSET##*::}" "$(total_balance "${address}" "${ASSET}")"
 done

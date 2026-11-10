@@ -52,6 +52,8 @@ RUN_ROOT="${CURATOR}/runs/${NETWORK}"
 RUN="${RUN_ROOT}/current"
 DEPLOYMENTS="${RUN}/deployments"
 CORE_PACKAGE=packages/upshift_vault
+# Every role in curator.env; all but FEE_RECIPIENT sign, so need SUI for gas.
+ROLES="ADMIN CREATOR OWNER OPERATOR PAUSER SUBACCOUNT FEE_RECIPIENT USER_A USER_B FINALIZER"
 
 # A y/N question. CURATOR_YES=1 answers yes off mainnet, so that a test or CI can run unattended.
 confirm() {
@@ -126,25 +128,35 @@ step() {
 withdraw() { printf 'withdrawal<%s>(%s)' "$1" "$2"; }
 
 # The SUI a wallet's Coin objects and address balance hold, for one coin type.
+# The jq filters read one _balance_json, so a caller that needs several makes one CLI call.
 _balance_json() { sui client balance "$1" --coin-type "$2" --with-coins --json 2> /dev/null; }
-address_balance() { _balance_json "$1" "$2" | jq -r '.[0][0].balance.addressBalance // 0'; }
-coin_total() { _balance_json "$1" "$2" | jq -r '[.[0][0].coins[]?.balance | tonumber] | add // 0'; }
-# coin_ids OWNER TYPE: its Coin<TYPE> objects, largest first.
-coin_ids() { _balance_json "$1" "$2" | jq -r '.[0][0].coins // [] | sort_by(.balance | tonumber) | reverse | .[].coinObjectId'; }
+_ADDRESS_BALANCE='.[0][0].balance.addressBalance // 0'
+_COIN_TOTAL='[.[0][0].coins[]?.balance | tonumber] | add // 0'
+# Its Coin<TYPE> objects, largest first.
+_COIN_IDS='.[0][0].coins // [] | sort_by(.balance | tonumber) | reverse | .[].coinObjectId'
+address_balance() { _balance_json "$1" "$2" | jq -r "${_ADDRESS_BALANCE}"; }
+coin_total() { _balance_json "$1" "$2" | jq -r "${_COIN_TOTAL}"; }
+# total_balance OWNER TYPE: its address balance plus its Coin objects.
+total_balance() {
+  local address coins
+  read -r address coins < <(_balance_json "$1" "$2" | jq -r "[(${_ADDRESS_BALANCE}), (${_COIN_TOTAL})] | @tsv")
+  echo $((${address:-0} + ${coins:-0}))
+}
 
 # payment WHO TYPE AMOUNT NAME: appends to ARGS the PTB commands that make a Coin<TYPE> of AMOUNT
 # from WHO's address balance or else from its Coin objects (a faucet sends Coin objects), and sets
 # PAYMENT to the PTB argument that names that coin: NAME, or NAME.0 after a split.
 payment() {
-  local type="$2" amount="$3" name="$4" owner first="" rest="" id
+  local type="$2" amount="$3" name="$4" owner balances first="" rest="" id
   owner=$(_address payment "$1") || return 1
-  if [ "$(address_balance "${owner}" "${type}")" -ge "${amount}" ]; then
+  balances=$(_balance_json "${owner}" "${type}")
+  if [ "$(jq -r "${_ADDRESS_BALANCE}" <<< "${balances}")" -ge "${amount}" ]; then
     ARGS+=(--move-call 0x2::coin::redeem_funds "<${type}>" "$(withdraw "${type}" "${amount}")" --assign "${name}")
     PAYMENT="${name}"
     return 0
   fi
   PAYMENT="${name}.0"
-  if [ "$(coin_total "${owner}" "${type}")" -lt "${amount}" ]; then
+  if [ "$(jq -r "${_COIN_TOTAL}" <<< "${balances}")" -lt "${amount}" ]; then
     echo "payment: $1 holds less than ${amount} of ${type##*::}, in Coin objects or its address balance" >&2
     return 1
   fi
@@ -152,7 +164,7 @@ payment() {
     ARGS+=(--split-coins gas "[${amount}]" --assign "${name}")
     return 0
   fi
-  for id in $(coin_ids "${owner}" "${type}"); do
+  for id in $(jq -r "${_COIN_IDS}" <<< "${balances}"); do
     if [ -z "${first}" ]; then first="${id}"; else rest="${rest}${rest:+, }@${id}"; fi
   done
   if [ -n "${rest}" ]; then ARGS+=(--merge-coins "@${first}" "[${rest}]"); fi
@@ -207,43 +219,48 @@ account_of() {
     return 1
   fi
 }
-shares_in() { address_balance "$1" "${SHARE}"; }
+
+# deposit_args WHO: appends the deposit of PAYMENT, with the shares to WHO's PAS account or address.
+deposit_args() {
+  if [ "${KIND}" = pas ]; then
+    ARGS+=(--move-call "${CORE}::pas_entry::deposit$(vt)" "@${VAULT}" "@${REGISTRY}" "${PAYMENT}" "@$(account_of "$1")" 0)
+  else
+    ARGS+=(--move-call "${CORE}::coin_entry::deposit$(vt)" "@${VAULT}" "@${REGISTRY}" "${PAYMENT}" --assign shares
+      --transfer-objects "[shares]" "@$(_address deposit "$1")")
+  fi
+}
 
 # Every record of this run; share/ holds the share package and its build output, not records.
 _records() { find "${RUN}" -path "${RUN}/share" -prune -o -name '*.json' -type f -print 2> /dev/null | sort; }
 
-# request_object WHO ID: the WithdrawalRequest that WHO made with the numeric ID, from the
-# WithdrawalRequested event of its record.
-request_object() {
-  local owner record found
-  owner=$(_address request_object "$1") || return 1
+# _requests WHO: "owner_request_id request_id" for each request WHO made in this run, from the
+# WithdrawalRequested events of its records.
+_requests() {
+  local owner record
+  owner=$(_address requests "$1") || return 1
   for record in $(_records); do
-    succeeded "${record}" || continue
-    found=$(jq -r --arg owner "${owner}" --arg id "$2" '.events[]? | select((.type | contains("::events::WithdrawalRequested<")) and .parsedJson.owner == $owner and .parsedJson.owner_request_id == $id) | .parsedJson.request_id' "${record}")
-    if [ -n "${found}" ]; then
-      echo "${found}"
-      return 0
-    fi
+    jq -r --arg owner "${owner}" '.events[]? | select((.type | contains("::events::WithdrawalRequested<")) and .parsedJson.owner == $owner) | "\(.parsedJson.owner_request_id) \(.parsedJson.request_id)"' "${record}" 2> /dev/null
   done
-  echo "request_object: $1 made no request $2 in this run" >&2
-  return 1
+}
+# The request id that a request op's record made.
+recorded_request_id() { emitted ::events::WithdrawalRequested owner_request_id "$1"; }
+# request_object WHO ID: the WithdrawalRequest that WHO made with the numeric ID.
+request_object() {
+  local found
+  found=$(_requests "$1" | awk -v id="$2" '$1 == id && !found { print $2; found = 1 }')
+  if [ -z "${found}" ]; then
+    echo "request_object: $1 made no request $2 in this run" >&2
+    return 1
+  fi
+  echo "${found}"
 }
 # next_request_id WHO: one above the highest numeric ID WHO used; an ID is never reused, even after
 # its request closes.
-next_request_id() {
-  local owner
-  owner=$(_address next_request_id "$1") || return 1
-  _records | while read -r record; do
-    jq -r --arg owner "${owner}" '.events[]? | select((.type | contains("::events::WithdrawalRequested<")) and .parsedJson.owner == $owner) | .parsedJson.owner_request_id' "${record}" 2> /dev/null
-  done | sort -n | tail -1 | awk '{ print $1 + 1 } END { if (NR == 0) print 1 }'
-}
+next_request_id() { _requests "$1" | sort -n | tail -1 | awk '{ print $1 + 1 } END { if (NR == 0) print 1 }'; }
 # open_requests WHO: the numeric IDs of WHO's requests whose object still exists.
 open_requests() {
-  local owner id object
-  owner=$(_address open_requests "$1") || return 1
-  for record in $(_records); do
-    jq -r --arg owner "${owner}" '.events[]? | select((.type | contains("::events::WithdrawalRequested<")) and .parsedJson.owner == $owner) | "\(.parsedJson.owner_request_id) \(.parsedJson.request_id)"' "${record}" 2> /dev/null
-  done | sort -n -u | while read -r id object; do
+  local id object
+  _requests "$1" | sort -n -u | while read -r id object; do
     if sui client object "${object}" --json > /dev/null 2>&1; then echo "${id}"; fi
   done
 }
@@ -316,6 +333,5 @@ parse_flags() {
         ;;
     esac
   done
-  if [ "${NETWORK}" = mainnet ]; then CONFIRM_EACH=1; fi
   _address parse_flags "${WHO}" > /dev/null || die "--as ${WHO}: set it in ${CURATOR_CONFIG}"
 }

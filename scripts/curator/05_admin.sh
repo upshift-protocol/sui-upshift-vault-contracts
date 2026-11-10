@@ -45,23 +45,21 @@ EOF
 }
 
 me_of() { _address admin "$1"; }
-# owner_call FUNCTION ARGS...: one Owner call on the vault.
-owner_call() {
-  local fn="$1"
-  shift
+# role_call ROLE MODULE FUNCTION ARGS...: one call on the vault with ROLE's Auth (Owner, Operator),
+# signed by the curator.env address of that name.
+role_call() {
+  local role="$1" module="$2" fn="$3" auth
+  shift 3
+  auth="$(printf '%s' "${role}" | tr '[:upper:]' '[:lower:]')_auth"
   ARGS=()
-  auth_args Owner owner_auth
-  ARGS+=(--move-call "${CORE}::vault::${fn}$(vt)" "@${VAULT}" "@${REGISTRY}" owner_auth "$@")
-  step OWNER "${OP_RECORD}" ptb "${ARGS[@]}"
+  auth_args "${role}" "${auth}"
+  ARGS+=(--move-call "${CORE}::${module}::${fn}$(vt)" "@${VAULT}" "@${REGISTRY}" "${auth}" "$@")
+  step "$(printf '%s' "${role}" | tr '[:lower:]' '[:upper:]')" "${OP_RECORD}" ptb "${ARGS[@]}"
 }
-operator_call() {
-  local fn="$1"
-  shift
-  ARGS=()
-  auth_args Operator operator_auth
-  ARGS+=(--move-call "${CORE}::vault::${fn}$(vt)" "@${VAULT}" "@${REGISTRY}" operator_auth "$@")
-  step OPERATOR "${OP_RECORD}" ptb "${ARGS[@]}"
-}
+owner_call() { role_call Owner vault "$@"; }
+operator_call() { role_call Operator vault "$@"; }
+# A vault call that needs no role; OPERATOR signs it.
+open_call() { step OPERATOR "${OP_RECORD}" ptb --move-call "${CORE}::vault::$1$(vt)" "@${VAULT}" "@${REGISTRY}" "${@:2}"; }
 need() { [ -n "${2-}" ] || die "$1"; }
 
 op_deploy() { need "deploy <amount>" "$1" && operator_call operator_withdraw "@${SUBACCOUNT}" "$1"; }
@@ -88,16 +86,10 @@ op_finalize() {
   step "${3:-$1}" "${OP_RECORD}" ptb \
     --move-call "${CORE}::vault::finalize_withdrawal$(vt)" "@${VAULT}" "@${REGISTRY}" "@$(request_object "$1" "$2")" @0x6
 }
-op_charge_fees() {
-  step OPERATOR "${OP_RECORD}" ptb --move-call "${CORE}::vault::charge_management_fee$(vt)" "@${VAULT}" "@${REGISTRY}" @0x6
-}
+op_charge_fees() { open_call charge_management_fee @0x6; }
 # Aborts unless the share price is above its high watermark, as after a reported gain.
-op_charge_performance_fee() {
-  step OPERATOR "${OP_RECORD}" ptb --move-call "${CORE}::vault::charge_performance_fees$(vt)" "@${VAULT}" "@${REGISTRY}" @0x6
-}
-op_collect_fees() {
-  step OPERATOR "${OP_RECORD}" ptb --move-call "${CORE}::vault::collect_fees$(vt)" "@${VAULT}" "@${REGISTRY}"
-}
+op_charge_performance_fee() { open_call charge_performance_fees @0x6; }
+op_collect_fees() { open_call collect_fees; }
 
 op_pause() {
   ARGS=()
@@ -159,14 +151,7 @@ op_accept_owner() {
 }
 
 pas_only() { [ "${KIND}" = pas ] || die "$1: only on a PAS vault"; }
-pas_call() {
-  local fn="$1"
-  shift
-  ARGS=()
-  auth_args Owner owner_auth
-  ARGS+=(--move-call "${CORE}::pas_entry::${fn}$(vt)" "@${VAULT}" "@${REGISTRY}" owner_auth "$@")
-  step OWNER "${OP_RECORD}" ptb "${ARGS[@]}"
-}
+pas_call() { role_call Owner pas_entry "$@"; }
 op_allow() { pas_only allow && need "allow <address> <bps>" "${2-}" && pas_call set_allowed "@$(me_of "$1")" "$2"; }
 op_set_deposited() { pas_only set-deposited && need "set-deposited <address> <amount>" "${2-}" && pas_call set_deposited "@$(me_of "$1")" "$2"; }
 op_clawback() {
@@ -187,16 +172,11 @@ op_seize() {
 # A deposit while paused, dry run only: the vault refuses it.
 paused_deposit_refused() {
   ARGS=()
-  payment USER_A "${ASSET}" "$(settings "${VAULT}" | jq -r .min_deposit)" payment 2> /dev/null || {
+  payment USER_A "${ASSET}" "$(sui client object "${VAULT}" --json | jq -r .content.min_deposit)" payment 2> /dev/null || {
     note "USER_A has no asset to show that a paused vault refuses deposits"
     return 0
   }
-  if [ "${KIND}" = pas ]; then
-    ARGS+=(--move-call "${CORE}::pas_entry::deposit$(vt)" "@${VAULT}" "@${REGISTRY}" "${PAYMENT}" "@$(account_of USER_A)" 0)
-  else
-    ARGS+=(--move-call "${CORE}::coin_entry::deposit$(vt)" "@${VAULT}" "@${REGISTRY}" "${PAYMENT}" --assign shares
-      --transfer-objects "[shares]" "@${USER_A}")
-  fi
+  deposit_args USER_A
   expect_abort "a deposit while paused" "${ARGS[@]}" --sender "@${USER_A}" || true
 }
 
@@ -227,7 +207,7 @@ op_all() {
   run_op admin/09-schedule-fee schedule-mgmt-fee 500
 
   if [ -f "${RUN}/user/04-request-a.json" ]; then
-    pending_a=$(emitted ::events::WithdrawalRequested owner_request_id "${RUN}/user/04-request-a.json")
+    pending_a=$(recorded_request_id "${RUN}/user/04-request-a.json")
     run_op admin/10-expedite-a expedite USER_A "${pending_a}"
     run_op admin/11-finalize-a finalize USER_A "${pending_a}" "${FINALIZER:-USER_A}"
   fi
@@ -244,7 +224,7 @@ op_all() {
     run_op admin/16-set-deposited set-deposited USER_A 900000
     run_op admin/17-clawback clawback USER_A 50000
     if [ -f "${RUN}/user/07-request-b.json" ]; then
-      pending_b=$(emitted ::events::WithdrawalRequested owner_request_id "${RUN}/user/07-request-b.json")
+      pending_b=$(recorded_request_id "${RUN}/user/07-request-b.json")
       run_op admin/18-seize-b seize USER_B "${pending_b}"
     fi
   fi
