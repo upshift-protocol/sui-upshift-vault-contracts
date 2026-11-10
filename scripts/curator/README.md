@@ -52,6 +52,13 @@ To fund FUNDER, get testnet SUI from <https://faucet.sui.io> and testnet USDC fr
 
 For a PAS vault, use `03_create_vault.sh --kind pas` instead. Everything else is the same.
 
+`05_admin.sh all`'s `charge-fees` and `collect-fees` succeed but emit no events. The management fee accrues by the second on the vault's assets: on the run's ~1.2 USDC at the default 10%/yr, the few minutes of a run add up to less than one base unit, which rounds to 0. To see `ManagementFeeCharged` and `FeesCollected`, wait at least an hour (about 14 base units by then), then:
+
+```sh
+scripts/curator/05_admin.sh charge-fees
+scripts/curator/05_admin.sh collect-fees    # the fee goes to FEE_RECIPIENT
+```
+
 ## Quickstart: manual
 
 The same set-up, then one operation at a time:

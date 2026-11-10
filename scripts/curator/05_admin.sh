@@ -212,7 +212,7 @@ op_all() {
   if [ -f "${RUN}/user/04-request-a.json" ]; then
     pending_a=$(recorded_request_id "${RUN}/user/04-request-a.json")
     run_op admin/10-expedite-a expedite USER_A "${pending_a}"
-    run_op admin/11-finalize-a finalize USER_A "${pending_a}" "${FINALIZER:-USER_A}"
+    run_op admin/11-finalize-a finalize USER_A "${pending_a}" "$([ -n "${FINALIZER-}" ] && echo FINALIZER || echo USER_A)"
   fi
 
   if ! succeeded "${RUN}/admin/13-unpause.json"; then
