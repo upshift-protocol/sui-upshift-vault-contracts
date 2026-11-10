@@ -11,6 +11,7 @@ node scripts/test_coin_vault.mjs
 node scripts/test_pas_vault.mjs
 node scripts/test_upgrade.mjs
 node scripts/test_runbooks.mjs
+node scripts/test_curator.mjs
 ```
 
 Each script's first line says what it runs and where. A `PASS` line follows for each step or behavior checked, under headings when a script has several parts; a failure stops with an assertion error and exits nonzero. The local-network tests use temporary package copies and keys, never the user's wallet or a public network.
@@ -23,3 +24,6 @@ Each script's first line says what it runs and where. A `PASS` line follows for 
 | [test_pas_vault.mjs](test_pas_vault.mjs)             | A PAS vault's flows: the transfer template, deposit, transfer, redemption, withdrawal, clawback and seizure.                                                                                                                                                                                                                                               | A temporary local network                                  |
 | [test_upgrade.mjs](test_upgrade.mjs)                 | That the working tree can upgrade from each network's latest release, the tag `release/<network>/v<N>` that the publish and upgrade runbooks create: a Coin vault and a PAS vault made through the release keep working, and retirement stops the release when the working tree raised the marker. Each version that `Published.toml` records has its tag. | A temporary local network, and the repository's tags       |
 | [test_runbooks.mjs](test_runbooks.mjs)               | The [runbooks](../docs/runbooks/README.md)' blocks run as written, and that the events add up to the vault's ledger.                                                                                                                                                                                                                                       | A temporary local network                                  |
+| [test_curator.mjs](test_curator.mjs)                 | The [curator flow](curator/README.md) as a partner runs it: keys and funding, publish, roles, a Coin vault and both activity sequences, the mainnet guards, a reset, then a new publish and a PAS vault.                                                                                                                                                   | A temporary local network                                  |
+
+[curator/](curator/README.md) holds the curator flow itself: scripts a partner runs on their own wallets, on localnet, testnet or mainnet.

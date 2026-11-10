@@ -13,3 +13,7 @@ sui-prover.log.*
 /result.json
 # A share package that create-vault's step 1 was making when it stopped.
 /packages/*.new/
+# The curator flow's own settings and each run's records (scripts/curator/README.md).
+/scripts/curator/curator.env
+/scripts/curator/curator.env.tmp
+/scripts/curator/runs/

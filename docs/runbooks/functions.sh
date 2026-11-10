@@ -238,7 +238,9 @@ sign_tx() {
   printf '%s\n' "${signature}"
 }
 load_ids() {
-  local core="deployments/${NETWORK}/core" vault
+  # DEPLOYMENTS moves the records elsewhere, as scripts/curator does for each run.
+  local root="${DEPLOYMENTS:-deployments/${NETWORK}}" core vault
+  core="${root}/core"
   if [ -z "${NETWORK}" ]; then
     echo "load_ids: set NETWORK first" >&2
     return 1
@@ -254,7 +256,7 @@ load_ids() {
     printf 'CORE=%s\nORIGINAL=%s\nREGISTRY=%s\nUPGRADE_CAP=%s\n' "${CORE}" "${ORIGINAL}" "${REGISTRY}" "${UPGRADE_CAP}"
   fi
   [ -n "$1" ] || return 0
-  vault="deployments/${NETWORK}/vaults/$1"
+  vault="${root}/vaults/$1"
   if [ ! -d "${vault}" ]; then
     echo "load_ids: no records for $1 on ${NETWORK} yet"
   fi

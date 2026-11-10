@@ -212,7 +212,8 @@ async function waitForNode(url, node, clientBase) {
         }),
         signal: AbortSignal.timeout(2_000),
       });
-      if (response.ok && "result" in (await response.json())) {
+      // From Sui 1.82 a local node answers JSON-RPC with 404 and serves the CLI over gRPC only.
+      if (response.status === 404 || (response.ok && "result" in (await response.json()))) {
         // The CLI's gRPC index can lag JSON-RPC during startup.
         const ready = await runCommand([...clientBase, "gas"], 2_000);
         if (ready.status === 0) return;
