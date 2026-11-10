@@ -37,6 +37,10 @@ _on_network() {
       echo "$1: the active environment is chain ${chain}, not ${NETWORK}" >&2
       return 1
       ;;
+    *:35834a8a | *:4c78adac)
+      echo "$1: NETWORK is \"${NETWORK}\", but the active environment is the mainnet or testnet chain" >&2
+      return 1
+      ;;
     *)
       if [ "$(sui client active-env)" != "${NETWORK}" ]; then
         echo "$1: NETWORK is \"${NETWORK}\", not the active environment" >&2

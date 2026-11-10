@@ -4,6 +4,8 @@
 # Written for bash 3.2, the macOS default.
 
 CURATOR_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# A relative CURATOR_CONFIG names a file from where the runner is, before the move to the root.
+case "${CURATOR_CONFIG-}" in "" | /*) ;; *) CURATOR_CONFIG="${PWD}/${CURATOR_CONFIG}" ;; esac
 cd "${CURATOR_ROOT}" || exit 1
 CURATOR=scripts/curator
 source docs/runbooks/functions.sh
@@ -47,6 +49,8 @@ esac
 # curator.env may set ASSET; load_ids keeps it, as create-vault needs it before the vault exists.
 CONFIG_ASSET="${ASSET-}"
 SUI_TYPE=0x2::sui::SUI
+# Spelled out: in a UTF-8 locale, bash 3.2 lets the range [A-Z] match lowercase letters too.
+UPPER=ABCDEFGHIJKLMNOPQRSTUVWXYZ
 
 RUN_ROOT="${CURATOR}/runs/${NETWORK}"
 RUN="${RUN_ROOT}/current"
@@ -172,14 +176,25 @@ payment() {
 }
 
 # The vault this run made, with its IDs, roles and kind. SYMBOL comes from 03_create_vault.sh.
+# Returns 1 with a message rather than exiting, so that status.sh and reset.sh can go on without it.
 use_vault() {
-  local symbol="${1:-$(cat "${RUN}/symbol" 2> /dev/null)}"
-  [ -n "${symbol}" ] || die "no vault in this run yet: run 03_create_vault.sh"
-  SYMBOL="${symbol}"
-  load_ids "${SYMBOL}" > /dev/null || die "cannot read the records of ${SYMBOL}"
-  [ -n "${VAULT-}" ] || die "${SYMBOL} has no vault yet: finish 03_create_vault.sh"
-  KIND=$(cat "${DEPLOYMENTS}/vaults/${SYMBOL}/kind")
-  if [ "${KIND}" = pas ]; then pas_ids; fi
+  local symbol="${1:-$(cat "${RUN}/symbol" 2> /dev/null)}" problem=""
+  if [ -z "${symbol}" ]; then
+    problem="no vault in this run yet: run 03_create_vault.sh"
+  else
+    SYMBOL="${symbol}"
+    if ! load_ids "${SYMBOL}" > /dev/null; then
+      problem="cannot read the records of ${SYMBOL}"
+    elif [ -z "${VAULT-}" ]; then
+      problem="${SYMBOL} has no vault yet: finish 03_create_vault.sh"
+    else
+      KIND=$(cat "${DEPLOYMENTS}/vaults/${SYMBOL}/kind")
+      if [ "${KIND}" = pas ] && ! pas_ids; then problem="cannot read the PAS package or the vault's Policy"; fi
+    fi
+  fi
+  [ -z "${problem}" ] && return 0
+  echo "$(basename "$0"): ${problem}" >&2
+  return 1
 }
 vt() { printf '<%s,%s>' "${ASSET}" "${SHARE}"; }
 mode() {
@@ -195,8 +210,7 @@ pas_ids() {
   local cap
   cap=$(sui client object "${PAS_NAMESPACE}" --json | jq -er '.content.upgrade_cap_id') \
     && PAS=$(sui client object "${cap}" --json | jq -er '.content.package') \
-    && POLICY=$(emitted ::events::PasVaultCreated policy_id "${DEPLOYMENTS}/vaults/${SYMBOL}/create-vault.json") \
-    || die "cannot read the PAS package or the vault's Policy"
+    && POLICY=$(emitted ::events::PasVaultCreated policy_id "${DEPLOYMENTS}/vaults/${SYMBOL}/create-vault.json")
 }
 
 # auth_args ROLE NAME: the PTB commands that take the vault's Auth for ROLE (Owner, Operator,
@@ -209,6 +223,12 @@ auth_args() {
 # curator.env for one made elsewhere.
 account_of() {
   local record="${RUN}/accounts/$1.json" preset
+  # Accounts are recorded by curator.env name; the check also keeps eval to a variable name.
+  case "$1" in "" | [!${UPPER}]* | *[!${UPPER}0123456789_]*)
+    echo "account_of: \"$1\" is not a curator.env name, such as USER_A" >&2
+    return 1
+    ;;
+  esac
   eval "preset=\${ACCOUNT_$1-}"
   if [ -n "${preset}" ]; then
     echo "${preset}"
@@ -310,6 +330,7 @@ expect_abort() {
 }
 
 # Global flags of the activity scripts. Sets WHO, CONFIRM_EACH, LIST and leaves the rest in ARGV.
+# WHO is checked by 04_user.sh, the one script that signs as it.
 parse_flags() {
   WHO=USER_A
   ARGV=()
@@ -333,5 +354,4 @@ parse_flags() {
         ;;
     esac
   done
-  _address parse_flags "${WHO}" > /dev/null || die "--as ${WHO}: set it in ${CURATOR_CONFIG}"
 }

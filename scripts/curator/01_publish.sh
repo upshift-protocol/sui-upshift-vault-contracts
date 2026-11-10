@@ -15,8 +15,15 @@ if ! succeeded "${RECORD}"; then
     fi
     die "${CORE_PACKAGE}/Published.toml already records a ${NETWORK} publication; run reset.sh to start a new run"
   fi
+  # The publication is recorded under the network's environment in Move.toml.
+  if [ "${NETWORK}" = localnet ] && ! grep -q '^localnet *=' "${CORE_PACKAGE}/Move.toml"; then
+    die "localnet needs [environments] localnet = \"<sui client chain-identifier>\" in ${CORE_PACKAGE}/Move.toml; see ${CURATOR}/README.md"
+  fi
   if [ "${NETWORK}" = mainnet ]; then
-    [ -z "$(git status --porcelain --untracked-files=no)" ] || die "commit or stash your changes first: mainnet publishes exactly a commit"
+    # An untracked source in the package would be built in too; Published.toml is written by the publish.
+    [ -z "$(git status --porcelain --untracked-files=no)" ] \
+      && [ -z "$(git status --porcelain --untracked-files=all -- "${CORE_PACKAGE}" ":(exclude)${CORE_PACKAGE}/Published.toml")" ] \
+      || die "commit, stash or remove your changes first (untracked files in ${CORE_PACKAGE} too): mainnet publishes exactly a commit"
     note "publishing commit $(git rev-parse HEAD) to mainnet, signed by ADMIN $(_address publish ADMIN)"
     typed "publish mainnet"
   fi

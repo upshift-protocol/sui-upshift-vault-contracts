@@ -51,13 +51,18 @@ async function repositoryCopy(destination, chainId, pasCopies) {
   await usePasCopies(join(destination, "packages/upshift_vault/Move.toml"), pasCopies);
 }
 
+// The runner's own CURATOR_* settings (a config, the mainnet opt-in) must not reach the test.
+const baseEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("CURATOR_")),
+);
+
 // A curator script, run from the copy's root as the partner runs it.
 function curator(repo, env) {
   return (script, ...args) =>
     new Promise((resolve) => {
       const child = spawn("bash", [join(repo, "scripts/curator", script), ...args], {
         cwd: repo,
-        env: { ...process.env, CURATOR_YES: "1", ...env },
+        env: { ...baseEnv, CURATOR_YES: "1", ...env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -234,7 +239,7 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   await ok("03_create_vault.sh", "--kind", "coin", "--mode", "queued", "--timelock-ms", "5000");
   pass("03: a queued Coin vault from the defaults and one override");
   await ok("04_user.sh", "all");
-  await ok("05_admin.sh", "all");
+  assert.match(await ok("05_admin.sh", "all"), /a deposit while paused: refused, as expected/);
   // Rerunning a finished sequence sends nothing.
   assert.doesNotMatch(await ok("04_user.sh", "all"), /^== /m);
   await allSucceeded();
@@ -296,8 +301,11 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   assert.notEqual(secondPackage, firstPackage);
   await ok("02_grant_roles.sh", "--vault-creator", "CREATOR");
   await ok("03_create_vault.sh", "--kind", "pas", "--symbol", "CURPAS", "--timelock-ms", "5000");
-  await ok("04_user.sh", "all");
-  await ok("05_admin.sh", "all");
+  assert.match(
+    await ok("04_user.sh", "all"),
+    /a transfer to an unlisted address \(OWNER\): refused, as expected/,
+  );
+  assert.match(await ok("05_admin.sh", "all"), /a deposit while paused: refused, as expected/);
   await allSucceeded();
   const pasEvents = await events();
   for (const name of [

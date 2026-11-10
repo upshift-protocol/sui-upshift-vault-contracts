@@ -8,7 +8,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_ids > /dev/null
 [ -n "${REGISTRY-}" ] || die "no core package in this run yet: run 01_publish.sh"
 SYMBOL=$(cat "${RUN}/symbol" 2> /dev/null || true)
-if [ -n "${SYMBOL}" ]; then use_vault "${SYMBOL}" 2> /dev/null || SYMBOL=""; fi
+# A vault that 03_create_vault.sh has not finished is left out, with use_vault's reason.
+if [ -n "${SYMBOL}" ]; then use_vault "${SYMBOL}" || SYMBOL=""; fi
 
 ids() {
   echo "Core package (original)|${ORIGINAL}"
@@ -58,7 +59,7 @@ if [ -n "${SYMBOL}" ]; then
   echo "## ${SYMBOL} (${KIND}, $(mode))"
   settings "${VAULT}" | jq -c 'del(.type)'
   roles "${VAULT}" | jq -c '{owner, pending_owner, roles}'
-  sui client object "${VAULT}" --json | jq -c '.content | {idle: .idle, deployed_aum, total_supply: .treasury_cap.total_supply.value?, pending_requests}' 2> /dev/null || true
+  sui client object "${VAULT}" --json | jq -c '.content | {idle: .idle, deployed_aum, total_collectable_fees, pending_requests}' 2> /dev/null || true
 fi
 echo
 echo "## Balances (base units)"

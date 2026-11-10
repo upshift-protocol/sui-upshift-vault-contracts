@@ -11,18 +11,23 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
   exit 0
 }
 load_ids > /dev/null || true
-SYMBOL=$(cat "${RUN}/symbol" 2> /dev/null || true)
 
 if [ "${NETWORK}" = mainnet ]; then
-  # A vault that still holds assets or requests would be left with no records to act on it.
-  if [ -n "${SYMBOL}" ] && use_vault "${SYMBOL}" 2> /dev/null; then
-    held=$(sui client object "${VAULT}" --json | jq -r '.content | "\(.idle | if type == "object" then .value else . end) \(.deployed_aum) \(.pending_requests)"')
-    read -r idle deployed pending <<< "${held}"
-    if [ "${idle:-0}" != 0 ] || [ "${deployed:-0}" != 0 ] || [ "${pending:-0}" != 0 ]; then
-      die "${SYMBOL} still holds assets or requests (idle ${idle}, deployed ${deployed}, pending ${pending}): empty it first"
+  # A vault that still holds assets, fees or requests would be left with no records to act on it.
+  # Every vault of the run is checked; one that cannot be read stops the reset.
+  for records in "${DEPLOYMENTS}"/vaults/*/; do
+    [ -d "${records}" ] || continue
+    symbol=$(basename "${records}")
+    load_ids "${symbol}" > /dev/null || die "cannot read the records of ${symbol}"
+    [ -n "${VAULT-}" ] || continue
+    held=$(sui client object "${VAULT}" --json | jq -er '.content | "\(.idle | if type == "object" then .value else . end) \(.deployed_aum) \(.total_collectable_fees) \(.pending_requests)"') \
+      || die "cannot read ${symbol}'s vault ${VAULT}"
+    read -r idle deployed fees pending <<< "${held}"
+    if [ "${idle}" != 0 ] || [ "${deployed}" != 0 ] || [ "${fees}" != 0 ] || [ "${pending}" != 0 ]; then
+      die "${symbol} still holds assets, fees or requests (idle ${idle}, deployed ${deployed}, fees ${fees}, pending ${pending}): empty it first"
     fi
-  fi
-  typed "reset mainnet ${REGISTRY:2:8}"
+  done
+  typed "reset mainnet${REGISTRY:+ ${REGISTRY:2:8}}"
 else
   confirm "Archive the ${NETWORK} run${REGISTRY:+ with Registry ${REGISTRY}} and start over?" || die "stopped"
 fi

@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --help | -h) HELP=1 && shift ;;
     --allow)
+      case "${2-}" in ?*:?*) ;; *) die "--allow takes ADDR:BPS, such as USER_A:10000" ;; esac
       ALLOW+=("$2")
       shift 2
       ;;
@@ -68,7 +69,9 @@ fi
 
 case "${VAULT_KIND}" in coin | pas) ;; *) die "--kind is coin or pas" ;; esac
 case "${VAULT_MODE}" in queued | instant) ;; *) die "--mode is queued or instant" ;; esac
-case "${VAULT_SYMBOL}" in [A-Z]*[!A-Z0-9]* | [!A-Z]* | "") die "--symbol takes capital letters and digits, starting with a letter" ;; esac
+case "${VAULT_SYMBOL}" in "" | [!${UPPER}]* | *[!${UPPER}0123456789]*) die "--symbol takes capital letters and digits, starting with a letter" ;; esac
+# They become Move byte-string literals in the share package.
+case "${VAULT_NAME}${VAULT_DESCRIPTION}" in *'"'* | *'\'*) die "--name and --description cannot hold \" or \\" ;; esac
 [ "${VAULT_KIND}" != pas ] || [ -n "${PAS_NAMESPACE-}" ] || die "a PAS vault needs PAS_NAMESPACE and PAS_TEMPLATES in ${CURATOR_CONFIG}"
 for name in ADMIN CREATOR OWNER OPERATOR PAUSER SUBACCOUNT FEE_RECIPIENT; do
   _address 03_create_vault "${name}" > /dev/null || die "set ${name} in ${CURATOR_CONFIG}"
@@ -85,17 +88,26 @@ RECORDS="${DEPLOYMENTS}/vaults/${SYMBOL}"
 SHARE_DIR="${RUN}/share/${MODULE}"
 ASSET="${CONFIG_ASSET}"
 
+# Once the share package is published, the vault's parameters are fixed: a rerun resumes with the
+# same ones, and a different flag is refused rather than silently ignored.
+if succeeded "${RECORDS}/publish-share.json"; then
+  [ "$(show_params)" = "$(cat "${RECORDS}/params" 2> /dev/null)" ] \
+    || die "${SYMBOL} was started with other parameters (${RECORDS}/params); rerun with those, or use another --symbol"
+fi
 if ! succeeded "${RECORDS}/configure.json"; then
   echo "${VAULT_KIND} vault ${SYMBOL} on ${NETWORK}, asset ${ASSET}:"
   show_params
   confirm "Create it?" || die "stopped"
 fi
 mkdir -p "${RECORDS}"
-echo "${VAULT_KIND}" > "${RECORDS}/kind"
 echo "${SYMBOL}" > "${RUN}/symbol"
 
-# 1. The share package, from the template with the vault's names and the asset's decimals.
-if [ ! -e "${SHARE_DIR}" ]; then
+# 1. The share package, from the template with the vault's names and the asset's decimals. Made
+# again until it is published, so that changed parameters reach it.
+if ! succeeded "${RECORDS}/publish-share.json"; then
+  show_params > "${RECORDS}/params"
+  echo "${VAULT_KIND}" > "${RECORDS}/kind"
+  rm -rf "${SHARE_DIR}"
   DECIMALS=$(asset_decimals "${ASSET_CURRENCY}" "${ASSET}") || die "ASSET_CURRENCY is not the Currency of ${ASSET}"
   rm -rf "${SHARE_DIR}.new"
   mkdir -p "${SHARE_DIR}.new/sources"
@@ -153,7 +165,7 @@ step CREATOR "${RECORDS}/create-vault.json" ptb \
   --assign creator_auth \
   "${create[@]}" "@${TREASURY_CAP}" "@${METADATA_CAP}" "@${ASSET_CURRENCY}" "@${SHARE_CURRENCY}" \
     creator_auth params @0x6
-use_vault "${SYMBOL}"
+use_vault "${SYMBOL}" || exit 1
 
 # 5. OWNER's set-up. A PAS vault blocks every user flow until it lists addresses.
 ARGS=()

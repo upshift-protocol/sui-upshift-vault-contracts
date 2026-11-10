@@ -16,6 +16,7 @@ Every transaction goes through the [runbooks](../../docs/runbooks/README.md)' sh
 - The Sui CLI (the version in [`Published.toml`](../../packages/upshift_vault/) once published, 1.82 or newer), `jq`, `bash` and `perl`.
 - The CLI's active environment matches `NETWORK`: `sui client switch --env testnet`. The scripts check the chain.
 - Run from anywhere in the repository; each script moves to the repository root itself.
+- Localnet is mainly for [`scripts/test_curator.mjs`](../test_curator.mjs), which sets it up. By hand, it needs what that test does: `[environments] localnet = "<sui client chain-identifier>"` in the `Move.toml` of `packages/upshift_vault` and `packages/upshift_share_template`, PAS published on the local network with the core package's PAS dependencies pointing at it, and `ASSET`, `ASSET_CURRENCY`, `PAS_NAMESPACE` and `PAS_TEMPLATES` in `curator.env`. `01_publish.sh` stops early when the localnet environment is missing.
 
 ## Quickstart: automatic
 
@@ -77,6 +78,8 @@ What `all` does:
 
 Run `04_user.sh all` before `05_admin.sh all`: the admin sequence acts on the requests and PAS accounts that the user sequence leaves.
 
+`all` is for one vault per run. Its records have fixed names under `user/` and `admin/`, so after a second `03_create_vault.sh --symbol …` in the same run, `all` would skip every step as done. For another vault, run `reset.sh` first, or use single operations.
+
 ## Environment variables
 
 Set in `scripts/curator/curator.env`, copied from [`curator.example.env`](curator.example.env). It is gitignored.
@@ -99,7 +102,7 @@ Set in `scripts/curator/curator.env`, copied from [`curator.example.env`](curato
 | `ACCOUNT_<NAME>`                 | optional, PAS         | empty                                                    | A PAS Account made outside this run, e.g. `ACCOUNT_USER_A=0x...`     |
 | `VAULT_<PARAM>`                  | optional, 03          | see [Vault parameters](#vault-parameters)                | `VAULT_KIND=pas`, `VAULT_TIMELOCK_MS=120000`                         |
 
-Set in the shell, not in the file:
+Usually set in the shell, for one command. The scripts also read them from `curator.env`, so never leave `CURATOR_MAINNET=1` in a config file, where it would apply to every command:
 
 | Variable          | Effect                                                                                    |
 | ----------------- | ----------------------------------------------------------------------------------------- |
@@ -210,3 +213,4 @@ When the CLI keystore has no key for a signer, such as a Ledger, a multisig or a
 | `payment: … holds less than …`                   | Fund the address; `00_accounts.sh check` shows balances                                                                            |
 | A script stopped halfway                         | Rerun it: steps that succeeded are skipped                                                                                         |
 | `no vault in this run yet`                       | Run `03_create_vault.sh` (after a reset, from `01`)                                                                                |
+| `… was started with other parameters`            | `03_create_vault.sh` resumes a vault with the parameters in its `params` record. Rerun with those, or pick another `--symbol`     |

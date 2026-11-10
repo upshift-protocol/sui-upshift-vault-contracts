@@ -66,10 +66,13 @@ op_deploy() { need "deploy <amount>" "$1" && operator_call operator_withdraw "@$
 # SUBACCOUNT sends the capital to OPERATOR, which returns it to the vault.
 op_return() {
   need "return <amount>" "$1"
-  ARGS=()
-  payment SUBACCOUNT "${ASSET}" "$1" capital || exit 1
-  ARGS+=(--move-call 0x2::coin::send_funds "<${ASSET}>" "${PAYMENT}" "@${OPERATOR}")
-  step SUBACCOUNT "$(sub_record to-operator)" ptb "${ARGS[@]}"
+  # A rerun after the second transaction failed: SUBACCOUNT has sent the capital already.
+  if ! succeeded "$(sub_record to-operator)"; then
+    ARGS=()
+    payment SUBACCOUNT "${ASSET}" "$1" capital || exit 1
+    ARGS+=(--move-call 0x2::coin::send_funds "<${ASSET}>" "${PAYMENT}" "@${OPERATOR}")
+    step SUBACCOUNT "$(sub_record to-operator)" ptb "${ARGS[@]}"
+  fi
   ARGS=()
   payment OPERATOR "${ASSET}" "$1" capital || exit 1
   auth_args Operator operator_auth
@@ -245,7 +248,7 @@ if [ -n "${LIST-}" ] || [ ${#ARGV[@]} -eq 0 ]; then
   list
   exit 0
 fi
-use_vault
+use_vault || exit 1
 if [ "${ARGV[0]}" = all ]; then
   op_all
 else
