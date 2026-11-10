@@ -7,11 +7,14 @@
 ///
 /// Recipient lists may be empty only at creation, and the performance list only while the
 /// performance rate is zero: a fee with no one to pay would move the watermark for nothing.
-/// A replacement list must be nonempty and total 1,000,000; each Collector is valid by
-/// construction.
+/// A replacement list must be nonempty and total 1,000,000. Every rule is checked again where
+/// the vault takes the inputs, after the version check: the constructors here are not gated.
 module upshift_vault::fees;
 
 use upshift_vault::share_math;
+
+use fun assert_valid_collector as Collector.assert_valid;
+use fun assert_valid_params as FeeParams.assert_valid;
 
 const BPS_DENOMINATOR: u64 = 10_000;
 const RATE_DENOMINATOR: u64 = 1_000_000;
@@ -91,9 +94,9 @@ public struct FeeState has store {
 /// Construct a recipient with a split percentage in millionths.
 /// Aborts for a zero address or a percentage outside 1 to 1,000,000.
 public fun collector(addr: address, pct: u64): Collector {
-    assert!(addr != @0x0, EZeroAddress);
-    assert!(pct >= 1 && pct <= RATE_DENOMINATOR, EInvalidPercentage);
-    Collector { addr, pct }
+    let collector = Collector { addr, pct };
+    collector.assert_valid();
+    collector
 }
 
 /// Construct initial rates, watermark timing and fee recipient lists.
@@ -108,25 +111,23 @@ public fun new_params(
     fee_collectors: vector<Collector>,
     performance_fee_recipients: vector<Collector>,
 ): FeeParams {
-    assert_management_fee_bps(management_fee_bps);
-    assert_performance_fee_rate(performance_fee_rate);
-    assert_instant_redemption_fee_bps(instant_redemption_fee_bps);
-    assert!(watermark_window_ms <= MAX_WATERMARK_WINDOW_MS, EWatermarkWindowTooLong);
-    if (!fee_collectors.is_empty()) validate_collectors(&fee_collectors);
-    if (!performance_fee_recipients.is_empty()) validate_collectors(&performance_fee_recipients);
-    assert_performance_fee_payable(performance_fee_rate, &performance_fee_recipients);
-    FeeParams {
+    let params = FeeParams {
         management_fee_bps,
         performance_fee_rate,
         instant_redemption_fee_bps,
         watermark_window_ms,
         fee_collectors,
         performance_fee_recipients,
-    }
+    };
+    params.assert_valid();
+    params
 }
 
 /// Initialize accrual timing and the gross high watermark from creation inputs.
+/// Checks the inputs again: new_params is not version-gated, so an earlier version of it
+/// could have built them.
 public(package) fun new_state(params: FeeParams, initial_price: u128, now_ms: u64): FeeState {
+    params.assert_valid();
     let FeeParams {
         management_fee_bps,
         performance_fee_rate,
@@ -149,12 +150,15 @@ public(package) fun new_state(params: FeeParams, initial_price: u128, now_ms: u6
     }
 }
 
-/// Validate a replacement recipient list: nonempty, with percentages totalling 1,000,000.
-/// Addresses and individual percentages are checked when each Collector is constructed.
+/// Validate a recipient list: nonempty, with percentages totalling 1,000,000.
+/// Each recipient is checked again, as collector does: collector is not version-gated.
 public(package) fun validate_collectors(collectors: &vector<Collector>) {
     assert!(!collectors.is_empty(), ENoCollectors);
     let mut total = 0u64;
-    collectors.do_ref!(|collector| total = total + collector.pct);
+    collectors.do_ref!(|collector| {
+        collector.assert_valid();
+        total = total + collector.pct;
+    });
     assert!(total == RATE_DENOMINATOR, EInvalidPercentageTotal);
 }
 
@@ -378,6 +382,22 @@ public fun performance_fee_recipients(state: &FeeState): &vector<Collector> {
 }
 
 // === Private helpers ===
+
+fun assert_valid_collector(collector: &Collector) {
+    assert!(collector.addr != @0x0, EZeroAddress);
+    assert!(collector.pct >= 1 && collector.pct <= RATE_DENOMINATOR, EInvalidPercentage);
+}
+
+fun assert_valid_params(params: &FeeParams) {
+    assert_management_fee_bps(params.management_fee_bps);
+    assert_performance_fee_rate(params.performance_fee_rate);
+    assert_instant_redemption_fee_bps(params.instant_redemption_fee_bps);
+    assert!(params.watermark_window_ms <= MAX_WATERMARK_WINDOW_MS, EWatermarkWindowTooLong);
+    let (collectors, recipients) = (&params.fee_collectors, &params.performance_fee_recipients);
+    if (!collectors.is_empty()) validate_collectors(collectors);
+    if (!recipients.is_empty()) validate_collectors(recipients);
+    assert_performance_fee_payable(params.performance_fee_rate, recipients);
+}
 
 /// A performance fee above 100% would pay out more than the gain.
 fun assert_performance_fee_rate(rate: u64) {

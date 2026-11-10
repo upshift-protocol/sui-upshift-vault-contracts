@@ -21,7 +21,7 @@ use std::integer::Integer;
 use sui::{balance::Balance, clock::Clock, coin::Coin};
 use upshift_vault::{
     auth::Auth,
-    fees::{Self, Collector, FeeState},
+    fees::{Self, Collector, FeeParams, FeeState},
     registry::Registry,
     roles::OperatorRole,
     share_math,
@@ -108,28 +108,10 @@ fun validate_collectors_spec(collectors: &vector<Collector>) {
     ensures(!collectors.is_empty() && shares_total(collectors) == RATE_DENOMINATOR.to_int());
 }
 
-/// A state built from validated parameters is valid.
-/// FeeParams has no accessors, so the bounds are proven for new_params followed by new_state;
-/// new_params is the only way to obtain a FeeParams.
+/// A state built from any parameters is valid, also from parameters that an earlier version
+/// of new_params built: new_state checks them again.
 #[mode(spec), ext(spec(prove, ignore_abort))]
-fun new_state_spec(
-    management_fee_bps: u64,
-    performance_fee_rate: u64,
-    instant_redemption_fee_bps: u64,
-    watermark_window_ms: u64,
-    fee_collectors: vector<Collector>,
-    performance_fee_recipients: vector<Collector>,
-    initial_price: u128,
-    now_ms: u64,
-): FeeState {
-    let params = fees::new_params(
-        management_fee_bps,
-        performance_fee_rate,
-        instant_redemption_fee_bps,
-        watermark_window_ms,
-        fee_collectors,
-        performance_fee_recipients,
-    );
+fun new_state_spec(params: FeeParams, initial_price: u128, now_ms: u64): FeeState {
     let state = params.new_state(initial_price, now_ms);
     ensures(is_valid_fee_state(&state));
     state

@@ -267,6 +267,7 @@ The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 - Anyone may call `retire_older_versions`. It raises the minimum to the marker of the package called and never lowers it.
 - Earlier code runs until that call, so switch front ends to the new package ID at upgrade time.
 - The newest version cannot be stopped on its own. Fix it with another upgrade; pause is the control for user operations.
+- `fees::collector`, `fees::new_params` and `vault_params::new` take no Registry, so retirement does not stop their earlier versions. The vault checks their values again after its version check: put a new rule there, not only in the constructor.
 
 ## Modules
 
