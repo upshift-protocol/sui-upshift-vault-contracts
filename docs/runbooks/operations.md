@@ -114,6 +114,7 @@ run_and_record result.json sui client ptb \
 
 - A request can be finalized from the end of its cooldown until its window ends. A request that names a finalizer can be finalized only by its owner or that finalizer for one day from then.
 - It fails while the vault is paused, and while idle capital is short of the payout: return capital first.
+- The gas payer receives the request's storage rebate, so other addresses may finalize a request first. A transaction that finalizes several requests fails as a whole when one of them fails, so read the requests just before signing and keep such batches small.
 - Check `WithdrawalFinalized`.
 
 ## Charge and collect fees (any address)

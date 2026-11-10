@@ -106,7 +106,7 @@ Creation aborts for shares already minted, a regulated share currency and more t
 
 - In a Coin vault a request belongs to the sender of the transaction, who shares it in the same PTB with `withdrawal::share`. A `request_id` can be used once per owner. The payout must be an account address.
 - A request pays at the share price of the moment it is finalized. Above `max_withdrawal_amount` or idle capital, finalization aborts and the request stays pending. `vault::finalize_withdrawal_checked` adds a minimum payout.
-- The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible.
+- The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible. The request's storage rebate goes to the gas payer of the finalization: it is the reward for finalizing.
 - The Owner or an Operator expedites a request with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`.
 - `vault::pause` (Owner or Pauser) blocks deposits, redemption, new requests and finalization, not cancellation. Paused time counts toward expiry and the finalizer's day.
 
