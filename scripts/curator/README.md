@@ -20,12 +20,26 @@ Every transaction goes through the [runbooks](../../docs/runbooks/README.md)' sh
 
 ## Quickstart: automatic
 
-Testnet, with new keys for every role:
+Testnet, with new keys for every role. Copy the config:
 
 ```sh
-cp scripts/curator/curator.example.env scripts/curator/curator.env   # NETWORK=testnet is preset
+cp scripts/curator/curator.example.env scripts/curator/curator.env
+```
+
+The minimum `curator.env` sets two values and leaves every role empty, for `00_accounts.sh keys` to fill:
+
+```sh
+NETWORK=testnet
+FUNDER=0x...   # an address in your CLI keystore with about 3.5 testnet SUI and 5 testnet USDC
+```
+
+USDC, PAS and the vault parameters default to testnet's. Then:
+
+```sh
+sui client switch --env testnet         # the CLI's active environment must match NETWORK
 scripts/curator/00_accounts.sh keys     # a new keystore key for each empty role
-scripts/curator/00_accounts.sh check    # what each address needs; fund them from the faucets
+scripts/curator/00_accounts.sh fund     # FUNDER sends each role its SUI, and the users their USDC
+scripts/curator/00_accounts.sh check    # each address's balance, and anything still missing
 scripts/curator/01_publish.sh
 scripts/curator/02_grant_roles.sh --vault-creator CREATOR
 scripts/curator/03_create_vault.sh      # Coin vault, queued withdrawals, default parameters
@@ -34,7 +48,7 @@ scripts/curator/05_admin.sh all
 scripts/curator/status.sh
 ```
 
-`00_accounts.sh check` names what's missing. Testnet SUI comes from <https://faucet.sui.io> and testnet USDC from <https://faucet.circle.com>. Alternatively, set `FUNDER` to a funded address in the keystore and run `00_accounts.sh fund`.
+To fund FUNDER, get testnet SUI from <https://faucet.sui.io> and testnet USDC from <https://faucet.circle.com>. Without a FUNDER, skip `fund` and fund each address `check` names from the faucets instead.
 
 For a PAS vault, use `03_create_vault.sh --kind pas` instead. Everything else is the same.
 
@@ -213,4 +227,4 @@ When the CLI keystore has no key for a signer, such as a Ledger, a multisig or a
 | `payment: … holds less than …`                   | Fund the address; `00_accounts.sh check` shows balances                                                                            |
 | A script stopped halfway                         | Rerun it: steps that succeeded are skipped                                                                                         |
 | `no vault in this run yet`                       | Run `03_create_vault.sh` (after a reset, from `01`)                                                                                |
-| `… was started with other parameters`            | `03_create_vault.sh` resumes a vault with the parameters in its `params` record. Rerun with those, or pick another `--symbol`     |
+| `… was started with other parameters`            | `03_create_vault.sh` resumes a vault with the parameters in its `params` record. Rerun with those, or pick another `--symbol`      |
