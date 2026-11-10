@@ -135,4 +135,4 @@ run_and_record result.json sui client ptb \
   --move-call "${CORE}::vault::charge_performance_fees<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6 --json
 ```
 
-It pays the fee on the gain above the high watermark, from idle capital, to the performance-fee recipients. It fails before the watermark window has passed and without such a gain. Check `PerformanceFeeCharged`.
+It first charges the management fee due, then pays the fee on the gain above the high watermark, from idle capital, to the performance-fee recipients. It fails before the watermark window has passed and without such a gain. Check `PerformanceFeeCharged`, and `ManagementFeeCharged` when a management fee was due.

@@ -1017,7 +1017,13 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     values: { DEPLOYED_AUM: String(DEPLOYED + 2n * GAIN) },
   });
   await step(operating("Charge the performance fee (any address)"));
-  assert(BigInt(emitted(await result(), core, "PerformanceFeeCharged")[0].fee) > 0n);
+  const performance = await result();
+  assert(BigInt(emitted(performance, core, "PerformanceFeeCharged")[0].fee) > 0n);
+  // The management fee due is charged first, into the pool collected below.
+  const chargedFirst = emitted(performance, core, "ManagementFeeCharged").reduce(
+    (total, { fee }) => total + BigInt(fee),
+    0n,
+  );
 
   const payout = `0x${"0".repeat(61)}b0b`;
   const request = async (requestId, amount) =>
@@ -1116,7 +1122,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const [{ fee: managementFee }] = emitted(fees, core, "ManagementFeeCharged");
   assert.deepEqual(
     emitted(fees, core, "FeesCollected").map(({ paid, remaining }) => [paid, remaining]),
-    [[String(BigInt(managementFee) + BigInt(redemptionFee)), "0"]],
+    [[String(chargedFirst + BigInt(managementFee) + BigInt(redemptionFee)), "0"]],
   );
   // Charged and collected again a moment later: what little accrued adds up in the ledger too.
   await step(operating("Charge and collect fees (any address)"));

@@ -40,17 +40,17 @@ flowchart TB
 - **Total assets**: idle capital + deployed AUM − collectable fees, never below zero.
 - **Share price**: total assets divided by the shares outstanding, escrowed shares included. Par while none are outstanding.
 
-| Call                      | Caller                                        | Idle capital | Deployed AUM     | Collectable fees | Share price           |
-| ------------------------- | --------------------------------------------- | ------------ | ---------------- | ---------------- | --------------------- |
-| Deposit                   | anyone                                        | + assets     |                  |                  | unchanged             |
-| Instant redemption        | holder                                        | − net payout |                  | + fee            | unchanged             |
-| Finalize                  | see [Queued withdrawals](#queued-withdrawals) | − payout     |                  |                  | unchanged             |
-| `operator_withdraw`       | Operator                                      | − amount     | + amount         |                  | unchanged             |
-| `operator_deposit`        | Operator                                      | + amount     | − amount         |                  | unchanged             |
-| `operator_update_aum`     | Operator                                      |              | = reported value |                  | moves with the report |
-| `charge_management_fee`   | anyone                                        |              |                  | + fee            | falls by the fee      |
-| `charge_performance_fees` | anyone                                        | − fee        |                  |                  | falls by the fee      |
-| `collect_fees`            | anyone                                        | − collected  |                  | − collected      | unchanged             |
+| Call                      | Caller                                        | Idle capital | Deployed AUM     | Collectable fees     | Share price           |
+| ------------------------- | --------------------------------------------- | ------------ | ---------------- | -------------------- | --------------------- |
+| Deposit                   | anyone                                        | + assets     |                  |                      | unchanged             |
+| Instant redemption        | holder                                        | − net payout |                  | + fee                | unchanged             |
+| Finalize                  | see [Queued withdrawals](#queued-withdrawals) | − payout     |                  |                      | unchanged             |
+| `operator_withdraw`       | Operator                                      | − amount     | + amount         |                      | unchanged             |
+| `operator_deposit`        | Operator                                      | + amount     | − amount         |                      | unchanged             |
+| `operator_update_aum`     | Operator                                      |              | = reported value |                      | moves with the report |
+| `charge_management_fee`   | anyone                                        |              |                  | + fee                | falls by the fee      |
+| `charge_performance_fees` | anyone                                        | − fee        |                  | + management fee due | falls by both fees    |
+| `collect_fees`            | anyone                                        | − collected  |                  | − collected          | unchanged             |
 
 - Conversions round in the vault's favor, so "unchanged" means never lower for the other holders.
 - A request and a cancellation move shares only.
@@ -139,7 +139,7 @@ sequenceDiagram
 Anyone may charge and collect, also while paused. Fees go to the recipients' address balances.
 
 - **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. Call it before a deposit. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
-- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
+- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. It charges the management fee due first, so the gain is measured after it. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
 - **Instant redemption**: rounds up and joins the collectable fees.
 - `vault::collect_fees` pays the collectable fees and aborts while too little is idle.
 - Recipient lists split a fee in millionths totalling 1,000,000. A replacement list cannot be empty or name the vault or the Registry.
