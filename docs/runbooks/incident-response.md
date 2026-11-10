@@ -32,6 +32,8 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
+Anyone can congest the Registry or a vault with transactions of their own, and a pause at the reference gas price is then deferred and finally cancelled. If `result.json` shows the pause cancelled for congestion, build it again with `--gas-price` added to `build_tx`, well above the reference price that `dry-run.txt` shows, such as 20 times it.
+
 When an Operator key is compromised, pause and revoke it in one transaction instead, so that it can do nothing in between:
 
 ```sh
