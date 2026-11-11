@@ -6,15 +6,16 @@
 // client's keystore, so `sign_tx` signs as a hot wallet would; one step is signed outside the
 // block, as a wallet's signer runs it. What a runbook leaves to holders,
 // such as deposits and requests, the test does itself, and it checks what each step did.
-//   initial-publish.md: ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a
-//     second ProtocolAdmin are granted; the release is tagged (the copy is a throwaway git
-//     repository with no remote, so the tag runs and its push is skipped); in the fallback, a
-//     deployer key hands the Registry and the UpgradeCap to ADMIN in one transaction, and a rerun or another network publishes nothing.
+//   initial-publish.md: ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR is
+//     granted, and a second ProtocolAdmin is proposed and accepts; the release is tagged (the copy
+//     is a throwaway git repository with no remote, so the tag runs and its push is skipped); in
+//     the fallback, a deployer key proposes ADMIN, ADMIN accepts, and the deployer steps down and
+//     hands over the UpgradeCap, and a rerun or another network publishes nothing.
 //   create-vault.md: an immutable share package and its currency, after another object as the
 //     asset's Currency is refused and a source with other decimals is neither built nor
-//     published; a vault created by CREATOR and set up by the Owner, read again in a new shell,
-//     and a deposit's dry run; then creation and setup in one transaction, which fails without its
-//     last call; then a PAS vault, whose list is empty until the Owner lists addresses
+//     published; a vault created by CREATOR, accepted and set up by the Owner, read again in a
+//     new shell, and a deposit's dry run; then creation and setup in one transaction, which fails
+//     without its last call; then a PAS vault, whose list is empty until the Owner lists addresses
 //     (settings.md), set_deposited and the allocation read, and the Owner's seizure from an
 //     account and from a pending request (incident-response.md).
 //   operations.md: capital out and back, gains reported and performance fees charged, a request
@@ -468,7 +469,27 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
       "RoleGranted",
     )[0].role.endsWith("::roles::VaultCreatorRole"),
   );
-  await sh.block(publishing("4. Grant a second ProtocolAdmin (`ADMIN`), if decided"));
+  const secondAdmin = "4. Add a second ProtocolAdmin (`ADMIN`, then `SECOND_ADMIN`), if decided";
+  await sh.block(publishing(secondAdmin, 0));
+  assert.deepEqual(
+    emitted(
+      await json("deployments/localnet/core/propose-protocol-admin.json"),
+      core,
+      "ProtocolAdminProposed",
+    ).map((event) => event.addr),
+    [second],
+  );
+  // Proposed only: no role, and not counted, until SECOND_ADMIN signs.
+  assert.equal((await client("object", registryId)).content.protocol_admin_count, "1");
+  await sh.block(publishing(secondAdmin, 1));
+  assert.deepEqual(
+    emitted(
+      await json("deployments/localnet/core/accept-protocol-admin.json"),
+      core,
+      "RoleGranted",
+    ).map((event) => event.addr),
+    [second],
+  );
   await sh.block(publishing("5. Check"));
   const registryRoles = await printed("roles", "REGISTRY");
   assert.equal(registryRoles.type, `${core}::registry::Registry`);
@@ -484,7 +505,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(cap.version, "1");
   await tagging(publishing("6. Tag the release"), "release/localnet/v1");
   console.log(
-    "  PASS  ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR and a second admin join; the release is tagged",
+    "  PASS  ADMIN publishes and holds ProtocolAdmin and the UpgradeCap; CREATOR joins, and a second admin once it accepts; the release is tagged",
   );
 
   // The fallback in a checkout of its own: the client's active address deploys and hands over.
@@ -499,15 +520,28 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const elsewhere = await fallback.run(`NETWORK=testnet\n${deployerPublish}`);
   assert.match(elsewhere.stderr, /the active environment is chain [0-9a-f]+, not testnet/);
   await fallback.run("NETWORK=localnet");
+  // The deployer proposes ADMIN, ADMIN accepts, then the deployer steps down.
   await fallback.block(fallbackSteps);
+  await fallback.block(publishing("Fallback: publish from a deployer key", 1));
+  await fallback.block(publishing("Fallback: publish from a deployer key", 2));
   const fallbackRecord = async (name) =>
     JSON.parse(await readFile(join(fallbackRepo, "deployments/localnet/core", name), "utf8"));
   const fallbackCore = publishedPackage(await fallbackRecord("publish.json"), "registry");
-  const handover = await fallbackRecord("handover.json");
   assert.deepEqual(
-    emitted(handover, fallbackCore, "RoleGranted").map((event) => event.addr),
+    emitted(
+      await fallbackRecord("handover-propose.json"),
+      fallbackCore,
+      "ProtocolAdminProposed",
+    ).map((event) => event.addr),
     [admin],
   );
+  assert.deepEqual(
+    emitted(await fallbackRecord("handover-accept.json"), fallbackCore, "RoleGranted").map(
+      (event) => event.addr,
+    ),
+    [admin],
+  );
+  const handover = await fallbackRecord("handover.json");
   assert.deepEqual(
     emitted(handover, fallbackCore, "RoleRevoked").map((event) => event.addr),
     [user],
@@ -537,7 +571,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   fallback.close();
   console.log(
-    "  PASS  fallback: a deployer key hands all to ADMIN; a rerun or another network publishes nothing",
+    "  PASS  fallback: a deployer key hands all to ADMIN once ADMIN accepts; a rerun or another network publishes nothing",
   );
 
   // === create-vault.md ===
@@ -679,19 +713,26 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   const vaultId = await sh.value("VAULT");
   assert(createdVault.stdout.includes(`VAULT=${vaultId}`), createdVault.stdout);
   const vaultRecord = await json(`${first.records}/create-vault.json`);
+  // CREATOR is the Owner until OWNER accepts.
   assert.deepEqual(
     emitted(vaultRecord, core, "VaultCreated").map((event) => event.owner),
+    [creator],
+  );
+  assert.deepEqual(
+    emitted(vaultRecord, core, "OwnerNominated").map((event) => event.nominee),
     [owner],
   );
   assert.deepEqual(
     emitted(vaultRecord, core, "RoleGranted").map((event) => event.addr),
     [operator],
   );
-  await sh.block(creating("5. Configure the vault (`OWNER`)"));
-  assert.equal(
-    emitted(await json(`${first.records}/configure.json`), core, "SubaccountRegistered").length,
-    1,
+  await sh.block(creating("5. Accept and configure the vault (`OWNER`)"));
+  const configured = await json(`${first.records}/configure.json`);
+  assert.deepEqual(
+    emitted(configured, core, "OwnerAccepted").map((e) => [e.previous_owner, e.new_owner]),
+    [[creator, owner]],
   );
+  assert.equal(emitted(configured, core, "SubaccountRegistered").length, 1);
   const vault = async (id = vaultId) => (await client("object", id)).content;
   await sh.block(creating("6. Check"));
   const decidedSettings = await printed("settings", "VAULT");
@@ -706,7 +747,7 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   assert.equal(vaultRoles.owner, owner);
   assert.deepEqual(vaultRoles.roles, { OperatorRole: [operator] });
   console.log(
-    "  PASS  the share package is immutable; CREATOR creates the vault and the Owner sets it up",
+    "  PASS  the share package is immutable; CREATOR creates the vault and the Owner accepts and sets it up",
   );
 
   // A new shell reads the same IDs back from the records.
@@ -774,6 +815,10 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   );
   assert.deepEqual(
     emitted(pasRecord, core, "VaultCreated").map((event) => event.owner),
+    [creator],
+  );
+  assert.deepEqual(
+    emitted(pasRecord, core, "OwnerNominated").map((event) => event.nominee),
     [owner],
   );
   const pasVault = await client("object", pasVaultId);
@@ -784,7 +829,8 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
     (await client("object", policyId)).objType,
     new RegExp(`^${pasPackage}::policy::Policy<0x0*2::balance::Balance<${pasShare.type}>>$`),
   );
-  await sh.block(creating("5. Configure the vault (`OWNER`)"));
+  await sh.block(creating("5. Accept and configure the vault (`OWNER`)"));
+  assert.equal((await client("object", pasVaultId)).content.roles.owner, owner);
   const pasTypes = `<${assetType},${pasShare.type}>`;
   const ptbAs = (who, ...args) =>
     client("ptb", ...args, "--sender", `@${who}`, "--gas-budget", GAS_BUDGET, "--json");

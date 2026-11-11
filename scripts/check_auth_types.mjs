@@ -9,7 +9,7 @@
 // case must build. A rejected case must fail with the compiler error that REJECTED gives for its
 // reason. The cases:
 //   Registry: registry::auth gives an Auth for a Registry role; the Registry's UID stays inside;
-//     grant_protocol_admin takes only the Registry's ProtocolAdmin Auth.
+//     propose_protocol_admin takes only the Registry's ProtocolAdmin Auth.
 //   Auth: another package reads its address, but cannot issue, copy or store one.
 //   Pause: pause takes a vault-scoped Auth; unpause takes only the Owner's, not a Pauser's.
 //   Vault creation: VaultParams and FeeParams can be built and returned but not stored; the share
@@ -92,17 +92,17 @@ const groups = {
       "package-only",
     ],
     [
-      "grant_protocol_admin, VaultCreator Auth",
-      `public fun grant(registry: &mut Registry, proof: &Auth<Registry, VaultCreatorRole>) {
-    registry::grant_protocol_admin(registry, proof, @0xB)
+      "propose_protocol_admin, VaultCreator Auth",
+      `public fun propose(registry: &mut Registry, proof: &Auth<Registry, VaultCreatorRole>) {
+    registry::propose_protocol_admin(registry, proof, @0xB)
 }
 `,
       "wrong role",
     ],
     [
-      "grant_protocol_admin, other scope's Auth",
-      `public fun grant(registry: &mut Registry, proof: &Auth<ScopeA, ProtocolAdminRole>) {
-    registry::grant_protocol_admin(registry, proof, @0xB)
+      "propose_protocol_admin, other scope's Auth",
+      `public fun propose(registry: &mut Registry, proof: &Auth<ScopeA, ProtocolAdminRole>) {
+    registry::propose_protocol_admin(registry, proof, @0xB)
 }
 `,
       "wrong scope",
