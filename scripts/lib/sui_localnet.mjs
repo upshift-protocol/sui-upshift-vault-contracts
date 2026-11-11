@@ -193,30 +193,17 @@ async function availablePort() {
   return port;
 }
 
-async function waitForNode(url, node, clientBase) {
+async function waitForNode(node, clientBase) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     assert(
       node.exitCode === null && node.signalCode === null,
       "Local Sui node exited before readiness",
     );
+    // The CLI's own query is the check: from Sui 1.82 a local node no longer serves JSON-RPC.
     try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "sui_getLatestCheckpointSequenceNumber",
-          params: [],
-        }),
-        signal: AbortSignal.timeout(2_000),
-      });
-      if (response.ok && "result" in (await response.json())) {
-        // The CLI's gRPC index can lag JSON-RPC during startup.
-        const ready = await runCommand([...clientBase, "gas"], 2_000);
-        if (ready.status === 0) return;
-      }
+      const ready = await runCommand([...clientBase, "gas"], 2_000);
+      if (ready.status === 0) return;
     } catch {
       // Retry while the isolated node and its indexes start up.
     }
@@ -330,7 +317,7 @@ export async function withLocalNetwork(prefix, verify) {
       node.once("spawn", resolve);
       node.once("error", rejectSpawn);
     });
-    await waitForNode(url, node, base);
+    await waitForNode(node, base);
     // Without --json, for commands whose output is not JSON, such as serialized transactions.
     await verify({ client, reject, temporary, clientArgs: base.slice(0, -1) });
   } finally {

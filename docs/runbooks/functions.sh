@@ -14,7 +14,7 @@ emitted() { jq -r --arg type "$1" --arg field "$2" '[.events[]? | select(.type |
 _entry() { awk -v entry="[published.${NETWORK}]" '$0 == entry { found = 1; next } /^\[/ { found = 0 } found' "$1"; }
 record_publication() {
   local toml current
-  current=$(cat "$1/Published.toml" 2>/dev/null)
+  current=$(cat "$1/Published.toml" 2>/dev/null || true)
   toml=$(jq -r -f scripts/published_toml.jq "$2" --arg network "$NETWORK" \
     --arg current "${current}" --arg manifest "$(cat "$1/Move.toml")" \
     --arg chain "$(sui client chain-identifier --format hex)" --arg sui "$(sui --version)") || return 1
@@ -35,6 +35,10 @@ _on_network() {
     mainnet:35834a8a | testnet:4c78adac) ;;
     mainnet:* | testnet:*)
       echo "$1: the active environment is chain ${chain}, not ${NETWORK}" >&2
+      return 1
+      ;;
+    *:35834a8a | *:4c78adac)
+      echo "$1: NETWORK is \"${NETWORK}\", but the active environment is the mainnet or testnet chain" >&2
       return 1
       ;;
     *)
@@ -238,7 +242,9 @@ sign_tx() {
   printf '%s\n' "${signature}"
 }
 load_ids() {
-  local core="deployments/${NETWORK}/core" vault
+  # DEPLOYMENTS moves the records elsewhere, as scripts/e2e does for each run.
+  local root="${DEPLOYMENTS:-deployments/${NETWORK}}" core vault
+  core="${root}/core"
   if [ -z "${NETWORK}" ]; then
     echo "load_ids: set NETWORK first" >&2
     return 1
@@ -254,7 +260,7 @@ load_ids() {
     printf 'CORE=%s\nORIGINAL=%s\nREGISTRY=%s\nUPGRADE_CAP=%s\n' "${CORE}" "${ORIGINAL}" "${REGISTRY}" "${UPGRADE_CAP}"
   fi
   [ -n "$1" ] || return 0
-  vault="deployments/${NETWORK}/vaults/$1"
+  vault="${root}/vaults/$1"
   if [ ! -d "${vault}" ]; then
     echo "load_ids: no records for $1 on ${NETWORK} yet"
   fi

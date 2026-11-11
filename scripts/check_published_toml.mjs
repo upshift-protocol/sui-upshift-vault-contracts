@@ -248,7 +248,7 @@ console.log(
 const SUI_STUB = `#!/bin/sh
 case "$*" in
   "--version") echo "${SUI}" ;;
-  "client chain-identifier --format hex") echo "${TESTNET}" ;;
+  "client chain-identifier --format hex") if [ -n "$STUB_CHAIN" ]; then echo "$STUB_CHAIN"; else echo "${TESTNET}"; fi ;;
   "client active-env") echo localnet ;;
   "client execute-signed-tx --tx-bytes AAAA --signatures SIG --json" | "client ptb --json") echo executed >> "$STUB_CALLS"; cat "$STUB_EXECUTED" ;;
   "client object "*" --json") echo "$2" >> "$STUB_READS"; cat "$STUB_OBJECTS/$3.json" ;;
@@ -600,11 +600,14 @@ for (const shell of ["bash", "zsh"].filter(
     const calls = join(directory, "calls");
     const bytes = join(directory, "tx.b64");
     // Each run starts from bytes that build_tx would have written.
-    const recorded = (command, result = publish, { built = true } = {}) => {
+    const recorded = (command, result = publish, { built = true, env = {} } = {}) => {
       if (built) writeFileSync(bytes, "AAAA");
       const executed = join(directory, "executed.json");
       writeFileSync(executed, typeof result === "string" ? result : JSON.stringify(result));
-      return run(command, { cwd: directory, env: { STUB_EXECUTED: executed, STUB_CALLS: calls } });
+      return run(command, {
+        cwd: directory,
+        env: { STUB_EXECUTED: executed, STUB_CALLS: calls, ...env },
+      });
     };
     const execute = (path, result) => recorded(`execute_and_record ${quote(path)} SIG`, result);
     const executions = () =>
@@ -664,11 +667,15 @@ for (const shell of ["bash", "zsh"].filter(
       "  PASS  execute_and_record: keeps each record, never overwrites a successful one, removes executed bytes",
     );
     // A NETWORK that is not the client's stops before the transaction executes: mainnet and testnet
-    // by their chain, any other by the active environment's name.
+    // by their chain, any other by the active environment's name, and never on either public chain.
     for (const [network, message] of [
       ["mainnet", /chain 4c78adac, not mainnet/],
       ["tesnet", /NETWORK is "tesnet"/],
       ["", /NETWORK is ""/],
+      [
+        "localnet",
+        /NETWORK is "localnet", but the active environment is the mainnet or testnet chain/,
+      ],
     ]) {
       const stopped = recorded(
         `NETWORK=${quote(network)}\nexecute_and_record ${quote(scratch)} SIG`,
@@ -678,7 +685,9 @@ for (const shell of ["bash", "zsh"].filter(
     }
     assert.equal(executions(), 7);
     assert.equal(
-      recorded(`NETWORK=localnet\nexecute_and_record ${quote(scratch)} SIG`).stdout.trim(),
+      recorded(`NETWORK=localnet\nexecute_and_record ${quote(scratch)} SIG`, publish, {
+        env: { STUB_CHAIN: "0f1e2d3d" },
+      }).stdout.trim(),
       "success",
     );
     // A transaction the client executes itself is kept the same way, and only once.
