@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # CREATOR creates a vault for OWNER, as docs/runbooks/create-vault.md does: an immutable share
-# package, its currency, the vault, then OWNER's set-up (subaccount, Pauser, queue, PAS list).
+# package, its currency, the vault, then OWNER's acceptance and set-up (subaccount, Pauser, queue,
+# PAS list).
 #   03_create_vault.sh [--kind coin|pas] [--mode queued|instant] [--<param> VALUE]...
 # Each parameter's default can be set in e2e.env as VAULT_<PARAM>; a flag overrides both.
 # Run with --help for the parameters and their values for this network.
@@ -141,7 +142,8 @@ load_ids "${SYMBOL}" > /dev/null
 ASSET="${CONFIG_ASSET}"
 
 # 4. The vault, for OWNER with OPERATOR. FEE_RECIPIENT takes every fee to begin with. A PAS vault
-# also takes the Namespace and Templates, and shares its Policy.
+# also takes the Namespace and Templates, and shares its Policy. CREATOR is the Owner until OWNER
+# accepts, within 24 hours, in step 5.
 create=(--move-call "${CORE}::coin_entry::create_vault_and_share<${ASSET},${SHARE}>" "@${REGISTRY}")
 if [ "${VAULT_KIND}" = pas ]; then
   create=(--move-call "${CORE}::pas_entry::create_vault_and_share<${ASSET},${SHARE}>"
@@ -167,8 +169,12 @@ step CREATOR "${RECORDS}/create-vault.json" ptb \
     creator_auth params @0x6
 use_vault "${SYMBOL}" || exit 1
 
-# 5. OWNER's set-up. A PAS vault blocks every user flow until it lists addresses.
+# 5. OWNER accepts the vault and sets it up in one transaction. A PAS vault blocks every user flow
+# until it lists addresses.
 ARGS=()
+if [ "$(_address 03_create_vault OWNER)" != "$(_address 03_create_vault CREATOR)" ]; then
+  ARGS+=(--move-call "${CORE}::vault::accept_owner$(vt)" "@${VAULT}" "@${REGISTRY}" @0x6)
+fi
 auth_args Owner owner_auth
 ARGS+=(--move-call "${CORE}::vault::register_subaccount$(vt)" "@${VAULT}" "@${REGISTRY}" owner_auth "@${SUBACCOUNT}"
   --move-call "${CORE}::vault::grant_pauser$(vt)" "@${VAULT}" "@${REGISTRY}" owner_auth "@${PAUSER}")
