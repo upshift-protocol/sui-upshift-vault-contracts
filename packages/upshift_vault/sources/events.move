@@ -253,6 +253,17 @@ public struct RoleRevoked has copy, drop {
     addr: address,
 }
 
+/// A ProtocolAdmin proposed `addr`; it holds the role only after `RoleGranted` on acceptance.
+public struct ProtocolAdminProposed has copy, drop {
+    registry_id: ID,
+    addr: address,
+}
+
+public struct ProtocolAdminProposalCancelled has copy, drop {
+    registry_id: ID,
+    addr: address,
+}
+
 public struct MinVersionRaised has copy, drop {
     registry_id: ID,
     previous_min_version: u64,
@@ -610,6 +621,14 @@ public(package) fun emit_role_revoked(scope_id: ID, role: TypeName, addr: addres
     event::emit(RoleRevoked { scope_id, role, addr });
 }
 
+public(package) fun emit_protocol_admin_proposed(registry_id: ID, addr: address) {
+    event::emit(ProtocolAdminProposed { registry_id, addr });
+}
+
+public(package) fun emit_protocol_admin_proposal_cancelled(registry_id: ID, addr: address) {
+    event::emit(ProtocolAdminProposalCancelled { registry_id, addr });
+}
+
 public(package) fun emit_min_version_raised(
     registry_id: ID,
     previous_min_version: u64,
@@ -621,6 +640,22 @@ public(package) fun emit_min_version_raised(
 #[test_only]
 public fun role_granted_for_testing(scope_id: ID, role: TypeName, addr: address): RoleGranted {
     RoleGranted { scope_id, role, addr }
+}
+
+#[test_only]
+public fun protocol_admin_proposed_for_testing(
+    registry_id: ID,
+    addr: address,
+): ProtocolAdminProposed {
+    ProtocolAdminProposed { registry_id, addr }
+}
+
+#[test_only]
+public fun protocol_admin_proposal_cancelled_for_testing(
+    registry_id: ID,
+    addr: address,
+): ProtocolAdminProposalCancelled {
+    ProtocolAdminProposalCancelled { registry_id, addr }
 }
 
 #[test_only]

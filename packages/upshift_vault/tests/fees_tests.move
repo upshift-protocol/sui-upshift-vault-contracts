@@ -482,6 +482,43 @@ fun crystallization_charges_the_gain_and_moves_the_watermark_to_the_gross_price(
     destroy(state);
 }
 
+/// Certora I-03: at 0 decimals a gross price of 101.99 is stored as 102, so the next charge
+/// takes only the gain above 102, not the 0.99 already charged.
+#[test]
+fun crystallization_stores_the_watermark_rounded_up() {
+    let params = fees::new_params(
+        0,
+        200_000,
+        0,
+        0,
+        vector[],
+        vector[fees::collector(@0xC, 1_000_000)],
+    );
+    let mut state = fees::new_state(params, 1, 0);
+    assert_eq!(state.crystallize_performance_fee(10_199, 100, 0, 1), 2_019);
+    assert_eq!(state.high_watermark(), 102);
+    // Rounded down to 101, this would charge 20% of 10,300 - 10,100 = 40.
+    assert_eq!(state.crystallize_performance_fee(10_300, 100, 0, 2), 20);
+    assert_eq!(state.high_watermark(), 103);
+    destroy(state);
+}
+
+#[test, expected_failure(abort_code = fees::ENoGainAboveWatermark, location = fees)]
+fun no_gain_remains_above_a_watermark_rounded_up_to_the_next_price() {
+    let params = fees::new_params(
+        0,
+        200_000,
+        0,
+        0,
+        vector[],
+        vector[fees::collector(@0xC, 1_000_000)],
+    );
+    let mut state = fees::new_state(params, 1, 0);
+    state.crystallize_performance_fee(10_199, 100, 0, 1);
+    state.crystallize_performance_fee(10_200, 100, 0, 2);
+    abort
+}
+
 #[test]
 fun crystallization_with_a_zero_rate_still_moves_the_watermark() {
     let mut state = new_state();

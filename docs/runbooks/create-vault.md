@@ -1,6 +1,6 @@
 # Create a vault
 
-Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction) for a Coin vault.
+Each vault has its own share currency, published from the [share template](../../packages/upshift_share_template/README.md). Three transactions from `CREATOR` create the vault, and one from `OWNER` accepts it and configures it. When `CREATOR` is also `OWNER`, steps 4 and 5 are [one transaction](#steps-4-and-5-in-one-transaction) for a Coin vault.
 
 ## Decide first
 
@@ -28,24 +28,24 @@ Before the first PAS vault on a network, register the package in the [Move Regis
 
 **The vault**, one variable per argument of `vault_params::new` and `fees::new_params`. Amounts are in asset base units.
 
-| Variable                                           | Rule                                          | After creation                                                                                                       |
-| -------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `OWNER`                                            | Not the vault's or the Registry's address.    | `nominate_owner`, then the nominee's `accept_owner` within 24 hours.                                                 |
-| `OPERATOR`                                         | Granted OperatorRole.                         | `grant_operator`, `revoke_operator`.                                                                                 |
-| `MIN_DEPOSIT`                                      |                                               | `set_min_deposit`.                                                                                                   |
-| `DEPOSIT_CAP`                                      | Across the vault.                             | `update_limits`.                                                                                                     |
-| `MAX_DEPOSIT_AMOUNT`                               | Per call. At least 1.                         | `update_limits`.                                                                                                     |
-| `MAX_WITHDRAWAL_AMOUNT`                            | Per call, gross. At least 1.                  | `update_limits`. Pending requests use the new value.                                                                 |
-| `AUM_INCREASE_LIMIT_BPS`, `AUM_DECREASE_LIMIT_BPS` | Per report. At most 10,000.                   | `set_aum_limits`.                                                                                                    |
-| `COOLDOWN_MS`                                      | At most 30 days. `0` means no wait.           | `set_cooldown`, for requests made afterwards.                                                                        |
-| `FULFILLMENT_WINDOW_MS`                            | At most 90 days. `0` means no expiry.         | `set_fulfillment_window`, for requests made afterwards.                                                              |
-| `TIMELOCK_DELAY_MS`                                | For management-fee changes. At most 30 days.  | Fixed.                                                                                                               |
-| `MANAGEMENT_FEE_BPS`                               | Annual. At most 10,000.                       | `schedule_management_fee_change`, then `execute_management_fee_change` after `TIMELOCK_DELAY_MS` and within 14 days. |
-| `PERFORMANCE_FEE_RATE`                             | Millionths. At most 1,000,000.                | `update_performance_fee`, at once. Gains not yet charged use the new rate.                                           |
-| `INSTANT_REDEMPTION_FEE_BPS`                       | At most 10,000.                               | `update_instant_redemption_fee`, from the next redemption.                                                           |
-| `WATERMARK_WINDOW_MS`                              | At most 365 days.                             | Fixed.                                                                                                               |
-| `FEE_RECIPIENT`                                    | Receives every fee to begin with.             | `update_fee_collectors`, `update_performance_fee_collectors`.                                                        |
-| `SUBACCOUNT`                                       | An address the Operators may send capital to. | `register_subaccount`, `deregister_subaccount`.                                                                      |
+| Variable                                           | Rule                                                                                                                         | After creation                                                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`                                            | Not the vault's or the Registry's address. Nominated: `CREATOR` is the Owner until `OWNER` accepts within 24 hours (step 5). | `nominate_owner`, then the nominee's `accept_owner` within 24 hours.                                                 |
+| `OPERATOR`                                         | Granted OperatorRole.                                                                                                        | `grant_operator`, `revoke_operator`.                                                                                 |
+| `MIN_DEPOSIT`                                      |                                                                                                                              | `set_min_deposit`.                                                                                                   |
+| `DEPOSIT_CAP`                                      | Across the vault.                                                                                                            | `update_limits`.                                                                                                     |
+| `MAX_DEPOSIT_AMOUNT`                               | Per call. At least 1.                                                                                                        | `update_limits`.                                                                                                     |
+| `MAX_WITHDRAWAL_AMOUNT`                            | Per call, gross. At least 1.                                                                                                 | `update_limits`. A pending request keeps the value of its creation if that is higher.                                |
+| `AUM_INCREASE_LIMIT_BPS`, `AUM_DECREASE_LIMIT_BPS` | Per report. At most 10,000.                                                                                                  | `set_aum_limits`.                                                                                                    |
+| `COOLDOWN_MS`                                      | At most 30 days. `0` means no wait.                                                                                          | `set_cooldown`, for requests made afterwards.                                                                        |
+| `FULFILLMENT_WINDOW_MS`                            | At most 90 days. `0` means no expiry.                                                                                        | `set_fulfillment_window`, for requests made afterwards.                                                              |
+| `TIMELOCK_DELAY_MS`                                | For management-fee changes. At most 30 days.                                                                                 | Fixed.                                                                                                               |
+| `MANAGEMENT_FEE_BPS`                               | Annual. At most 10,000.                                                                                                      | `schedule_management_fee_change`, then `execute_management_fee_change` after `TIMELOCK_DELAY_MS` and within 14 days. |
+| `PERFORMANCE_FEE_RATE`                             | Millionths. At most 1,000,000.                                                                                               | `update_performance_fee`, at once. Gains not yet charged use the new rate.                                           |
+| `INSTANT_REDEMPTION_FEE_BPS`                       | At most 10,000.                                                                                                              | `update_instant_redemption_fee`, from the next redemption.                                                           |
+| `WATERMARK_WINDOW_MS`                              | At most 365 days.                                                                                                            | Fixed.                                                                                                               |
+| `FEE_RECIPIENT`                                    | Receives every fee to begin with.                                                                                            | `update_fee_collectors`, `update_performance_fee_collectors`.                                                        |
+| `SUBACCOUNT`                                       | An address the Operators may send capital to.                                                                                | `register_subaccount`, `deregister_subaccount`.                                                                      |
 
 The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)).
 
@@ -208,7 +208,9 @@ execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids "${SYMBOL}"
 ```
 
-Check `VaultCreated`, whose `owner` is `OWNER`, and `RoleGranted` with OperatorRole for `OPERATOR`. `load_ids` prints `VAULT`.
+Check `VaultCreated`, whose `owner` is `CREATOR`, `OwnerNominated` for `OWNER` with its `expires_at_ms`, and `RoleGranted` with OperatorRole for `OPERATOR`. `load_ids` prints `VAULT`.
+
+`CREATOR` stays the Owner until `OWNER` accepts in step 5, so a mistyped `OWNER` never controls the vault. If `OWNER` does not accept within 24 hours, `CREATOR` nominates again with [`nominate_owner`](settings.md).
 
 **A PAS vault** takes the same arguments, plus the PAS Namespace and Templates. It creates and shares the vault and its PAS Policy, and registers the template that routes share transfers to the vault. It takes steps 4 and 5 separately even when `CREATOR` is also `OWNER`.
 
@@ -241,13 +243,14 @@ load_ids "${SYMBOL}"
 
 Check `PasVaultCreated`, which names the Policy, besides the events above. The Policy's ID is `policy_id`; `OWNER` needs it to [seize shares](incident-response.md#6-seize-shares-owner).
 
-## 5. Configure the vault (`OWNER`)
+## 5. Accept and configure the vault (`OWNER`)
 
-One transaction with the calls this vault needs. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
+One transaction, within 24 hours of step 4: `accept_owner` first, then the calls this vault needs. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
 
 ```sh
 RECORD="${VAULT_RECORDS}/configure.json"
 build_tx OWNER ptb \
+  --move-call "${CORE}::vault::accept_owner<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6 \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
@@ -259,13 +262,13 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Check `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
+Check `OwnerAccepted` from `CREATOR` to `OWNER`, `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
 
 For a PAS vault, `OWNER` also [lists the addresses](settings.md#list-an-address-and-its-deposit-allocation-owner) that may use it, in this transaction or right after it.
 
 ## Steps 4 and 5 in one transaction
 
-When `CREATOR` is also `OWNER`. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's owner is `CREATOR`, or `vault::auth` aborts.
+When `CREATOR` is also `OWNER`, no acceptance is needed: an Owner that is the creator holds the vault at once. `coin_entry::create_vault` returns the vault without sharing it; the Owner's calls take it as `vault` in place of `"@${VAULT}"`, and `coin_entry::share_vault` shares it at the end. The vault's owner is `CREATOR`, or `vault::auth` aborts.
 
 ```sh
 RECORD="${VAULT_RECORDS}/create-vault.json"

@@ -51,6 +51,23 @@ public(package) fun share_price(total_assets: u128, total_supply: u64, decimals:
     redemption_value(10u128.pow(decimals), total_supply, total_assets)
 }
 
+/// share_price rounded up; equal to it at par and whenever the division is exact.
+/// Aborts like share_price.
+public(package) fun share_price_rounded_up(
+    total_assets: u128,
+    total_supply: u64,
+    decimals: u8,
+): u128 {
+    assert!(decimals <= MAX_DECIMALS, EArithmeticOverflow);
+    assert!(total_assets > 0 || total_supply == 0, ESharePriceUndefined);
+    let whole_share = 10u128.pow(decimals);
+    if (total_supply == 0) return whole_share;
+    whole_share
+        .checked_mul(total_assets)
+        .destroy_or!(abort EArithmeticOverflow)
+        .div_ceil(total_supply as u128)
+}
+
 /// Value `shares` pro-rata; at par with no shares outstanding.
 fun redemption_value(shares: u128, total_supply: u64, total_assets: u128): u128 {
     assert!(total_assets > 0 || total_supply == 0, ESharePriceUndefined);

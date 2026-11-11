@@ -250,6 +250,7 @@ execute_and_record result.json "${SIGNATURE}"
 roles "${REGISTRY}"
 ```
 
-- `grant_protocol_admin` and `revoke_protocol_admin` take the same arguments.
-- To replace `ADMIN`, grant the new address, add `--transfer-objects "[@${UPGRADE_CAP}]"` with the new address, and revoke `ADMIN` last, as the [deployer's handover](initial-publish.md#fallback-publish-from-a-deployer-key) does.
-- Check `RoleGranted` and `RoleRevoked`.
+- `revoke_protocol_admin` takes the same arguments.
+- A ProtocolAdmin is added in two transactions: `ADMIN` calls `propose_protocol_admin` with the same arguments, then the new address calls `accept_protocol_admin` with `"@${REGISTRY}"` alone, as in [step 4 of the initial publish](initial-publish.md#4-add-a-second-protocoladmin-admin-then-second_admin-if-decided). It holds the role, and counts toward the last-admin guard, only once it accepts. `cancel_protocol_admin_proposal` withdraws a proposal.
+- To replace `ADMIN`, have the new address accept first, then revoke `ADMIN` and add `--transfer-objects "[@${UPGRADE_CAP}]"` with the new address, as the [deployer's handover](initial-publish.md#fallback-publish-from-a-deployer-key) does.
+- Check `ProtocolAdminProposed`, `RoleGranted` and `RoleRevoked`.
