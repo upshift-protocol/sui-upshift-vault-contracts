@@ -12,13 +12,14 @@
 ///
 /// The two are in one module on purpose: the prover uses the proven spec of a function that
 /// has a loop only inside the module that declares it, and an assumed spec likewise, and the
-/// vault functions call such fee functions. One spec here is assumed, not proven: `pow_spec`,
-/// about the standard library. The share price and everything about the performance fee rely
-/// on it.
+/// vault functions call such fee functions. Two specs here are assumed, not proven: `pow_spec`,
+/// about the standard library, on which the share price and everything about the performance
+/// fee rely; and `deny_list_v2_contains_next_epoch_spec`, about the framework's deny list,
+/// which `operator_withdraw` reads.
 module upshift_vault_specs::fees_and_vault_specs;
 
 use std::integer::Integer;
-use sui::{balance::Balance, clock::Clock, coin::Coin};
+use sui::{balance::Balance, clock::Clock, coin::Coin, deny_list::DenyList};
 use upshift_vault::{
     auth::Auth,
     fees::{Self, Collector, FeeParams, FeeState},
@@ -474,6 +475,14 @@ fun pow_spec(base: u128, exponent: u8): u128 {
     result
 }
 
+/// Assumed, not proven: reading the deny list returns some value and does not abort. It reads
+/// dynamic fields of the system DenyList, which the prover cannot model; no spec relies on
+/// the value, only on `operator_withdraw` going on past the check.
+#[mode(spec), ext(spec(target = sui::coin::deny_list_v2_contains_next_epoch))]
+fun deny_list_v2_contains_next_epoch_spec<T>(deny_list: &DenyList, addr: address): bool {
+    sui::coin::deny_list_v2_contains_next_epoch<T>(deny_list, addr)
+}
+
 /// The price of one whole share: floor(10^decimals * A / S), and 10^decimals while no shares
 /// are outstanding.
 #[mode(spec), ext(spec_only, pure, uninterpreted)]
@@ -481,6 +490,18 @@ fun price_of(total_assets: u128, total_supply: u64, decimals: u8): Integer {
     let whole_share = 10u64.to_int().pow(decimals.to_int());
     if (total_supply == 0) whole_share
     else whole_share.mul(total_assets.to_int()).div(total_supply.to_int())
+}
+
+/// The price of one whole share rounded up: ceil(10^decimals * A / S), and 10^decimals while no
+/// shares are outstanding. It is never below `price_of`.
+#[mode(spec), ext(spec_only, pure, uninterpreted)]
+fun price_up_of(total_assets: u128, total_supply: u64, decimals: u8): Integer {
+    let whole_share = 10u64.to_int().pow(decimals.to_int());
+    if (total_supply == 0) whole_share
+    else {
+        let supply = total_supply.to_int();
+        whole_share.mul(total_assets.to_int()).add(supply).sub(1u64.to_int()).div(supply)
+    }
 }
 
 /// The performance fee. With W = floor(watermark * S / 10^decimals), the value of the supply
@@ -553,6 +574,46 @@ fun share_price_spec(total_assets: u128, total_supply: u64, decimals: u8): u128 
     price
 }
 
+/// A lemma: the price rounded up is never below the price.
+#[mode(spec), ext(spec_only)]
+fun price_up_is_at_least_price(_total_assets: u128, _total_supply: u64, _decimals: u8) {}
+
+#[
+    mode(spec),
+    ext(
+        spec(
+            prove,
+            target = upshift_vault_specs::fees_and_vault_specs::price_up_is_at_least_price,
+            interpreted(a = price_of, b = price_up_of),
+        ),
+    ),
+]
+fun price_up_is_at_least_price_spec(total_assets: u128, total_supply: u64, decimals: u8) {
+    price_up_is_at_least_price(total_assets, total_supply, decimals);
+    ensures(
+        price_up_of(total_assets, total_supply, decimals)
+            .gte(price_of(total_assets, total_supply, decimals)),
+    );
+}
+
+/// The share price rounded up is `price_up_of`.
+#[
+    mode(spec),
+    ext(
+        spec(
+            prove,
+            ignore_abort,
+            target = upshift_vault::share_math::share_price_rounded_up,
+            interpreted = price_up_of,
+        ),
+    ),
+]
+fun share_price_rounded_up_spec(total_assets: u128, total_supply: u64, decimals: u8): u128 {
+    let price = share_math::share_price_rounded_up(total_assets, total_supply, decimals);
+    ensures(price.to_int() == price_up_of(total_assets, total_supply, decimals));
+    price
+}
+
 /// The performance fee is `fee_of`.
 #[
     mode(spec),
@@ -578,8 +639,8 @@ fun performance_fee_spec(
 }
 
 /// A successful crystallization returns the performance fee at the watermark and rate it
-/// started from, leaves the watermark strictly higher, at the price of that moment, and
-/// records the time. The rate and the recipients stay as they were.
+/// started from, leaves the watermark strictly higher, at the price of that moment rounded up,
+/// and records the time. The rate and the recipients stay as they were.
 #[
     mode(spec),
     ext(spec(prove, ignore_abort, target = upshift_vault::fees::crystallize_performance_fee)),
@@ -593,6 +654,7 @@ fun crystallize_performance_fee_spec(
 ): u64 {
     let old_state = clone!(state);
     let fee = state.crystallize_performance_fee(total_assets, total_supply, decimals, now_ms);
+    price_up_is_at_least_price(total_assets, total_supply, decimals);
     ensures(
         fee.to_int() ==
         fee_of(
@@ -604,7 +666,7 @@ fun crystallize_performance_fee_spec(
         ),
     );
     ensures(state.high_watermark() > old_state.high_watermark());
-    ensures(state.high_watermark().to_int() == price_of(total_assets, total_supply, decimals));
+    ensures(state.high_watermark().to_int() == price_up_of(total_assets, total_supply, decimals));
     ensures(state.watermark_updated_ms() == now_ms);
     ensures(state.performance_fee_rate() == old_state.performance_fee_rate());
     ensures(state.performance_fee_recipients() == old_state.performance_fee_recipients());
@@ -624,6 +686,7 @@ fun crystallize_performance_fee_spec(
 fun operator_withdraw_spec<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
+    deny_list: &DenyList,
     auth: &Auth<Share, OperatorRole>,
     subaccount: address,
     amount: u64,
@@ -632,7 +695,7 @@ fun operator_withdraw_spec<Asset, Share>(
     let (old_idle, old_deployed) = (vault.idle_assets(), vault.deployed_aum());
     let (old_supply, old_fees) = (vault.total_supply(), vault.total_collectable_fees());
     let (old_requests, old_shares) = (vault.pending_requests(), vault.pending_shares());
-    vault.operator_withdraw(registry, auth, subaccount, amount);
+    vault.operator_withdraw(registry, deny_list, auth, subaccount, amount);
     ensures(vault.has_treasury_cap());
     ensures(vault.idle_assets().to_int() == old_idle.to_int().sub(amount.to_int()));
     ensures(vault.deployed_aum().to_int() == old_deployed.to_int().add(amount.to_int()));

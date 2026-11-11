@@ -1,8 +1,13 @@
 /// Shared protocol registry owning role assignments and compatibility-version state.
 /// Created only at publication; the publisher initially holds ProtocolAdminRole alone.
+///
+/// A new ProtocolAdmin is proposed by an existing one and holds the role only once it accepts,
+/// so a mistyped address never becomes an administrator, and the last-admin guard counts only
+/// addresses that have signed.
 module upshift_vault::registry;
 
 use std::type_name;
+use sui::vec_set::{Self, VecSet};
 use upshift_vault::{
     auth::{Self, Auth},
     events,
@@ -14,13 +19,20 @@ use fun auth::new as Roles.new_auth;
 
 #[error(code = 0)]
 const ELastProtocolAdmin: vector<u8> = b"Cannot revoke the last protocol administrator";
+#[error(code = 1)]
+const EZeroAddress: vector<u8> = b"Protocol administrator must not be the zero address";
+#[error(code = 2)]
+const ENotProposed: vector<u8> = b"Address has no pending protocol administrator proposal";
 
 /// Singleton shared across vaults; protocol roles have no vault Owner.
 public struct Registry has key {
     id: UID,
     versioning: Versioning,
     roles: Roles,
+    /// Counts accepted administrators only; proposals are not counted.
     protocol_admin_count: u64,
+    /// Proposed administrators that have not accepted. A proposal does not expire.
+    pending_protocol_admins: VecSet<address>,
 }
 
 /// Create the singleton and grant only ProtocolAdminRole to the publisher.
@@ -32,6 +44,7 @@ fun init(ctx: &mut TxContext) {
         versioning: versioning::new(),
         roles,
         protocol_admin_count: 1,
+        pending_protocol_admins: vec_set::empty(),
     };
     events::emit_role_granted(
         object::id(&registry),
@@ -74,6 +87,10 @@ public fun protocol_admin_count(registry: &Registry): u64 {
     registry.protocol_admin_count
 }
 
+public fun is_pending_protocol_admin(registry: &Registry, addr: address): bool {
+    registry.pending_protocol_admins.contains(&addr)
+}
+
 /// Retire every version older than the package being called. Anyone may call:
 /// publishing a higher version is the authorization. No-op calls emit no event.
 public fun retire_older_versions(registry: &mut Registry) {
@@ -88,15 +105,44 @@ public fun retire_older_versions(registry: &mut Registry) {
     };
 }
 
-/// Grant protocol administration using transaction-scoped ProtocolAdmin authorization.
-public fun grant_protocol_admin(
+/// Propose an address for protocol administration; it holds the role once it accepts.
+/// Proposing a current administrator or a pending address changes nothing.
+/// Aborts for the zero address.
+public fun propose_protocol_admin(
     registry: &mut Registry,
     _auth: &Auth<Registry, ProtocolAdminRole>,
     addr: address,
 ) {
-    if (registry.grant_role<ProtocolAdminRole>(addr)) {
-        registry.protocol_admin_count = registry.protocol_admin_count + 1;
-    };
+    registry.assert_valid_version();
+    assert!(addr != @0x0, EZeroAddress);
+    if (
+        registry.roles.has_role<ProtocolAdminRole>(addr) ||
+        registry.pending_protocol_admins.contains(&addr)
+    ) return;
+    registry.pending_protocol_admins.insert(addr);
+    events::emit_protocol_admin_proposed(object::id(registry), addr);
+}
+
+/// Withdraw a pending proposal; an address without one changes nothing.
+public fun cancel_protocol_admin_proposal(
+    registry: &mut Registry,
+    _auth: &Auth<Registry, ProtocolAdminRole>,
+    addr: address,
+) {
+    registry.assert_valid_version();
+    if (!registry.pending_protocol_admins.contains(&addr)) return;
+    registry.pending_protocol_admins.remove(&addr);
+    events::emit_protocol_admin_proposal_cancelled(object::id(registry), addr);
+}
+
+/// Accept a pending proposal as its sender, and only then hold and count as ProtocolAdmin.
+/// Aborts when the sender has no pending proposal.
+public fun accept_protocol_admin(registry: &mut Registry, ctx: &TxContext) {
+    let addr = ctx.sender();
+    assert!(registry.pending_protocol_admins.contains(&addr), ENotProposed);
+    registry.pending_protocol_admins.remove(&addr);
+    registry.grant_role<ProtocolAdminRole>(addr);
+    registry.protocol_admin_count = registry.protocol_admin_count + 1;
 }
 
 /// Revoke protocol administration while preserving at least one administrator.

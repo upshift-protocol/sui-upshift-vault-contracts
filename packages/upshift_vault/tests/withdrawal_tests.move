@@ -10,6 +10,7 @@ use fun withdrawal::derive_address as ID.derive_withdrawal_address;
 const OWNER: address = @0xA;
 const PAYOUT: address = @0xB;
 const FINALIZER: address = @0xC;
+const MAX_WITHDRAWAL: u64 = 4_000;
 
 public struct TEST_SHARE has drop {}
 
@@ -43,6 +44,7 @@ fun new_request(
         option::some(FINALIZER),
         cooldown_ms,
         fulfillment_window_ms,
+        MAX_WITHDRAWAL,
         clock,
     )
 }
@@ -64,6 +66,7 @@ fun request_records_its_inputs_and_stamps_timing_at_creation() {
     assert_eq!(request.requested_at_ms(), 1_000);
     assert_eq!(request.eligible_at_ms(), 1_300);
     assert_eq!(request.expires_at_ms(), option::some(3_300));
+    assert_eq!(request.max_withdrawal_amount(), MAX_WITHDRAWAL);
 
     // Later clock movement does not change the stamped timing.
     clock.set_for_testing(9_000);
@@ -85,6 +88,7 @@ fun zero_window_never_expires_and_zero_cooldown_is_eligible_at_once() {
         option::none(),
         0,
         0,
+        1,
         &clock,
     );
     assert_eq!(request.eligible_at_ms(), 1_000);

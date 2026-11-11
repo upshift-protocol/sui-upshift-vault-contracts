@@ -92,20 +92,24 @@ flowchart TD
 2. Call its `create_share`.
 3. In a later transaction, call `coin_entry::create_vault_and_share` with `Auth<Registry, VaultCreatorRole>` and `VaultParams`.
 
+The creator is the vault's Owner until the Owner named in `VaultParams` accepts with `vault::accept_owner`, within 24 hours, as in a [handover](#roles-and-authorization). A mistyped Owner never controls the vault, and the creator can still pause it or nominate again. An Owner that is the creator holds the vault at once.
+
 Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
 
 ### Deposits and redemption
 
 - Limits: `min_deposit`, `max_deposit_amount` and `deposit_cap` on deposits, `max_withdrawal_amount` on gross withdrawals. The two maximums bound one call, not a transaction.
 - Shares are priced pro-rata, at par while none are outstanding. The `_checked` variants abort below the caller's minimum output.
-- A deposit does not charge the performance fee, so a depositor above the high watermark shares the next charge.
+- A deposit does not charge the performance fee, so a depositor above the high watermark shares the next charge. See [Fees: what holders should know](#fees-what-holders-should-know).
 - A deposit into a vault with no shares puts the watermark back at par. It aborts while collectable fees exceed the vault's assets.
 - Redemptions and finalizations are paid from idle capital only.
+- Shares are priced without a virtual offset or dead shares. See [Share price with few shares outstanding](#share-price-with-few-shares-outstanding).
 
 ### Queued withdrawals
 
 - In a Coin vault a request belongs to the sender of the transaction, who shares it in the same PTB with `withdrawal::share`. A `request_id` can be used once per owner. The payout must be an account address.
-- A request pays at the share price of the moment it is finalized. Above `max_withdrawal_amount` or idle capital, finalization aborts and the request stays pending. `vault::finalize_withdrawal_checked` adds a minimum payout.
+- A request pays at the share price of the moment it is finalized. `vault::finalize_withdrawal_checked` adds a minimum payout.
+- A request keeps the terms of its creation: its cooldown, its fulfillment window and its `max_withdrawal_amount`. An Owner who later lowers the cap does not block it; one who raises it lets it through. Above the higher of the two caps, or above idle capital, finalization aborts and the request stays pending.
 - The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible. The request's storage rebate goes to the gas payer of the finalization: it is the reward for finalizing.
 - The Owner or an Operator expedites a request with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`.
 - `vault::pause` (Owner or Pauser) blocks deposits, redemption, new requests and finalization, not cancellation. Paused time counts toward expiry and the finalizer's day.
@@ -128,6 +132,7 @@ sequenceDiagram
 ```
 
 - Capital goes only to subaccounts the Owner registered. A return cannot exceed deployed AUM, so a gain is reported first.
+- `operator_withdraw` takes the system deny list (`0x403`) and aborts for a subaccount the asset's issuer has denied, from the moment of the deny: such a subaccount could not send the capital back.
 - The vault cannot pull capital back. Whoever controls the subaccount sends it to an Operator, who returns it with `operator_deposit`. A return names no subaccount.
 - A subaccount can be deregistered while capital is out. That capital stays in deployed AUM and can still be returned.
 - No value can be reported while deployed AUM is zero.
@@ -139,10 +144,36 @@ sequenceDiagram
 Anyone may charge and collect, also while paused. Fees go to the recipients' address balances.
 
 - **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. The fee accrues only when this is called; no other call charges it, `charge_performance_fees` included. Call it before a deposit, so that the depositor does not share the fee for the time before, and before `charge_performance_fees`, so that the gain is measured after it. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
-- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
+- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. The watermark is stored rounded up, so a later charge never takes again a gain already charged. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
 - **Instant redemption**: rounds up and joins the collectable fees.
 - `vault::collect_fees` pays the collectable fees and aborts while too little is idle.
 - Recipient lists split a fee in millionths totalling 1,000,000. A replacement list cannot be empty or name the vault or the Registry.
+
+#### Fees: what holders should know
+
+The performance fee is charged on the whole vault at one share price, not per holder. The keeper charges it daily, right after each NAV update, so the windows below last at most a day.
+
+- **Entering.** A holder who deposits after a gain and before the next charge pays the fee on that gain, in proportion to the deposit: `rate × (price − watermark) / price` of it. Example: 20% rate after a 5% gain is 0.95% of the deposit. A holder who deposits after the charge enters at the price net of the fee.
+- **Leaving.** A holder who redeems or finalizes after a gain and before the next charge is paid that gain in full, with no fee on it. The holders who stay are charged only on their own gain.
+
+### Regulated assets
+
+A Coin vault over an asset with a deny list, such as USDC, issues shares without one. A denied holder can still transfer shares or request a payout to another address. Payouts go to address balances, which a denied recipient cannot receive from the epoch after the deny:
+
+| Denied address | Effect                                              | Remedy                                                       |
+| -------------- | --------------------------------------------------- | ------------------------------------------------------------ |
+| Payout address | The request cannot be finalized.                    | The request owner cancels and requests again to another one. |
+| Fee recipient  | `collect_fees` or `charge_performance_fees` aborts. | The Owner replaces the recipient list.                       |
+| Subaccount     | `operator_withdraw` aborts before sending.          | The Owner registers another subaccount.                      |
+
+### Share price with few shares outstanding
+
+Shares are priced plainly, `floor(a·S/A)` to mint and `floor(s·A/S)` to redeem, with no virtual offset and no dead shares. The rounding remainder stays with the holders. When one address holds every share at a price `p` above one base unit, it can deposit and redeem one share at a time to keep the remainders and raise `p`. This needs:
+
+- a vault priced above par with a tiny supply held by one address, for example after every other holder left; or
+- a vault whose supply reached zero with assets left in it: the next deposit mints at par and receives them.
+
+Once `p` is high, deposits below `p` abort with `EZeroShares`, deposits between `p` and `2p` lose up to `p/2` to that holder, and an exit above `max_withdrawal_amount` aborts until the Owner raises it. `min_deposit` slows it. A vault launched with a seed deposit that stays in it is not affected.
 
 ### Settings
 
@@ -217,16 +248,17 @@ flowchart TB
     end
 
     publisher -- publish --> admin
-    admin -- grant / revoke --> admin
+    admin -- "propose / revoke" --> admin
     admin -- grant / revoke --> creator
-    creator -- create vault --> owner
+    creator -- "create vault, as Owner" --> owner
     owner -- grant / revoke --> operator
     owner -- grant / revoke --> pauser
     owner -- nominate --> nominee
     nominee -- "accept within 24h" --> owner
 ```
 
-- The last ProtocolAdmin cannot be revoked. The last Operator can.
+- A ProtocolAdmin is added in two steps: an existing one calls `propose_protocol_admin`, and the address itself calls `accept_protocol_admin`. It holds the role only once it accepts, so a mistyped address never becomes an administrator. `cancel_protocol_admin_proposal` withdraws a proposal.
+- The last ProtocolAdmin cannot be revoked; only accepted administrators count. The last Operator can.
 - A new nomination replaces a pending one. A handover changes no Operator.
 
 ```mermaid

@@ -1,6 +1,6 @@
 /// Defines derived withdrawal requests with escrowed share balances.
-/// Records payout, finalizer and timing for each request. Payout, finalizer and expiry
-/// never change; eligibility can only be brought forward.
+/// Records payout, finalizer, timing and the withdrawal cap for each request. Payout,
+/// finalizer, expiry and cap never change; eligibility can only be brought forward.
 ///
 /// A request's object ID is derived from the Vault ID and (owner, request_id).
 /// The key is claimed once and stays claimed after the request is destroyed,
@@ -22,7 +22,8 @@ const ETimingOverflow: vector<u8> = b"Request eligibility or expiry time overflo
 public struct RequestKey(address, u64) has copy, drop, store;
 
 /// Independently shared escrow; only finalization or owner cancellation consumes it.
-/// Payout, finalizer and expiry are immutable after creation; eligibility can only move earlier.
+/// Payout, finalizer, expiry and cap are immutable after creation; eligibility can only move
+/// earlier.
 public struct WithdrawalRequest<phantom Share> has key {
     id: UID,
     vault_id: ID,
@@ -40,10 +41,12 @@ public struct WithdrawalRequest<phantom Share> has key {
     eligible_at_ms: u64,
     /// None represents no expiry; otherwise the deadline is stamped at creation.
     expires_at_ms: Option<u64>,
+    /// The vault's gross withdrawal cap at creation; a later, lower cap does not apply.
+    max_withdrawal_amount: u64,
 }
 
 /// Derive a unique request ID and escrow shares without changing supply.
-/// Stamp eligibility and expiry using the settings at creation;
+/// Stamp eligibility, expiry and the withdrawal cap using the settings at creation;
 /// a zero fulfillment window means the request never expires.
 /// Aborts if the owner/request-ID key has ever been claimed, even by a completed request.
 public(package) fun new<Share>(
@@ -55,6 +58,7 @@ public(package) fun new<Share>(
     finalizer: Option<address>,
     cooldown_ms: u64,
     fulfillment_window_ms: u64,
+    max_withdrawal_amount: u64,
     clock: &Clock,
 ): WithdrawalRequest<Share> {
     let requested_at_ms = clock.timestamp_ms();
@@ -80,6 +84,7 @@ public(package) fun new<Share>(
         requested_at_ms,
         eligible_at_ms,
         expires_at_ms,
+        max_withdrawal_amount,
     }
 }
 
@@ -149,4 +154,9 @@ public fun eligible_at_ms<Share>(request: &WithdrawalRequest<Share>): u64 {
 /// Return the fixed Unix expiry in milliseconds, or None for an unlimited fulfillment window.
 public fun expires_at_ms<Share>(request: &WithdrawalRequest<Share>): Option<u64> {
     request.expires_at_ms
+}
+
+/// Return the gross withdrawal cap stamped at creation.
+public fun max_withdrawal_amount<Share>(request: &WithdrawalRequest<Share>): u64 {
+    request.max_withdrawal_amount
 }

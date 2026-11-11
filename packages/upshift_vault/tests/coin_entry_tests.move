@@ -5,8 +5,9 @@ use std::{type_name, u64, unit_test::{assert_eq, destroy}};
 use sui::{
     balance,
     clock::{Self, Clock},
-    coin::{Self, Coin, TreasuryCap},
+    coin::{Self, Coin, DenyCapV2, TreasuryCap},
     coin_registry::{Self, Currency, MetadataCap},
+    deny_list::{Self, DenyList},
     derived_object,
     event,
     test_scenario::{Self as ts, Scenario}
@@ -120,6 +121,9 @@ public struct Env {
     clock: Clock,
     asset_currency: Currency<TEST_ASSET>,
     share_currency: Currency<TEST_SHARE>,
+    deny_list: DenyList,
+    /// The asset is regulated, as USDC is, so a test can deny a subaccount.
+    asset_deny_cap: DenyCapV2<TEST_ASSET>,
 }
 
 /// No minimum, no caps and no instant fee, so a test sets only the limit it exercises.
@@ -199,7 +203,7 @@ fun setup_currencies(
 ): (Env, TreasuryCap<TEST_SHARE>, MetadataCap<TEST_SHARE>) {
     let mut scenario = ts::begin(@0x0);
     let mut coin_registry = coin_registry::create_coin_data_registry_for_testing(scenario.ctx());
-    let (asset_init, asset_treasury) = coin_registry.new_currency<TEST_ASSET>(
+    let (mut asset_init, asset_treasury) = coin_registry.new_currency<TEST_ASSET>(
         asset_decimals,
         b"AST".to_string(),
         b"Test Asset".to_string(),
@@ -207,6 +211,7 @@ fun setup_currencies(
         b"".to_string(),
         scenario.ctx(),
     );
+    let asset_deny_cap = asset_init.make_regulated(false, scenario.ctx());
     let (asset_currency, asset_metadata) = asset_init.finalize_unwrap_for_testing(scenario.ctx());
     let (mut share_init, treasury) = coin_registry.new_currency<TEST_SHARE>(
         share_decimals,
@@ -230,9 +235,22 @@ fun setup_currencies(
     registry.grant_vault_creator(&admin, ADMIN);
     let mut clock = clock::create_for_testing(scenario.ctx());
     clock.set_for_testing(START_MS);
+    let deny_list = deny_list::new_for_testing(scenario.ctx());
     // Start creation in its own transaction so that it sees only its own events.
     scenario.next_tx(ADMIN);
-    (Env { scenario, registry, clock, asset_currency, share_currency }, treasury, metadata)
+    (
+        Env {
+            scenario,
+            registry,
+            clock,
+            asset_currency,
+            share_currency,
+            deny_list,
+            asset_deny_cap,
+        },
+        treasury,
+        metadata,
+    )
 }
 
 /// An unshared vault built from `config`, with ALICE as the next sender.
@@ -244,8 +262,18 @@ fun setup_vault(config: Config): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
 }
 
 fun teardown(env: Env) {
-    let Env { scenario, registry, clock, asset_currency, share_currency } = env;
+    let Env {
+        scenario,
+        registry,
+        clock,
+        asset_currency,
+        share_currency,
+        deny_list,
+        asset_deny_cap,
+    } = env;
     ts::return_shared(registry);
+    destroy(deny_list);
+    destroy(asset_deny_cap);
     clock.destroy_for_testing();
     destroy(asset_currency);
     destroy(share_currency);
@@ -262,8 +290,27 @@ fun create(
     env.create_authorized(&auth, treasury, metadata, config)
 }
 
-/// Create with authorization the caller already holds.
+/// Create with authorization the caller already holds, then have the nominated Owner accept in
+/// a transaction of its own; ADMIN is the next sender. Creation's events are gone by then: a
+/// test of them calls create_unaccepted.
 fun create_authorized(
+    env: &mut Env,
+    auth: &Auth<Registry, VaultCreatorRole>,
+    treasury: TreasuryCap<TEST_SHARE>,
+    metadata: MetadataCap<TEST_SHARE>,
+    config: Config,
+): Vault<TEST_ASSET, TEST_SHARE> {
+    let mut vault = env.create_unaccepted(auth, treasury, metadata, config);
+    if (vault.roles().pending_owner().is_some()) {
+        env.scenario.next_tx(config.owner);
+        vault.accept_owner(&env.registry, &env.clock, env.scenario.ctx());
+        env.scenario.next_tx(ADMIN);
+    };
+    vault
+}
+
+/// Create with ADMIN as the Owner and `config.owner` nominated.
+fun create_unaccepted(
     env: &mut Env,
     auth: &Auth<Registry, VaultCreatorRole>,
     treasury: TreasuryCap<TEST_SHARE>,
@@ -482,6 +529,7 @@ fun stray_request(env: &mut Env): WithdrawalRequest<TEST_SHARE> {
         option::none(),
         0,
         0,
+        u64::max_value!(),
         &env.clock,
     );
     destroy(other);
@@ -512,7 +560,7 @@ fun operator_deploys(
     amount: u64,
 ) {
     let auth = env.operator_auth(vault);
-    vault.operator_withdraw(&env.registry, &auth, subaccount, amount);
+    vault.operator_withdraw(&env.registry, &env.deny_list, &auth, subaccount, amount);
     env.scenario.next_tx(ALICE);
 }
 
@@ -557,7 +605,8 @@ fun set_ledger(
     let operator = env.operator_auth(vault);
     // Deploy everything first, so that one reported value carries the whole ledger.
     let held = vault.idle_assets();
-    if (held > 0) vault.operator_withdraw(&env.registry, &operator, SUBACCOUNT, held);
+    if (held > 0)
+        vault.operator_withdraw(&env.registry, &env.deny_list, &operator, SUBACCOUNT, held);
     let target = idle + deployed_aum;
     while (vault.deployed_aum() != target) {
         // A report can at most double the value; each one gets a new cumulative window.
@@ -573,6 +622,43 @@ fun set_ledger(
     env.scenario.next_tx(ALICE);
 }
 
+// === Denied subaccounts ===
+
+/// Certora I-04: a subaccount denied for the asset could not send the capital back. A deny takes
+/// effect for sending at once, so the check sees it in the epoch it was made.
+#[test, expected_failure(abort_code = vault::ESubaccountDenied, location = vault)]
+fun capital_is_not_sent_to_a_subaccount_on_the_asset_deny_list() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    coin::deny_list_v2_add(
+        &mut env.deny_list,
+        &mut env.asset_deny_cap,
+        SUBACCOUNT,
+        env.scenario.ctx(),
+    );
+    env.operator_deploys(&mut vault, SUBACCOUNT, 1);
+    abort
+}
+
+#[test]
+fun capital_still_goes_to_a_subaccount_that_is_not_denied() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.owner_registers(&mut vault, OTHER_SUBACCOUNT);
+    coin::deny_list_v2_add(
+        &mut env.deny_list,
+        &mut env.asset_deny_cap,
+        OTHER_SUBACCOUNT,
+        env.scenario.ctx(),
+    );
+    env.operator_deploys(&mut vault, SUBACCOUNT, 1);
+    assert_eq!(vault.deployed_aum(), 1);
+    destroy(vault);
+    env.teardown();
+}
+
 // === Creation ===
 
 #[test]
@@ -581,9 +667,14 @@ fun creation_shares_a_derived_vault_that_holds_both_capabilities() {
     let (treasury_id, metadata_id) = (object::id(&treasury), object::id(&metadata));
     let vault_id = env.create_and_share(treasury, metadata, config());
     assert_eq!(vault_id.to_address(), env.registry.derive_vault_address<TEST_SHARE>());
+    // The creator is the Owner until the nominee accepts.
     assert_eq!(
         event::events_by_type<VaultCreated<TEST_ASSET, TEST_SHARE>>(),
-        vector[events::vault_created_for_testing(vault_id, OWNER)],
+        vector[events::vault_created_for_testing(vault_id, ADMIN)],
+    );
+    assert_eq!(
+        event::events_by_type<OwnerNominated<TEST_ASSET, TEST_SHARE>>(),
+        vector[events::owner_nominated_for_testing(vault_id, OWNER, START_MS + MS_PER_DAY)],
     );
     assert_eq!(
         event::events_by_type<RoleGranted>(),
@@ -669,13 +760,82 @@ fun creation_grants_each_listed_operator_once() {
     let mut config = config();
     config.operators = vector[OPERATOR, ALICE, OPERATOR];
     let (mut env, treasury, metadata) = setup(DECIMALS);
-    let vault = env.create(treasury, metadata, config);
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    let vault = env.create_unaccepted(&auth, treasury, metadata, config);
     assert_eq!(event::events_by_type<RoleGranted>().length(), 2);
     assert!(vault.roles().has_role<OperatorRole>(OPERATOR));
     assert!(vault.roles().has_role<OperatorRole>(ALICE));
     assert!(!vault.roles().has_role<OperatorRole>(OWNER));
     destroy(vault);
     env.teardown();
+}
+
+/// Certora L-03: the Owner in the creation inputs must accept before it holds the vault. Until
+/// then the creator is the Owner, so the vault can be paused and configured.
+#[test]
+fun the_creator_owns_the_vault_until_the_nominated_owner_accepts() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    let mut vault = env.create_unaccepted(&auth, treasury, metadata, config());
+    assert_eq!(vault.roles().owner(), option::some(ADMIN));
+    let nomination = vault.roles().pending_owner().destroy_some();
+    assert_eq!(nomination.nominee(), OWNER);
+    assert_eq!(nomination.expires_at_ms(), START_MS + MS_PER_DAY);
+
+    env.scenario.next_tx(ADMIN);
+    let creator = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.pause(&env.registry, &creator);
+    assert!(vault.paused());
+
+    env.scenario.next_tx(OWNER);
+    vault.accept_owner(&env.registry, &env.clock, env.scenario.ctx());
+    assert_eq!(vault.roles().owner(), option::some(OWNER));
+    assert_eq!(vault.roles().pending_owner(), option::none());
+    destroy(vault);
+    env.teardown();
+}
+
+/// A mistyped Owner never accepts; the creator keeps the vault and nominates again.
+#[test]
+fun the_creator_can_replace_a_nominated_owner_that_never_accepts() {
+    let mut config = config();
+    config.owner = @0xDEAD;
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    let mut vault = env.create_unaccepted(&auth, treasury, metadata, config);
+    env.advance_to(2 * MS_PER_DAY);
+    env.scenario.next_tx(ADMIN);
+    let creator = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.nominate_owner(&env.registry, &creator, OWNER, &env.clock);
+    env.scenario.next_tx(OWNER);
+    vault.accept_owner(&env.registry, &env.clock, env.scenario.ctx());
+    assert_eq!(vault.roles().owner(), option::some(OWNER));
+    destroy(vault);
+    env.teardown();
+}
+
+#[test]
+fun a_creator_that_is_the_owner_holds_the_vault_at_once() {
+    let mut config = config();
+    config.owner = ADMIN;
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    let vault = env.create_unaccepted(&auth, treasury, metadata, config);
+    assert_eq!(vault.roles().owner(), option::some(ADMIN));
+    assert_eq!(vault.roles().pending_owner(), option::none());
+    assert_eq!(event::events_by_type<OwnerNominated<TEST_ASSET, TEST_SHARE>>().length(), 0);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun a_nominated_owner_has_no_authority_before_accepting() {
+    let (mut env, treasury, metadata) = setup(DECIMALS);
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    let vault = env.create_unaccepted(&auth, treasury, metadata, config());
+    env.scenario.next_tx(OWNER);
+    let _owner = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    abort
 }
 
 #[test, expected_failure(abort_code = vault::EDecimalsMismatch, location = vault)]
@@ -831,7 +991,9 @@ fun sharing_through_a_retired_version_is_rejected() {
 #[test]
 fun vault_accepts_a_deposit_before_it_is_shared() {
     let (mut env, treasury, metadata) = setup(DECIMALS);
-    let mut vault = env.create(treasury, metadata, config());
+    // Created and shared in one transaction, as only a new object can be shared.
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
+    let mut vault = env.create_unaccepted(&auth, treasury, metadata, config());
     let shares = env.deposit(&mut vault, 1_000_000);
     let vault_id = object::id(&vault);
     coin_entry::share_vault(vault, &env.registry);
@@ -1771,7 +1933,7 @@ fun second_operator_moves_capital() {
 
     env.scenario.next_tx(BOB);
     let operator: Auth<TEST_SHARE, OperatorRole> = vault.auth(&env.registry, env.scenario.ctx());
-    vault.operator_withdraw(&env.registry, &operator, SUBACCOUNT, 600_000);
+    vault.operator_withdraw(&env.registry, &env.deny_list, &operator, SUBACCOUNT, 600_000);
     let payment = coin::mint_for_testing<TEST_ASSET>(250_000, env.scenario.ctx());
     vault.operator_deposit(&env.registry, payment, &operator);
     assert_eq!(vault.idle_assets(), 650_000);
@@ -3507,16 +3669,69 @@ fun lowered_deposit_cap_rejects_a_deposit_over_it() {
     abort
 }
 
-#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
-fun lowered_withdrawal_maximum_blocks_a_pending_request() {
+/// A pending request keeps the withdrawal cap of its creation, as it keeps its cooldown and
+/// fulfillment window (Certora I-05).
+#[test]
+fun lowered_withdrawal_maximum_does_not_block_a_pending_request() {
     let (mut env, mut vault, mut shares) = setup_queue(config());
     let part = shares.split(400_000, env.scenario.ctx());
     let request = env.request(&mut vault, part, 1);
+    assert_eq!(request.max_withdrawal_amount(), u64::max_value!());
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, max, 1);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    destroy(shares);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun lowered_withdrawal_maximum_applies_to_a_later_request() {
+    let (mut env, mut vault, mut shares) = setup_queue(config());
     let max = u64::max_value!();
     env.owner_updates_limits(&mut vault, max, max, 399_999);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let _request = env.request(&mut vault, part, 1);
+    abort
+}
+
+/// A gain after the request can take its value above the cap stamped on it; the Owner can
+/// let it through by raising the current cap.
+#[test, expected_failure(abort_code = vault::EAboveMaxWithdrawal, location = vault)]
+fun a_gain_above_the_stamped_cap_blocks_finalization() {
+    let mut config = config();
+    config.max_withdrawal_amount = 400_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 100_000);
+    env.operator_reports(&mut vault, 110_000);
     env.advance_to(MS_PER_DAY);
     env.finalize(&mut vault, request);
     abort
+}
+
+#[test]
+fun a_raised_current_cap_lets_a_request_above_its_stamped_cap_finalize() {
+    let mut config = config();
+    config.max_withdrawal_amount = 400_000;
+    let (mut env, mut vault, mut shares) = setup_queue(config);
+    let part = shares.split(400_000, env.scenario.ctx());
+    let request = env.request(&mut vault, part, 1);
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    env.operator_deploys(&mut vault, SUBACCOUNT, 100_000);
+    env.operator_reports(&mut vault, 110_000);
+    let max = u64::max_value!();
+    env.owner_updates_limits(&mut vault, max, max, 500_000);
+    env.advance_to(MS_PER_DAY);
+    env.finalize(&mut vault, request);
+    assert_eq!(vault.pending_requests(), 0);
+    destroy(vault);
+    destroy(shares);
+    env.teardown();
 }
 
 #[test]
@@ -4109,7 +4324,7 @@ fun deployment_moves_idle_capital_into_deployed_aum() {
     let shares = env.deposit(&mut vault, 1_000_000);
     env.owner_registers(&mut vault, SUBACCOUNT);
     let auth = env.operator_auth(&vault);
-    vault.operator_withdraw(&env.registry, &auth, SUBACCOUNT, 600_000);
+    vault.operator_withdraw(&env.registry, &env.deny_list, &auth, SUBACCOUNT, 600_000);
 
     assert_eq!(vault.idle_assets(), 400_000);
     assert_eq!(vault.deployed_aum(), 600_000);
@@ -4144,7 +4359,7 @@ fun deployments_to_several_subaccounts_add_up_in_deployed_aum() {
     env.owner_registers(&mut vault, OTHER_SUBACCOUNT);
     env.operator_deploys(&mut vault, OTHER_SUBACCOUNT, 200_000);
     let auth = env.operator_auth(&vault);
-    vault.operator_withdraw(&env.registry, &auth, SUBACCOUNT, 50_000);
+    vault.operator_withdraw(&env.registry, &env.deny_list, &auth, SUBACCOUNT, 50_000);
 
     assert_eq!(vault.deployed_aum(), 350_000);
     assert_eq!(vault.idle_assets(), 650_000);
@@ -4230,7 +4445,7 @@ fun deployment_through_a_retired_version_is_rejected() {
     let (mut env, mut vault) = setup_deployed(600_000);
     let auth = env.operator_auth(&vault);
     env.retire_current_version();
-    vault.operator_withdraw(&env.registry, &auth, SUBACCOUNT, 1);
+    vault.operator_withdraw(&env.registry, &env.deny_list, &auth, SUBACCOUNT, 1);
     abort
 }
 

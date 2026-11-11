@@ -38,12 +38,12 @@ build_tx OPERATOR ptb \
     "@${VAULT}" "@${REGISTRY}" \
   --assign operator_auth \
   --move-call "${CORE}::vault::operator_withdraw<${ASSET},${SHARE}>" \
-    "@${VAULT}" "@${REGISTRY}" operator_auth "@${SUBACCOUNT}" "${AMOUNT}"
+    "@${VAULT}" "@${REGISTRY}" @0x403 operator_auth "@${SUBACCOUNT}" "${AMOUNT}"
 SIGNATURE=$(sign_tx OPERATOR)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`. Check `OperatorWithdrew`.
+The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`. Check `OperatorWithdrew`. `@0x403` is the system deny list: the call aborts with `ESubaccountDenied` when the asset's issuer has denied the subaccount, which could then never send the capital back.
 
 ## Report deployed AUM (`OPERATOR`)
 

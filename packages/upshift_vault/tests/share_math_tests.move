@@ -155,6 +155,21 @@ fun deposit_after_a_loss_does_not_move_value_to_existing_holders() {
 }
 
 #[test]
+fun share_price_rounded_up_differs_only_when_the_division_is_inexact() {
+    assert_eq!(share_math::share_price_rounded_up(0, 0, 6), 1_000_000);
+    assert_eq!(share_math::share_price_rounded_up(1_000, 0, 6), 1_000_000);
+    assert_eq!(share_math::share_price_rounded_up(2_000_000, 1_000_000, 6), 2_000_000);
+    assert_eq!(share_math::share_price_rounded_up(2_000_000, 3_000_000, 6), 666_667);
+    // Certora I-03: at 2 decimals a price of 101.99 is 102, not 101.
+    assert_eq!(share_math::share_price_rounded_up(10_199, 100, 0), 102);
+}
+
+#[test, expected_failure(abort_code = share_math::ESharePriceUndefined, location = share_math)]
+fun share_price_rounded_up_aborts_with_zero_assets_and_outstanding_shares() {
+    share_math::share_price_rounded_up(0, 1, 6);
+}
+
+#[test]
 fun share_price_is_the_redemption_value_of_one_whole_share() {
     // No shares outstanding: par, whether or not assets remain.
     assert_eq!(share_math::share_price(0, 0, 9), 1_000_000_000);
