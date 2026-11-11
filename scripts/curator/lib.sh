@@ -107,7 +107,7 @@ _gas_summary() { grep -iE "computation cost|storage cost|storage rebate" dry-run
 # step SIGNER RECORD <client subcommand and args>...: one transaction. A record that holds a
 # success is skipped, so a script resumes where it stopped.
 step() {
-  local signer="$1" record="$2" signature
+  local signer="$1" record="$2" signature status=0
   shift 2
   if succeeded "${record}"; then
     echo "skip ${record#"${RUN}"/}: done already"
@@ -115,17 +115,29 @@ step() {
   fi
   echo "== ${record#"${RUN}"/} (signed by ${signer})"
   mkdir -p "$(dirname "${record}")"
-  build_tx "${signer}" "$@" || return 1
+  # build_tx writes tx.b64 at the repository root, where a runbook's bytes may await signatures.
+  # A copy in the run marks the bytes as this run's; any others are left alone.
+  if [ -e tx.b64 ] && ! cmp -s tx.b64 "${RUN}/tx.b64"; then
+    die "tx.b64 holds unsigned bytes this run did not build; sign them or move them away first"
+  fi
+  build_tx "${signer}" "$@" || {
+    rm -f "${RUN}/tx.b64"
+    return 1
+  }
+  cp tx.b64 "${RUN}/tx.b64"
   if [ "${NETWORK}" = mainnet ] || [ -n "${CONFIRM_EACH-}" ]; then
     echo "   signer ${signer} $(_address step "${signer}")"
     _gas_summary | sed 's/^/   /'
     if ! confirm "Sign and execute ${record##*/}?"; then
-      rm -f tx.b64
+      rm -f tx.b64 "${RUN}/tx.b64"
       die "stopped before signing ${record##*/}"
     fi
   fi
   signature=$(sign "${signer}") || return 1
-  execute_and_record "${record}" "${signature}"
+  execute_and_record "${record}" "${signature}" || status=$?
+  # execute_and_record removes tx.b64 once the transaction executed, whether it succeeded or not.
+  [ -e tx.b64 ] || rm -f "${RUN}/tx.b64"
+  return "${status}"
 }
 
 # withdraw TYPE AMOUNT: a PTB input that draws AMOUNT of TYPE from the sender's address balance.

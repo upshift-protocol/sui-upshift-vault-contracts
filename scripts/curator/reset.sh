@@ -50,6 +50,10 @@ if [ -f "${ARCHIVE}/publication" ] && [ -f "${toml}" ]; then
     note "${toml}'s ${NETWORK} entry is not this run's; it stays"
   fi
 fi
-# Unsigned bytes of this run must not be signed by the next one.
-rm -f tx.b64
+# Unsigned bytes this run left go with its archive, so the next run cannot sign them. Bytes it did
+# not build, such as a runbook's awaiting signatures, stay.
+if [ -e tx.b64 ] && cmp -s tx.b64 "${ARCHIVE}/tx.b64"; then
+  rm -f tx.b64
+  note "moved this run's unsigned tx.b64 into ${ARCHIVE}"
+fi
 note "ready: run 01_publish.sh for a new core package"

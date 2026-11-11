@@ -11,7 +11,7 @@
 //     a new core package; then a queued PAS vault and both sequences, with a clawback and seizure.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cp, readFile, readdir, writeFile } from "node:fs/promises";
+import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   ROOT,
@@ -288,13 +288,22 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   await fails(run, /unknown operation/, "05_admin.sh", "no-such-op");
   pass("mainnet needs CURATOR_MAINNET=1 and a mainnet chain; an unknown op is refused");
 
+  // A runbook's bytes awaiting signatures at the root: no step overwrites them, and reset keeps them.
+  const foreign = join(repo, "tx.b64");
+  await writeFile(foreign, "RUNBOOK_BYTES");
+  await fails(run, /did not build/, "05_admin.sh", "pause");
+
   // === Reset and a second run: a queued PAS vault ===
   console.log("\nreset, then a PAS vault");
   await ok("reset.sh");
   const archives = await readdir(join(repo, "scripts/curator/runs/localnet/archive"));
   assert.equal(archives.length, 1);
   assert(!(await publishedEntry()), "Published.toml still records localnet");
-  pass(`reset: the run is in archive/${archives[0]} and Published.toml has no localnet entry`);
+  assert.equal(await readFile(foreign, "utf8"), "RUNBOOK_BYTES");
+  await rm(foreign);
+  pass(
+    `reset: the run is in archive/${archives[0]}, Published.toml has no localnet entry, and another's tx.b64 is untouched`,
+  );
 
   await ok("01_publish.sh");
   const secondPackage = await corePackage();
