@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Run the curator flow in scripts/curator as a partner runs it, on a temporary local Sui network
+// Run the end-to-end flow in scripts/e2e as a partner runs it, on a temporary local Sui network
 // with its own keys; the user's wallet and the public networks are never used. A copy of the
 // repository names the local network as an environment, a mock USDC and PAS are published there,
-// and each script runs as a separate command from the copy's root, unattended (CURATOR_YES=1).
+// and each script runs as a separate command from the copy's root, unattended (E2E_YES=1).
 //   First run: fresh keys funded from the genesis wallet, the publish (a rerun publishes nothing),
 //     roles from run-time inputs (a rerun changes nothing), a queued Coin vault, then the user and
 //     admin sequences, and single operations that switch the vault to instant redemption.
-//   Guards: mainnet needs CURATOR_MAINNET=1, and then the active chain must be mainnet.
+//   Guards: mainnet needs E2E_MAINNET=1, and then the active chain must be mainnet.
 //   Reset: the run is archived and its Published.toml entry removed, so the second run publishes
 //     a new core package; then a queued PAS vault and both sequences, with a clawback and seizure.
 import assert from "node:assert/strict";
@@ -38,7 +38,7 @@ async function withLocalnet(manifest, chainId) {
 
 async function repositoryCopy(destination, chainId, pasCopies) {
   const skip = (path) =>
-    !["build", "traces", "Published.toml", "runs", "curator.env"].includes(basename(path));
+    !["build", "traces", "Published.toml", "runs", "e2e.env"].includes(basename(path));
   for (const directory of ["packages", "docs", "scripts"]) {
     await cp(join(ROOT, directory), join(destination, directory), {
       recursive: true,
@@ -51,18 +51,18 @@ async function repositoryCopy(destination, chainId, pasCopies) {
   await usePasCopies(join(destination, "packages/upshift_vault/Move.toml"), pasCopies);
 }
 
-// The runner's own CURATOR_* settings (a config, the mainnet opt-in) must not reach the test.
+// The runner's own E2E_* settings (a config, the mainnet opt-in) must not reach the test.
 const baseEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith("CURATOR_")),
+  Object.entries(process.env).filter(([name]) => !name.startsWith("E2E_")),
 );
 
-// A curator script, run from the copy's root as the partner runs it.
-function curator(repo, env) {
+// An e2e script, run from the copy's root as the partner runs it.
+function e2e(repo, env) {
   return (script, ...args) =>
     new Promise((resolve) => {
-      const child = spawn("bash", [join(repo, "scripts/curator", script), ...args], {
+      const child = spawn("bash", [join(repo, "scripts/e2e", script), ...args], {
         cwd: repo,
-        env: { ...baseEnv, CURATOR_YES: "1", ...env },
+        env: { ...baseEnv, E2E_YES: "1", ...env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -73,7 +73,7 @@ function curator(repo, env) {
     });
 }
 
-async function verifyCurator({ client, temporary, clientArgs }) {
+async function verifyE2e({ client, temporary, clientArgs }) {
   const clientConfig = dirname(clientArgs[clientArgs.indexOf("--client.config") + 1]);
   const funder = await client("active-address");
   const repo = join(temporary, "repo");
@@ -147,15 +147,15 @@ async function verifyCurator({ client, temporary, clientArgs }) {
     GAS_BUDGET,
   );
 
-  const config = join(repo, "scripts/curator/curator.env");
-  const example = await readFile(join(repo, "scripts/curator/curator.example.env"), "utf8");
+  const config = join(repo, "scripts/e2e/e2e.env");
+  const example = await readFile(join(repo, "scripts/e2e/e2e.example.env"), "utf8");
   await writeFile(
     config,
     example.replace("NETWORK=testnet", "NETWORK=localnet").replace("FUNDER=", `FUNDER=${funder}`) +
       `ASSET=${asset}\nASSET_CURRENCY=${assetCurrency}\n` +
       `PAS_NAMESPACE=${namespace}\nPAS_TEMPLATES=${templates}\n`,
   );
-  const run = curator(repo, { SUI_CONFIG_DIR: clientConfig });
+  const run = e2e(repo, { SUI_CONFIG_DIR: clientConfig });
   const ok = async (script, ...args) => {
     const result = await run(script, ...args);
     assert.equal(
@@ -182,7 +182,7 @@ async function verifyCurator({ client, temporary, clientArgs }) {
         .filter((line) => /^[A-Z_]+=./.test(line))
         .map((line) => line.split("=")),
     );
-  const runDir = join(repo, "scripts/curator/runs/localnet/current");
+  const runDir = join(repo, "scripts/e2e/runs/localnet/current");
   // Every record of the current run, and the event types they emitted.
   const records = async () => {
     const files = (await readdir(runDir, { recursive: true })).filter(
@@ -277,16 +277,16 @@ async function verifyCurator({ client, temporary, clientArgs }) {
 
   // === Guards ===
   console.log("\nguards");
-  const mainnet = join(repo, "scripts/curator/mainnet.env");
+  const mainnet = join(repo, "scripts/e2e/mainnet.env");
   await writeFile(
     mainnet,
     (await readFile(config, "utf8")).replace("NETWORK=localnet", "NETWORK=mainnet"),
   );
-  const onMainnet = { SUI_CONFIG_DIR: clientConfig, CURATOR_CONFIG: mainnet };
-  await fails(curator(repo, onMainnet), /CURATOR_MAINNET=1/, "01_publish.sh");
-  await fails(curator(repo, { ...onMainnet, CURATOR_MAINNET: "1" }), /not mainnet/, "reset.sh");
+  const onMainnet = { SUI_CONFIG_DIR: clientConfig, E2E_CONFIG: mainnet };
+  await fails(e2e(repo, onMainnet), /E2E_MAINNET=1/, "01_publish.sh");
+  await fails(e2e(repo, { ...onMainnet, E2E_MAINNET: "1" }), /not mainnet/, "reset.sh");
   await fails(run, /unknown operation/, "05_admin.sh", "no-such-op");
-  pass("mainnet needs CURATOR_MAINNET=1 and a mainnet chain; an unknown op is refused");
+  pass("mainnet needs E2E_MAINNET=1 and a mainnet chain; an unknown op is refused");
 
   // A runbook's bytes awaiting signatures at the root: no step overwrites them, and reset keeps them.
   const foreign = join(repo, "tx.b64");
@@ -296,7 +296,7 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   // === Reset and a second run: a queued PAS vault ===
   console.log("\nreset, then a PAS vault");
   await ok("reset.sh");
-  const archives = await readdir(join(repo, "scripts/curator/runs/localnet/archive"));
+  const archives = await readdir(join(repo, "scripts/e2e/runs/localnet/archive"));
   assert.equal(archives.length, 1);
   assert(!(await publishedEntry()), "Published.toml still records localnet");
   assert.equal(await readFile(foreign, "utf8"), "RUNBOOK_BYTES");
@@ -332,7 +332,5 @@ async function verifyCurator({ client, temporary, clientArgs }) {
   pass("status.sh --markdown lists the run's IDs");
 }
 
-console.log(
-  "test_curator: the curator flow, twice with a reset, on a temporary local Sui network.",
-);
-await withLocalNetwork("upshift-curator-", verifyCurator);
+console.log("test_e2e: the end-to-end run, twice with a reset, on a temporary local Sui network.");
+await withLocalNetwork("upshift-e2e-", verifyE2e);

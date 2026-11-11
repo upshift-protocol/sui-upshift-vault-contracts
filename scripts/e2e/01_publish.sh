@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ADMIN publishes the core package, as docs/runbooks/initial-publish.md does, without the release
-# tag: a curator's run is not a release. ADMIN then holds ProtocolAdminRole and the UpgradeCap.
+# tag: an end-to-end run is not a release. ADMIN then holds ProtocolAdminRole and the UpgradeCap.
 # A rerun after success publishes nothing.
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -17,7 +17,7 @@ if ! succeeded "${RECORD}"; then
   fi
   # The publication is recorded under the network's environment in Move.toml.
   if [ "${NETWORK}" = localnet ] && ! grep -q '^localnet *=' "${CORE_PACKAGE}/Move.toml"; then
-    die "localnet needs [environments] localnet = \"<sui client chain-identifier>\" in ${CORE_PACKAGE}/Move.toml; see ${CURATOR}/README.md"
+    die "localnet needs [environments] localnet = \"<sui client chain-identifier>\" in ${CORE_PACKAGE}/Move.toml; see ${E2E}/README.md"
   fi
   if [ "${NETWORK}" = mainnet ]; then
     # An untracked source in the package would be built in too; Published.toml is written by the publish.

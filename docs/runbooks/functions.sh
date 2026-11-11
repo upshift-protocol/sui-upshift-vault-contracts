@@ -242,7 +242,7 @@ sign_tx() {
   printf '%s\n' "${signature}"
 }
 load_ids() {
-  # DEPLOYMENTS moves the records elsewhere, as scripts/curator does for each run.
+  # DEPLOYMENTS moves the records elsewhere, as scripts/e2e does for each run.
   local root="${DEPLOYMENTS:-deployments/${NETWORK}}" core vault
   core="${root}/core"
   if [ -z "${NETWORK}" ]; then

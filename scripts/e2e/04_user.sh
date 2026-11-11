@@ -180,7 +180,7 @@ if [ -n "${LIST-}" ] || [ ${#ARGV[@]} -eq 0 ]; then
   list
   exit 0
 fi
-_address user "${WHO}" > /dev/null || die "--as ${WHO}: set it in ${CURATOR_CONFIG}"
+_address user "${WHO}" > /dev/null || die "--as ${WHO}: set it in ${E2E_CONFIG}"
 use_vault || exit 1
 op="${ARGV[0]}"
 if [ "${op}" = all ]; then

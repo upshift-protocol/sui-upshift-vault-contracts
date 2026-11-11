@@ -1,13 +1,13 @@
-# Shared by every curator script. It loads curator.env, checks the network, keeps this run's records
+# Shared by every e2e script. It loads e2e.env, checks the network, keeps this run's records
 # under runs/<network>/current/ and builds on the runbooks' functions: every transaction is built,
 # dry-run on the bytes that will be signed, signed by the named address and kept as a record.
 # Written for bash 3.2, the macOS default.
 
-CURATOR_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# A relative CURATOR_CONFIG names a file from where the runner is, before the move to the root.
-case "${CURATOR_CONFIG-}" in "" | /*) ;; *) CURATOR_CONFIG="${PWD}/${CURATOR_CONFIG}" ;; esac
-cd "${CURATOR_ROOT}" || exit 1
-CURATOR=scripts/curator
+E2E_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# A relative E2E_CONFIG names a file from where the runner is, before the move to the root.
+case "${E2E_CONFIG-}" in "" | /*) ;; *) E2E_CONFIG="${PWD}/${E2E_CONFIG}" ;; esac
+cd "${E2E_ROOT}" || exit 1
+E2E=scripts/e2e
 source docs/runbooks/functions.sh
 
 die() {
@@ -16,22 +16,22 @@ die() {
 }
 note() { echo "-- $*"; }
 
-CURATOR_CONFIG="${CURATOR_CONFIG:-${CURATOR}/curator.env}"
-[ -f "${CURATOR_CONFIG}" ] || die "no ${CURATOR_CONFIG}: copy ${CURATOR}/curator.example.env to it and fill it in"
+E2E_CONFIG="${E2E_CONFIG:-${E2E}/e2e.env}"
+[ -f "${E2E_CONFIG}" ] || die "no ${E2E_CONFIG}: copy ${E2E}/e2e.example.env to it and fill it in"
 # shellcheck source=/dev/null
-source "${CURATOR_CONFIG}"
+source "${E2E_CONFIG}"
 
 case "${NETWORK-}" in
   localnet | testnet | mainnet) ;;
-  *) die "set NETWORK in ${CURATOR_CONFIG} to localnet, testnet or mainnet" ;;
+  *) die "set NETWORK in ${E2E_CONFIG} to localnet, testnet or mainnet" ;;
 esac
 # Mainnet spends real funds and can publish over nothing twice: it is opt-in for each command.
-if [ "${NETWORK}" = mainnet ] && [ "${CURATOR_MAINNET-}" != 1 ]; then
-  die "NETWORK is mainnet: rerun with CURATOR_MAINNET=1 in the environment to confirm"
+if [ "${NETWORK}" = mainnet ] && [ "${E2E_MAINNET-}" != 1 ]; then
+  die "NETWORK is mainnet: rerun with E2E_MAINNET=1 in the environment to confirm"
 fi
 _on_network "$(basename "$0")" || die "switch the CLI first: sui client switch --env ${NETWORK}"
 
-# The network's USDC and PAS objects. localnet has neither: curator.env names them.
+# The network's USDC and PAS objects. localnet has neither: e2e.env names them.
 case "${NETWORK}" in
   testnet)
     : "${ASSET:=0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC}"
@@ -46,24 +46,24 @@ case "${NETWORK}" in
     : "${PAS_TEMPLATES:=0x5afadef1b6bc6c01bc9c2a5869134743d5a61e95a3c8d3a338c7b212e4e9c673}"
     ;;
 esac
-# curator.env may set ASSET; load_ids keeps it, as create-vault needs it before the vault exists.
+# e2e.env may set ASSET; load_ids keeps it, as create-vault needs it before the vault exists.
 CONFIG_ASSET="${ASSET-}"
 SUI_TYPE=0x2::sui::SUI
 # Spelled out: in a UTF-8 locale, bash 3.2 lets the range [A-Z] match lowercase letters too.
 UPPER=ABCDEFGHIJKLMNOPQRSTUVWXYZ
 
-RUN_ROOT="${CURATOR}/runs/${NETWORK}"
+RUN_ROOT="${E2E}/runs/${NETWORK}"
 RUN="${RUN_ROOT}/current"
 DEPLOYMENTS="${RUN}/deployments"
 CORE_PACKAGE=packages/upshift_vault
-# Every role in curator.env; all but FEE_RECIPIENT sign, so need SUI for gas.
+# Every role in e2e.env; all but FEE_RECIPIENT sign, so need SUI for gas.
 ROLES="ADMIN CREATOR OWNER OPERATOR PAUSER SUBACCOUNT FEE_RECIPIENT USER_A USER_B FINALIZER"
 
-# A y/N question. CURATOR_YES=1 answers yes off mainnet, so that a test or CI can run unattended.
+# A y/N question. E2E_YES=1 answers yes off mainnet, so that a test or CI can run unattended.
 confirm() {
   local answer
-  if [ "${CURATOR_YES-}" = 1 ] && [ "${NETWORK}" != mainnet ]; then return 0; fi
-  [ -r /dev/tty ] || die "$1: needs an answer, and there is no terminal (set CURATOR_YES=1 off mainnet)"
+  if [ "${E2E_YES-}" = 1 ] && [ "${NETWORK}" != mainnet ]; then return 0; fi
+  [ -r /dev/tty ] || die "$1: needs an answer, and there is no terminal (set E2E_YES=1 off mainnet)"
   printf '%s [y/N] ' "$1" > /dev/tty
   read -r answer < /dev/tty
   case "${answer}" in y | Y | yes) return 0 ;; *) return 1 ;; esac
@@ -232,12 +232,12 @@ auth_args() {
 }
 
 # The PAS Account of WHO, from the record of its creation in this run, or ACCOUNT_<WHO> in
-# curator.env for one made elsewhere.
+# e2e.env for one made elsewhere.
 account_of() {
   local record="${RUN}/accounts/$1.json" preset
-  # Accounts are recorded by curator.env name; the check also keeps eval to a variable name.
+  # Accounts are recorded by e2e.env name; the check also keeps eval to a variable name.
   case "$1" in "" | [!${UPPER}]* | *[!${UPPER}0123456789_]*)
-    echo "account_of: \"$1\" is not a curator.env name, such as USER_A" >&2
+    echo "account_of: \"$1\" is not a e2e.env name, such as USER_A" >&2
     return 1
     ;;
   esac

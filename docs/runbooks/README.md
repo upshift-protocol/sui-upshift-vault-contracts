@@ -11,7 +11,7 @@ Procedures for the people who operate the Upshift vault contracts on Sui. Each r
 | [Settings and roles](settings.md)         | When the Owner changes a vault's settings, fees, list or Owner, and when a protocol role changes hands.                        |
 | [Incident response](incident-response.md) | When a key, an AUM report or the code goes wrong, and to seize a PAS vault's shares.                                           |
 
-To run the whole flow end to end as scripts, with a curator's own wallets and a reset between runs, see the [curator flow](../../scripts/curator/README.md).
+To run the whole flow end to end as scripts, with your own wallets and a reset between runs, see the [end-to-end run](../../scripts/e2e/README.md).
 
 [scripts/test_runbooks.mjs](../../scripts/test_runbooks.mjs) runs the runbooks' blocks as written on a local network, in bash. Run it after changing a runbook or the package. [scripts/check_published_toml.mjs](../../scripts/check_published_toml.mjs) also runs the shell functions in zsh, with a stand-in `sui`. The commands were verified with Sui CLI 1.81.1 and jq 1.8.2.
 

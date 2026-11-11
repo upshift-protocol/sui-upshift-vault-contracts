@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The run's addresses.
 #   check   each role's address and balances, and what the next steps need (any network)
-#   keys    a new keystore key for every empty role in curator.env (localnet and testnet)
+#   keys    a new keystore key for every empty role in e2e.env (localnet and testnet)
 #   fund    FUNDER sends each address its SUI, and the users their asset (localnet and testnet)
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -10,25 +10,25 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SUI_FOR() { case "$1" in ADMIN) echo 1000000000 ;; CREATOR) echo 500000000 ;; *) echo 200000000 ;; esac; }
 ASSET_FOR() { case "$1" in USER_A) echo 3000000 ;; USER_B) echo 2000000 ;; *) echo 0 ;; esac; }
 
-# set_config NAME VALUE: writes NAME=VALUE into curator.env, in place of an empty NAME= line.
+# set_config NAME VALUE: writes NAME=VALUE into e2e.env, in place of an empty NAME= line.
 set_config() {
-  local tmp="${CURATOR_CONFIG}.tmp"
-  if grep -q "^$1=" "${CURATOR_CONFIG}"; then
-    awk -v name="$1" -v value="$2" 'index($0, name "=") == 1 { print name "=" value; next } { print }' "${CURATOR_CONFIG}" > "${tmp}"
-    mv "${tmp}" "${CURATOR_CONFIG}"
+  local tmp="${E2E_CONFIG}.tmp"
+  if grep -q "^$1=" "${E2E_CONFIG}"; then
+    awk -v name="$1" -v value="$2" 'index($0, name "=") == 1 { print name "=" value; next } { print }' "${E2E_CONFIG}" > "${tmp}"
+    mv "${tmp}" "${E2E_CONFIG}"
   else
-    printf '%s=%s\n' "$1" "$2" >> "${CURATOR_CONFIG}"
+    printf '%s=%s\n' "$1" "$2" >> "${E2E_CONFIG}"
   fi
 }
 
 keys() {
   local role value alias address known
-  [ "${NETWORK}" != mainnet ] || die "keys: bring your own wallets on mainnet; set them in ${CURATOR_CONFIG}"
+  [ "${NETWORK}" != mainnet ] || die "keys: bring your own wallets on mainnet; set them in ${E2E_CONFIG}"
   known=$(sui client addresses --json)
   for role in ${ROLES}; do
     eval "value=\${${role}-}"
     [ -z "${value}" ] || continue
-    alias="curator-$(printf '%s' "${role}" | tr '[:upper:]_' '[:lower:]-')"
+    alias="e2e-$(printf '%s' "${role}" | tr '[:upper:]_' '[:lower:]-')"
     address=$(jq -r --arg a "${alias}" '.addresses[] | select(.[0] == $a) | .[1]' <<< "${known}")
     if [ -z "${address}" ]; then
       # The recovery phrase is not printed: the key stays in the CLI keystore.
@@ -40,7 +40,7 @@ keys() {
     set_config "${role}" "${address}"
     eval "${role}=${address}"
   done
-  echo "wrote ${CURATOR_CONFIG}"
+  echo "wrote ${E2E_CONFIG}"
 }
 
 check() {
@@ -92,7 +92,7 @@ send_parts() {
 fund() {
   local role address seen=" " sui_parts="" asset_parts="" sui_total=0 asset_total=0 amount
   [ "${NETWORK}" != mainnet ] || die "fund: fund the mainnet wallets yourself"
-  [ -n "${FUNDER-}" ] || die "fund: set FUNDER in ${CURATOR_CONFIG}"
+  [ -n "${FUNDER-}" ] || die "fund: set FUNDER in ${E2E_CONFIG}"
   local -a sui_to=() asset_to=()
   for role in ${ROLES}; do
     [ "${role}" != FEE_RECIPIENT ] || continue

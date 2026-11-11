@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ADMIN grants the protocol's roles in one transaction:
 #   02_grant_roles.sh --vault-creator CREATOR --protocol-admin 0x... [--revoke-protocol-admin ADMIN]
-# Each flag repeats and takes an address or the name of a curator.env variable. An address that
+# Each flag repeats and takes an address or the name of a e2e.env variable. An address that
 # holds the role already is skipped, so a rerun sends nothing.
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

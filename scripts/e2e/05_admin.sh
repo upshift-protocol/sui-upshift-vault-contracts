@@ -34,19 +34,19 @@ grant-pauser / revoke-pauser <a>       OWNER
 register-subaccount / deregister-subaccount <a>   OWNER
 attach-queue / detach-queue            OWNER       queued withdrawals on / instant redemption on
 nominate-owner <a> / cancel-nomination OWNER
-accept-owner <nominee>                 nominee     then set OWNER in curator.env to the nominee
+accept-owner <nominee>                 nominee     then set OWNER in e2e.env to the nominee
 allow <addr> <bps>                     OWNER       PAS: list an address (0 bps removes it)
 set-deposited <addr> <amount>          OWNER       PAS: correct what an address counts as deposited
 clawback <user> <shares>               OWNER       PAS: take shares from a user's account into the Owner's
 seize <user> <id>                      OWNER       PAS: take the shares of a user's pending request
-all                                    (each)      the sequence; see scripts/curator/README.md
+all                                    (each)      the sequence; see scripts/e2e/README.md
 flags: --confirm-each   --list
 EOF
 }
 
 me_of() { _address admin "$1"; }
 # role_call ROLE MODULE FUNCTION ARGS...: one call on the vault with ROLE's Auth (Owner, Operator),
-# signed by the curator.env address of that name.
+# signed by the e2e.env address of that name.
 role_call() {
   local role="$1" module="$2" fn="$3" auth
   shift 3
@@ -150,7 +150,7 @@ op_cancel_nomination() { owner_call cancel_owner_nomination; }
 op_accept_owner() {
   need "accept-owner <nominee>" "$1"
   step "$1" "${OP_RECORD}" ptb --move-call "${CORE}::vault::accept_owner$(vt)" "@${VAULT}" "@${REGISTRY}" @0x6
-  note "the Owner is now $(me_of "$1"): set OWNER=$(me_of "$1") in ${CURATOR_CONFIG}"
+  note "the Owner is now $(me_of "$1"): set OWNER=$(me_of "$1") in ${E2E_CONFIG}"
 }
 
 pas_only() { [ "${KIND}" = pas ] || die "$1: only on a PAS vault"; }

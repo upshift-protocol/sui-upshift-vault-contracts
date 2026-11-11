@@ -1,6 +1,6 @@
-# Curator flow
+# End-to-end run
 
-Scripts that take a vault curator through the whole Upshift flow on their own wallets: publish the core package, grant the protocol roles, create a USDC vault (Coin or PAS), then exercise what users and admins do. A run can be reset and repeated as often as needed on localnet and testnet. On mainnet, extra guards protect the publish and the reset.
+An end-to-end run of Upshift on a fresh deployment, configurable to rehearse a curator's vault on the curator's own wallets: publish the core package, grant the protocol roles, create a USDC vault (Coin or PAS), then exercise what users and admins do. A run can be reset and repeated as often as needed on localnet and testnet. On mainnet, extra guards protect the publish and the reset.
 
 ```
 00_accounts ─► 01_publish ─► 02_grant_roles ─► 03_create_vault ─► 04_user ◄─► 05_admin
@@ -16,17 +16,17 @@ Every transaction goes through the [runbooks](../../docs/runbooks/README.md)' sh
 - The Sui CLI (the version in [`Published.toml`](../../packages/upshift_vault/) once published, 1.82 or newer), `jq`, `bash` and `perl`.
 - The CLI's active environment matches `NETWORK`: `sui client switch --env testnet`. The scripts check the chain.
 - Run from anywhere in the repository; each script moves to the repository root itself.
-- Localnet is mainly for [`scripts/test_curator.mjs`](../test_curator.mjs), which sets it up. By hand, it needs what that test does: `[environments] localnet = "<sui client chain-identifier>"` in the `Move.toml` of `packages/upshift_vault` and `packages/upshift_share_template`, PAS published on the local network with the core package's PAS dependencies pointing at it, and `ASSET`, `ASSET_CURRENCY`, `PAS_NAMESPACE` and `PAS_TEMPLATES` in `curator.env`. `01_publish.sh` stops early when the localnet environment is missing.
+- Localnet is mainly for [`scripts/test_e2e.mjs`](../test_e2e.mjs), which sets it up. By hand, it needs what that test does: `[environments] localnet = "<sui client chain-identifier>"` in the `Move.toml` of `packages/upshift_vault` and `packages/upshift_share_template`, PAS published on the local network with the core package's PAS dependencies pointing at it, and `ASSET`, `ASSET_CURRENCY`, `PAS_NAMESPACE` and `PAS_TEMPLATES` in `e2e.env`. `01_publish.sh` stops early when the localnet environment is missing.
 
 ## Quickstart: automatic
 
 Testnet, with new keys for every role. Copy the config:
 
 ```sh
-cp scripts/curator/curator.example.env scripts/curator/curator.env
+cp scripts/e2e/e2e.example.env scripts/e2e/e2e.env
 ```
 
-The minimum `curator.env` sets two values and leaves every role empty, for `00_accounts.sh keys` to fill:
+The minimum `e2e.env` sets two values and leaves every role empty, for `00_accounts.sh keys` to fill:
 
 ```sh
 NETWORK=testnet
@@ -37,26 +37,28 @@ USDC, PAS and the vault parameters default to testnet's. Then:
 
 ```sh
 sui client switch --env testnet         # the CLI's active environment must match NETWORK
-scripts/curator/00_accounts.sh keys     # a new keystore key for each empty role
-scripts/curator/00_accounts.sh fund     # FUNDER sends each role its SUI, and the users their USDC
-scripts/curator/00_accounts.sh check    # each address's balance, and anything still missing
-scripts/curator/01_publish.sh
-scripts/curator/02_grant_roles.sh --vault-creator CREATOR
-scripts/curator/03_create_vault.sh      # Coin vault, queued withdrawals, default parameters
-scripts/curator/04_user.sh all
-scripts/curator/05_admin.sh all
-scripts/curator/status.sh
+scripts/e2e/00_accounts.sh keys     # a new keystore key for each empty role
+scripts/e2e/00_accounts.sh fund     # FUNDER sends each role its SUI, and the users their USDC
+scripts/e2e/00_accounts.sh check    # each address's balance, and anything still missing
+scripts/e2e/01_publish.sh
+scripts/e2e/02_grant_roles.sh --vault-creator CREATOR
+scripts/e2e/03_create_vault.sh      # Coin vault, queued withdrawals, default parameters
+scripts/e2e/04_user.sh all
+scripts/e2e/05_admin.sh all
+scripts/e2e/status.sh
 ```
 
 To fund FUNDER, get testnet SUI from <https://faucet.sui.io> and testnet USDC from <https://faucet.circle.com>. Without a FUNDER, skip `fund` and fund each address `check` names from the faucets instead.
 
 For a PAS vault, use `03_create_vault.sh --kind pas` instead. Everything else is the same.
 
+A PAS vault's shares move only with `04_user.sh transfer`, not from a wallet. A wallet builds a share transfer from the template the vault registers, which calls the package by its MVR name, `@upshiftfinance/vault`. That name resolves to the released package, not to the one this run published, so the wallet's transfer fails.
+
 `05_admin.sh all`'s `charge-fees` and `collect-fees` succeed but emit no events. The management fee accrues by the second on the vault's assets: on the run's ~1.2 USDC at the default 10%/yr, the few minutes of a run add up to less than one base unit, which rounds to 0. To see `ManagementFeeCharged` and `FeesCollected`, wait at least an hour (about 14 base units by then), then:
 
 ```sh
-scripts/curator/05_admin.sh charge-fees
-scripts/curator/05_admin.sh collect-fees    # the fee goes to FEE_RECIPIENT
+scripts/e2e/05_admin.sh charge-fees
+scripts/e2e/05_admin.sh collect-fees    # the fee goes to FEE_RECIPIENT
 ```
 
 ## Quickstart: manual
@@ -64,17 +66,17 @@ scripts/curator/05_admin.sh collect-fees    # the fee goes to FEE_RECIPIENT
 The same set-up, then one operation at a time:
 
 ```sh
-scripts/curator/03_create_vault.sh --mode queued --cooldown-ms 600000
-scripts/curator/04_user.sh deposit 500000                # USER_A deposits 0.5 USDC
-scripts/curator/04_user.sh deposit 250000 --as USER_B
-scripts/curator/05_admin.sh deploy 300000                # Operator → SUBACCOUNT
-scripts/curator/05_admin.sh report-aum 310000            # the position is worth 0.31 USDC
-scripts/curator/05_admin.sh charge-performance-fee     # the gain is above the watermark
-scripts/curator/04_user.sh request 200000                # prints the request id, e.g. 1
-scripts/curator/05_admin.sh expedite USER_A 1            # due now instead of after the cooldown
-scripts/curator/04_user.sh finalize 1                    # USER_A, the payout address, finalizes
-scripts/curator/05_admin.sh return 300000                # SUBACCOUNT → Operator → vault
-scripts/curator/04_user.sh balance
+scripts/e2e/03_create_vault.sh --mode queued --cooldown-ms 600000
+scripts/e2e/04_user.sh deposit 500000                # USER_A deposits 0.5 USDC
+scripts/e2e/04_user.sh deposit 250000 --as USER_B
+scripts/e2e/05_admin.sh deploy 300000                # Operator → SUBACCOUNT
+scripts/e2e/05_admin.sh report-aum 310000            # the position is worth 0.31 USDC
+scripts/e2e/05_admin.sh charge-performance-fee     # the gain is above the watermark
+scripts/e2e/04_user.sh request 200000                # prints the request id, e.g. 1
+scripts/e2e/05_admin.sh expedite USER_A 1            # due now instead of after the cooldown
+scripts/e2e/04_user.sh finalize 1                    # USER_A, the payout address, finalizes
+scripts/e2e/05_admin.sh return 300000                # SUBACCOUNT → Operator → vault
+scripts/e2e/04_user.sh balance
 ```
 
 `04_user.sh --list` and `05_admin.sh --list` show every operation, its signer and its arguments. Add `--confirm-each` to be asked before each operation.
@@ -103,7 +105,7 @@ Run `04_user.sh all` before `05_admin.sh all`: the admin sequence acts on the re
 
 ## Environment variables
 
-Set in `scripts/curator/curator.env`, copied from [`curator.example.env`](curator.example.env). It is gitignored.
+Set in `scripts/e2e/e2e.env`, copied from [`e2e.example.env`](e2e.example.env). It is gitignored.
 
 | Variable                         | Needed for            | Default                                                  | Example / notes                                                      |
 | -------------------------------- | --------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -123,19 +125,19 @@ Set in `scripts/curator/curator.env`, copied from [`curator.example.env`](curato
 | `ACCOUNT_<NAME>`                 | optional, PAS         | empty                                                    | A PAS Account made outside this run, e.g. `ACCOUNT_USER_A=0x...`     |
 | `VAULT_<PARAM>`                  | optional, 03          | see [Vault parameters](#vault-parameters)                | `VAULT_KIND=pas`, `VAULT_TIMELOCK_MS=120000`                         |
 
-Usually set in the shell, for one command. The scripts also read them from `curator.env`, so never leave `CURATOR_MAINNET=1` in a config file, where it would apply to every command:
+Usually set in the shell, for one command. The scripts also read them from `e2e.env`, so never leave `E2E_MAINNET=1` in a config file, where it would apply to every command:
 
-| Variable          | Effect                                                                                    |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `CURATOR_MAINNET` | `1` lets a script run when `NETWORK=mainnet`. Without it, every script stops.             |
-| `CURATOR_YES`     | `1` answers the y/N questions off mainnet, for unattended runs. Never answers on mainnet. |
-| `CURATOR_CONFIG`  | Another config file, e.g. to keep a testnet and a localnet setup side by side.            |
+| Variable      | Effect                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------- |
+| `E2E_MAINNET` | `1` lets a script run when `NETWORK=mainnet`. Without it, every script stops.             |
+| `E2E_YES`     | `1` answers the y/N questions off mainnet, for unattended runs. Never answers on mainnet. |
+| `E2E_CONFIG`  | Another config file, e.g. to keep a testnet and a localnet setup side by side.            |
 
 `lib.sh` also sets `DEPLOYMENTS` to the run's records, which the runbooks' `load_ids` reads. Don't set it by hand.
 
 ## Vault parameters
 
-Flags of `03_create_vault.sh`. Each can also be set as `VAULT_<NAME>` in `curator.env`, and a flag overrides the file. `03_create_vault.sh --help` prints the values that would be used now. Amounts are in base units (USDC has 6 decimals: `1000000` is 1 USDC).
+Flags of `03_create_vault.sh`. Each can also be set as `VAULT_<NAME>` in `e2e.env`, and a flag overrides the file. `03_create_vault.sh --help` prints the values that would be used now. Amounts are in base units (USDC has 6 decimals: `1000000` is 1 USDC).
 
 | Flag                      | Default                                               | Notes                                                    |
 | ------------------------- | ----------------------------------------------------- | -------------------------------------------------------- |
@@ -183,10 +185,10 @@ Flags of `03_create_vault.sh`. Each can also be set as `VAULT_<NAME>` in `curato
 | Owner: settings | `set-limits <cap> <max-dep> <max-wd>`, `set-min-deposit`, `set-cooldown`, `set-aum-limits`, `set-instant-fee`, `set-fee-recipients <addr:ppm>...`, `metadata`                               |
 | Owner: timelock | `schedule-mgmt-fee <bps>`, `cancel-mgmt-fee`, `execute-mgmt-fee`                                                                                                                            |
 | Owner: roles    | `grant-operator`, `revoke-operator`, `grant-pauser`, `revoke-pauser`, `register-subaccount`, `deregister-subaccount`, `attach-queue`, `detach-queue`, `nominate-owner`, `cancel-nomination` |
-| Nominee         | `accept-owner <nominee>`, then set `OWNER` in `curator.env`                                                                                                                                 |
+| Nominee         | `accept-owner <nominee>`, then set `OWNER` in `e2e.env`                                                                                                                                     |
 | Owner: PAS      | `allow <addr> <bps>`, `set-deposited <addr> <amount>`, `clawback <user> <shares>`, `seize <user> <id>`                                                                                      |
 
-Addresses can be given as `0x...` or as the name of a `curator.env` variable, such as `USER_B`. Request ids are per user: 1, 2 and so on, as `request` prints them.
+Addresses can be given as `0x...` or as the name of a `e2e.env` variable, such as `USER_B`. Request ids are per user: 1, 2 and so on, as `request` prints them.
 
 ## Reset and re-run
 
@@ -195,13 +197,13 @@ Addresses can be given as `0x...` or as the name of a `curator.env` variable, su
 1. It moves `runs/<network>/current/` to `runs/<network>/archive/<UTC time>/`. Nothing is deleted, and the old IDs stay readable there.
 2. It removes the `[published.<network>]` entry that this run wrote into `packages/upshift_vault/Published.toml`, keeping a copy in the archive. An entry the run didn't write is left alone.
 
-The next `01_publish.sh` then publishes a new core package, and the flow starts again from `02`. Nothing changes on chain: earlier packages and vaults stay where they are. Your `curator.env` and its keys are kept.
+The next `01_publish.sh` then publishes a new core package, and the flow starts again from `02`. Nothing changes on chain: earlier packages and vaults stay where they are. Your `e2e.env` and its keys are kept.
 
 ## Mainnet
 
 | Situation                  | Guard                                                                                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Any script                 | `CURATOR_MAINNET=1` in the shell, and the CLI on mainnet (checked by chain id)                                                             |
+| Any script                 | `E2E_MAINNET=1` in the shell, and the CLI on mainnet (checked by chain id)                                                                 |
 | Every transaction          | A summary (signer, gas from the dry run) and a `y` before signing                                                                          |
 | `01_publish.sh`            | Refuses if `Published.toml` already records a mainnet publication this run didn't make. Needs a clean `git status`. Type `publish mainnet` |
 | `02_grant_roles.sh`        | Lists each change; type `grant mainnet`                                                                                                    |
@@ -215,7 +217,7 @@ Before the first mainnet publish:
 - [ ] A full testnet run, including a reset, has passed with the same commit
 - [ ] `git status` is clean, and `git rev-parse HEAD` is the commit you mean to publish
 - [ ] `ADMIN` is the wallet that should hold the UpgradeCap: ideally a multisig or hardware wallet, not a hot key
-- [ ] Every role in `curator.env` is the intended mainnet address, and none is a testnet key
+- [ ] Every role in `e2e.env` is the intended mainnet address, and none is a testnet key
 - [ ] Each signer holds SUI for gas; the users hold USDC only for what you plan to deposit
 
 ## Signing outside the keystore

@@ -2,7 +2,7 @@
 # CREATOR creates a vault for OWNER, as docs/runbooks/create-vault.md does: an immutable share
 # package, its currency, the vault, then OWNER's set-up (subaccount, Pauser, queue, PAS list).
 #   03_create_vault.sh [--kind coin|pas] [--mode queued|instant] [--<param> VALUE]...
-# Each parameter's default can be set in curator.env as VAULT_<PARAM>; a flag overrides both.
+# Each parameter's default can be set in e2e.env as VAULT_<PARAM>; a flag overrides both.
 # Run with --help for the parameters and their values for this network.
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -72,9 +72,9 @@ case "${VAULT_MODE}" in queued | instant) ;; *) die "--mode is queued or instant
 case "${VAULT_SYMBOL}" in "" | [!${UPPER}]* | *[!${UPPER}0123456789]*) die "--symbol takes capital letters and digits, starting with a letter" ;; esac
 # They become Move byte-string literals in the share package.
 case "${VAULT_NAME}${VAULT_DESCRIPTION}" in *'"'* | *'\'*) die "--name and --description cannot hold \" or \\" ;; esac
-[ "${VAULT_KIND}" != pas ] || [ -n "${PAS_NAMESPACE-}" ] || die "a PAS vault needs PAS_NAMESPACE and PAS_TEMPLATES in ${CURATOR_CONFIG}"
+[ "${VAULT_KIND}" != pas ] || [ -n "${PAS_NAMESPACE-}" ] || die "a PAS vault needs PAS_NAMESPACE and PAS_TEMPLATES in ${E2E_CONFIG}"
 for name in ADMIN CREATOR OWNER OPERATOR PAUSER SUBACCOUNT FEE_RECIPIENT; do
-  _address 03_create_vault "${name}" > /dev/null || die "set ${name} in ${CURATOR_CONFIG}"
+  _address 03_create_vault "${name}" > /dev/null || die "set ${name} in ${E2E_CONFIG}"
 done
 
 load_ids > /dev/null
