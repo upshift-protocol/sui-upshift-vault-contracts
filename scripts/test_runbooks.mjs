@@ -989,6 +989,19 @@ async function verifyRunbooks({ client, reject, temporary, clientArgs }) {
   console.log(
     "  PASS  the Owner seizes shares from an account and from a pending request, into the Owner's account",
   );
+
+  // A PAS vault owned by its creator: there is no nomination, so step 5 leaves out accept_owner.
+  sh.values = { ...coinValues, OWNER: creator };
+  const selfOwnedShare = await shareCurrency("UPV4", "Upshift Vault 4", decided);
+  await sh.block(creating("4. Create the vault (`CREATOR`)", 1));
+  const selfOwnedId = await sh.value("VAULT");
+  const selfOwnedEvents = async (record, type) =>
+    emitted(await json(`${selfOwnedShare.records}/${record}`), core, type);
+  assert.deepEqual(await selfOwnedEvents("create-vault.json", "OwnerNominated"), []);
+  await sh.block(creating("5. Accept and configure the vault (`OWNER`)"));
+  assert.deepEqual(await selfOwnedEvents("configure.json", "OwnerAccepted"), []);
+  assert.equal((await client("object", selfOwnedId)).content.roles.owner, creator);
+  console.log("  PASS  a PAS vault owned by its creator is configured without an acceptance");
   sh.values = coinValues;
 
   // === operations.md ===
