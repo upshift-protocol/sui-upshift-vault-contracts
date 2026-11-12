@@ -140,6 +140,8 @@ const ENotListed: vector<u8> = b"Address is not listed for this vault";
 const EPasVault: vector<u8> = b"Vault holds PAS shares; use pas_entry";
 #[error(code = 38)]
 const ESubaccountDenied: vector<u8> = b"Subaccount is on the asset's deny list";
+#[error(code = 39)]
+const EAssetPaused: vector<u8> = b"The asset's issuer has paused it";
 
 // === Types ===
 
@@ -663,8 +665,9 @@ public fun deregister_subaccount<Asset, Share>(
 
 /// Move idle capital to a registered subaccount, increasing deployed AUM.
 /// `deny_list` is the system DenyList (0x403).
-/// Aborts for an unregistered destination, one on the asset's deny list, a zero amount or
-/// insufficient idle capital. NAV is unchanged; available while paused.
+/// Aborts for an unregistered destination, one on the asset's deny list, an asset its issuer
+/// has paused, a zero amount or insufficient idle capital. NAV is unchanged; available while
+/// paused.
 public fun operator_withdraw<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -676,12 +679,14 @@ public fun operator_withdraw<Asset, Share>(
     registry.assert_valid_version();
     // With no subaccount registered, every destination fails here.
     assert!(vault.subaccounts.contains(subaccount), ESubaccountNotRegistered);
-    // A denied address cannot spend the asset, so capital sent there could never come back.
-    // The next-epoch list also holds addresses denied during the current epoch.
+    // A denied address cannot spend the asset, nor can anyone while the issuer pauses it, so
+    // capital sent there could not come back. The next-epoch state also holds a deny or a
+    // pause made during the current epoch.
     assert!(
         !coin::deny_list_v2_contains_next_epoch<Asset>(deny_list, subaccount),
         ESubaccountDenied,
     );
+    assert!(!coin::deny_list_v2_is_global_pause_enabled_next_epoch<Asset>(deny_list), EAssetPaused);
     assert!(amount > 0, EZeroAmount);
     assert!(amount <= vault.idle.value(), EInsufficientLiquidity);
 

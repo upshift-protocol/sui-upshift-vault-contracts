@@ -12,10 +12,9 @@
 ///
 /// The two are in one module on purpose: the prover uses the proven spec of a function that
 /// has a loop only inside the module that declares it, and an assumed spec likewise, and the
-/// vault functions call such fee functions. Two specs here are assumed, not proven: `pow_spec`,
+/// vault functions call such fee functions. Three specs here are assumed, not proven: `pow_spec`,
 /// about the standard library, on which the share price and everything about the performance
-/// fee rely; and `deny_list_v2_contains_next_epoch_spec`, about the framework's deny list,
-/// which `operator_withdraw` reads.
+/// fee rely; and the specs of the two framework deny-list reads that `operator_withdraw` makes.
 module upshift_vault_specs::fees_and_vault_specs;
 
 use std::integer::Integer;
@@ -481,6 +480,13 @@ fun pow_spec(base: u128, exponent: u8): u128 {
 #[mode(spec), ext(spec(target = sui::coin::deny_list_v2_contains_next_epoch))]
 fun deny_list_v2_contains_next_epoch_spec<T>(deny_list: &DenyList, addr: address): bool {
     sui::coin::deny_list_v2_contains_next_epoch<T>(deny_list, addr)
+}
+
+/// Assumed, not proven, for the same reason: reading the asset's global pause returns some
+/// value and does not abort.
+#[mode(spec), ext(spec(target = sui::coin::deny_list_v2_is_global_pause_enabled_next_epoch))]
+fun deny_list_v2_is_global_pause_enabled_next_epoch_spec<T>(deny_list: &DenyList): bool {
+    sui::coin::deny_list_v2_is_global_pause_enabled_next_epoch<T>(deny_list)
 }
 
 /// The price of one whole share: floor(10^decimals * A / S), and 10^decimals while no shares

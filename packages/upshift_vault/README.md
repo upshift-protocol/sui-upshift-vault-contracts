@@ -132,7 +132,7 @@ sequenceDiagram
 ```
 
 - Capital goes only to subaccounts the Owner registered. A return cannot exceed deployed AUM, so a gain is reported first.
-- `operator_withdraw` takes the system deny list (`0x403`) and aborts for a subaccount the asset's issuer has denied, from the moment of the deny: such a subaccount could not send the capital back.
+- `operator_withdraw` takes the system deny list (`0x403`) and aborts for a subaccount the asset's issuer has denied, or while the issuer pauses the asset, from the moment of the deny or the pause: the capital could not be sent back.
 - The vault cannot pull capital back. Whoever controls the subaccount sends it to an Operator, who returns it with `operator_deposit`. A return names no subaccount.
 - A subaccount can be deregistered while capital is out. That capital stays in deployed AUM and can still be returned.
 - No value can be reported while deployed AUM is zero.
