@@ -19,7 +19,7 @@ A = total assets, S = total supply, NAV = idle + deployed − fee pool. "In full
 ## What is assumed
 
 - `std::u128::pow` returns base^exponent and aborts only on overflow. The prover cannot follow its loop. The specs of the share price and of everything about the performance fee rely on this.
-- `sui::coin::deny_list_v2_contains_next_epoch`, which `operator_withdraw` calls, returns without aborting. The prover cannot model the DenyList's dynamic fields; no spec depends on its result.
+- `sui::coin::deny_list_v2_contains_next_epoch` and `deny_list_v2_is_global_pause_enabled_next_epoch`, which `operator_withdraw` calls, return without aborting. The prover cannot model the DenyList's dynamic fields; no spec depends on its result.
 - A vault has its TreasuryCap attached. Creation attaches it and nothing removes it; each `vault` spec proves that it is still attached afterwards.
 
 ## What is not covered

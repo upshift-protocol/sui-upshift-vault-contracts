@@ -211,7 +211,7 @@ fun setup_currencies(
         b"".to_string(),
         scenario.ctx(),
     );
-    let asset_deny_cap = asset_init.make_regulated(false, scenario.ctx());
+    let asset_deny_cap = asset_init.make_regulated(true, scenario.ctx());
     let (asset_currency, asset_metadata) = asset_init.finalize_unwrap_for_testing(scenario.ctx());
     let (mut share_init, treasury) = coin_registry.new_currency<TEST_SHARE>(
         share_decimals,
@@ -635,6 +635,20 @@ fun capital_is_not_sent_to_a_subaccount_on_the_asset_deny_list() {
         &mut env.deny_list,
         &mut env.asset_deny_cap,
         SUBACCOUNT,
+        env.scenario.ctx(),
+    );
+    env.operator_deploys(&mut vault, SUBACCOUNT, 1);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EAssetPaused, location = vault)]
+fun capital_is_not_sent_while_the_asset_issuer_pauses_the_asset() {
+    let (mut env, mut vault) = setup_vault(config());
+    destroy(env.deposit(&mut vault, 1_000_000));
+    env.owner_registers(&mut vault, SUBACCOUNT);
+    coin::deny_list_v2_enable_global_pause(
+        &mut env.deny_list,
+        &mut env.asset_deny_cap,
         env.scenario.ctx(),
     );
     env.operator_deploys(&mut vault, SUBACCOUNT, 1);

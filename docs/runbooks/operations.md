@@ -43,7 +43,7 @@ SIGNATURE=$(sign_tx OPERATOR)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`. Check `OperatorWithdrew`. `@0x403` is the system deny list: the call aborts with `ESubaccountDenied` when the asset's issuer has denied the subaccount, which could then never send the capital back.
+The capital goes to the subaccount's address balance, and deployed AUM rises by `AMOUNT`. Check `OperatorWithdrew`. `@0x403` is the system deny list: the call aborts with `ESubaccountDenied` when the asset's issuer has denied the subaccount, and with `EAssetPaused` while the issuer pauses the asset: the capital could not be sent back.
 
 ## Report deployed AUM (`OPERATOR`)
 

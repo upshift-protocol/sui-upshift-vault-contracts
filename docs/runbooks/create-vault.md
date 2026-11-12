@@ -245,12 +245,14 @@ Check `PasVaultCreated`, which names the Policy, besides the events above. The P
 
 ## 5. Accept and configure the vault (`OWNER`)
 
-One transaction, within 24 hours of step 4: `accept_owner` first, then the calls this vault needs. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
+One transaction, within 24 hours of step 4: `accept_owner` first when `OWNER` is not `CREATOR`, then the calls this vault needs. When `CREATOR` is also `OWNER`, it holds the vault already and there is no nomination to accept. For example, a subaccount and the withdrawal queue, as [steps 4 and 5 in one transaction](#steps-4-and-5-in-one-transaction) set them up:
 
 ```sh
 RECORD="${VAULT_RECORDS}/configure.json"
-build_tx OWNER ptb \
-  --move-call "${CORE}::vault::accept_owner<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6 \
+ACCEPT=()
+[ "${OWNER}" = "${CREATOR}" ] || ACCEPT=(--move-call \
+  "${CORE}::vault::accept_owner<${ASSET},${SHARE}>" "@${VAULT}" "@${REGISTRY}" @0x6)
+build_tx OWNER ptb "${ACCEPT[@]}" \
   --move-call "${CORE}::vault::auth<${ASSET},${SHARE},${ORIGINAL}::roles::OwnerRole>" \
     "@${VAULT}" "@${REGISTRY}" \
   --assign owner_auth \
@@ -262,7 +264,7 @@ SIGNATURE=$(sign_tx OWNER)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Check `OwnerAccepted` from `CREATOR` to `OWNER`, `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
+Check `OwnerAccepted` from `CREATOR` to `OWNER` when they differ, `SubaccountRegistered` and `QueueAttached`. Other calls that may belong here are in [settings and roles](settings.md#change-settings-owner).
 
 For a PAS vault, `OWNER` also [lists the addresses](settings.md#list-an-address-and-its-deposit-allocation-owner) that may use it, in this transaction or right after it.
 
