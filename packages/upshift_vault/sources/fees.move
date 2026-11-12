@@ -263,6 +263,8 @@ public(package) fun accrue_management_fee(
 
 /// Calculate performance fees and advance the watermark to the gross pre-fee price.
 /// The price is derived here from the totals the gain is measured on, so the two cannot disagree.
+/// The watermark is stored rounded up: rounded down, the next charge would take again the part
+/// of this gain below one price unit, which at low decimals is most of a unit of price.
 /// With no shares outstanding there is no holder whose gain to charge.
 /// Aborts before the watermark window elapses, with no shares outstanding, without a price
 /// above the watermark, or where share_math::share_price aborts.
@@ -287,7 +289,7 @@ public(package) fun crystallize_performance_fee(
         decimals,
         state.performance_fee_rate,
     );
-    state.high_watermark = share_price;
+    state.high_watermark = share_math::share_price_rounded_up(total_assets, total_supply, decimals);
     state.watermark_updated_ms = now_ms;
     fee
 }

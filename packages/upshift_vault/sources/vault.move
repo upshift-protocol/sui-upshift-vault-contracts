@@ -7,8 +7,9 @@ use std::{string::String, type_name};
 use sui::{
     balance::{Self, Balance},
     clock::Clock,
-    coin::{Coin, TreasuryCap},
+    coin::{Self, Coin, TreasuryCap},
     coin_registry::{Currency, MetadataCap},
+    deny_list::DenyList,
     derived_object,
     dynamic_field as df,
     dynamic_object_field as dof,
@@ -137,6 +138,10 @@ const ENotPauser: vector<u8> = b"Only the Owner or a Pauser may pause";
 const ENotListed: vector<u8> = b"Address is not listed for this vault";
 #[error(code = 37)]
 const EPasVault: vector<u8> = b"Vault holds PAS shares; use pas_entry";
+#[error(code = 38)]
+const ESubaccountDenied: vector<u8> = b"Subaccount is on the asset's deny list";
+#[error(code = 39)]
+const EAssetPaused: vector<u8> = b"The asset's issuer has paused it";
 
 // === Types ===
 
@@ -184,6 +189,9 @@ public struct Vault<phantom Asset, phantom Share> has key {
 // === Creation and authorization ===
 
 /// Create a derived vault and attach both share capabilities as dynamic object fields.
+/// The creator is the Owner until the Owner in `params` accepts, as in a handover: a
+/// mistyped Owner never takes control, and the creator can still pause, configure or
+/// nominate again. An Owner in `params` that is the creator is the Owner at once.
 /// Aborts for nonzero supply, mismatched decimals or decimals above 18, a regulated share
 /// currency, and an Owner that is the vault's or the Registry's own address.
 /// The share type must have `key`, as a type registered through the CoinRegistry has. A
@@ -230,9 +238,15 @@ public(package) fun new<Asset, Share: key>(
     id.add(TreasuryCapKey(), treasury_cap);
     id.add(MetadataCapKey(), metadata_cap);
 
-    // emit vault created event and grant operators
-    let mut roles = roles::new(option::some(owner), ctx);
-    events::emit_vault_created<Asset, Share>(vault_id, owner);
+    // emit vault created event, nominate the Owner and grant operators
+    let creator = ctx.sender();
+    let mut roles = roles::new(option::some(creator), ctx);
+    events::emit_vault_created<Asset, Share>(vault_id, creator);
+    if (owner != creator) {
+        roles.nominate_owner(owner, clock.timestamp_ms());
+        let expires_at_ms = roles.pending_owner().destroy_some().expires_at_ms();
+        events::emit_owner_nominated<Asset, Share>(vault_id, owner, expires_at_ms);
+    };
     params.operators().do_ref!(|operator| {
         if (roles.grant<OperatorRole>(*operator)) {
             events::emit_role_granted(
@@ -445,7 +459,7 @@ public fun unpause<Asset, Share>(
 
 /// Set the vault-wide deposit cap and the deposit/withdrawal caps of a single call, in asset
 /// base units. The caps bound each call, not the total of a transaction that calls twice.
-/// Existing requests use the current withdrawal cap at finalization.
+/// A pending request keeps the withdrawal cap of its creation if that is higher.
 /// Aborts for a per-call cap of zero. Unchanged caps emit no event.
 public fun update_limits<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
@@ -650,11 +664,14 @@ public fun deregister_subaccount<Asset, Share>(
 }
 
 /// Move idle capital to a registered subaccount, increasing deployed AUM.
-/// Aborts for an unregistered destination, a zero amount or insufficient idle capital.
-/// NAV is unchanged; available while paused.
+/// `deny_list` is the system DenyList (0x403).
+/// Aborts for an unregistered destination, one on the asset's deny list, an asset its issuer
+/// has paused, a zero amount or insufficient idle capital. NAV is unchanged; available while
+/// paused.
 public fun operator_withdraw<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
+    deny_list: &DenyList,
     _auth: &Auth<Share, OperatorRole>,
     subaccount: address,
     amount: u64,
@@ -662,6 +679,14 @@ public fun operator_withdraw<Asset, Share>(
     registry.assert_valid_version();
     // With no subaccount registered, every destination fails here.
     assert!(vault.subaccounts.contains(subaccount), ESubaccountNotRegistered);
+    // A denied address cannot spend the asset, nor can anyone while the issuer pauses it, so
+    // capital sent there could not come back. The next-epoch state also holds a deny or a
+    // pause made during the current epoch.
+    assert!(
+        !coin::deny_list_v2_contains_next_epoch<Asset>(deny_list, subaccount),
+        ESubaccountDenied,
+    );
+    assert!(!coin::deny_list_v2_is_global_pause_enabled_next_epoch<Asset>(deny_list), EAssetPaused);
     assert!(amount > 0, EZeroAmount);
     assert!(amount <= vault.idle.value(), EInsufficientLiquidity);
 
@@ -967,8 +992,8 @@ public fun operator_expedite_withdrawal<Asset, Share>(
 /// Burn escrow, consume the request and send the current gross payout without a fee.
 /// The request owner may call it, and so may its named finalizer, or anyone when none is
 /// named. One day after the request became eligible, anyone may call it.
-/// Aborts if paused, outside the request window, unauthorized or underfunded.
-/// Recheck the current gross withdrawal cap.
+/// Aborts if paused, outside the request window, unauthorized or underfunded, or above the
+/// gross withdrawal cap: the higher of the request's and the current one.
 public fun finalize_withdrawal<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1007,9 +1032,13 @@ public fun finalize_withdrawal_checked<Asset, Share>(
         vault.assert_listed(payout);
     };
     let burned = request.shares();
-    // Valued and capped at the price and cap of this moment, not those of the request.
+    // Valued at the price of this moment. A cap lowered after the request does not apply to it,
+    // as a changed cooldown or fulfillment window does not.
     let assets = vault.assets_for(burned);
-    assert!(assets <= vault.max_withdrawal_amount, EAboveMaxWithdrawal);
+    assert!(
+        assets <= request.max_withdrawal_amount().max(vault.max_withdrawal_amount),
+        EAboveMaxWithdrawal,
+    );
     // A caller who set a minimum sees the slippage error, including for a zero payout.
     assert!(assets >= min_assets_out, ESlippageExceeded);
     assert!(assets > 0, EZeroAssets);
@@ -1172,6 +1201,7 @@ public(package) fun request_withdrawal<Asset, Share>(
         finalizer,
         vault.cooldown_ms,
         vault.fulfillment_window_ms,
+        vault.max_withdrawal_amount,
         clock,
     );
     vault.open_request(escrowed);

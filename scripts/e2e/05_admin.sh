@@ -62,7 +62,14 @@ operator_call() { role_call Operator vault "$@"; }
 open_call() { step OPERATOR "${OP_RECORD}" ptb --move-call "${CORE}::vault::$1$(vt)" "@${VAULT}" "@${REGISTRY}" "${@:2}"; }
 need() { [ -n "${2-}" ] || die "$1"; }
 
-op_deploy() { need "deploy <amount>" "$1" && operator_call operator_withdraw "@${SUBACCOUNT}" "$1"; }
+# operator_withdraw also takes the system DenyList (0x403), before the Auth.
+op_deploy() {
+  need "deploy <amount>" "$1"
+  ARGS=()
+  auth_args Operator operator_auth
+  ARGS+=(--move-call "${CORE}::vault::operator_withdraw$(vt)" "@${VAULT}" "@${REGISTRY}" @0x403 operator_auth "@${SUBACCOUNT}" "$1")
+  step OPERATOR "${OP_RECORD}" ptb "${ARGS[@]}"
+}
 # SUBACCOUNT sends the capital to OPERATOR, which returns it to the vault.
 op_return() {
   need "return <amount>" "$1"

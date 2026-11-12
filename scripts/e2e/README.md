@@ -52,6 +52,10 @@ To fund FUNDER, get testnet SUI from <https://faucet.sui.io> and testnet USDC fr
 
 For a PAS vault, use `03_create_vault.sh --kind pas` instead. Everything else is the same.
 
+`03_create_vault.sh` makes `CREATOR` the vault's Owner at first and nominates `OWNER`, who accepts in the set-up transaction it signs right after. `OWNER` must accept within 24 hours of the vault's creation; see [Troubleshooting](#troubleshooting) when a run stopped for longer between the two.
+
+`02_grant_roles.sh --protocol-admin ADDR` adds a second ProtocolAdmin in two steps: `ADMIN` proposes it, then `ADDR` signs its own acceptance. `ADDR` holds the role only once it accepts. Revocations (`--revoke-protocol-admin`) run last, after the acceptances.
+
 A PAS vault's shares move only with `04_user.sh transfer`, not from a wallet. A wallet builds a share transfer from the template the vault registers, which calls the package by its MVR name, `@upshiftfinance/vault`. That name resolves to the released package, not to the one this run published, so the wallet's transfer fails.
 
 `05_admin.sh all`'s `charge-fees` and `collect-fees` succeed but emit no events. The management fee accrues by the second on the vault's assets: on the run's ~1.2 USDC at the default 10%/yr, the few minutes of a run add up to less than one base unit, which rounds to 0. To see `ManagementFeeCharged` and `FeesCollected`, wait at least an hour (about 14 base units by then), then:
@@ -107,23 +111,23 @@ Run `04_user.sh all` before `05_admin.sh all`: the admin sequence acts on the re
 
 Set in `scripts/e2e/e2e.env`, copied from [`e2e.example.env`](e2e.example.env). It is gitignored.
 
-| Variable                         | Needed for            | Default                                                  | Example / notes                                                      |
-| -------------------------------- | --------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
-| `NETWORK`                        | every script          | `testnet`                                                | `localnet`, `testnet` or `mainnet`; must match the CLI's active env  |
-| `ADMIN`                          | 01, 02                | (none)                                                   | Publishes; holds the UpgradeCap and the first ProtocolAdminRole      |
-| `CREATOR`                        | 03                    | (none)                                                   | Gets VaultCreatorRole in 02                                          |
-| `OWNER`                          | 03, 05                | (none)                                                   | The vault's Owner. After `accept-owner`, set it to the new Owner     |
-| `OPERATOR`                       | 03, 05                | (none)                                                   | The curator: capital, AUM, expedite; also signs fee charges          |
-| `PAUSER`                         | 03, 05                | (none)                                                   | May pause                                                            |
-| `SUBACCOUNT`                     | 03, 05                | (none)                                                   | Receives deployed capital and returns it                             |
-| `FEE_RECIPIENT`                  | 03                    | (none)                                                   | Receives every fee at first; only receives, needs no SUI             |
-| `USER_A`, `USER_B`               | 04, 05 `all`          | (none)                                                   | Holders. On a PAS vault, listed at creation                          |
-| `FINALIZER`                      | optional              | empty                                                    | Named finalizer of A's first request in `all`; listed on a PAS vault |
-| `FUNDER`                         | `00_accounts.sh fund` | empty                                                    | Pays each role's SUI and the users' USDC (localnet, testnet)         |
-| `ASSET`, `ASSET_CURRENCY`        | 03, 04, 05            | the network's USDC and its `Currency` (testnet, mainnet) | Required on localnet                                                 |
-| `PAS_NAMESPACE`, `PAS_TEMPLATES` | a PAS vault           | the network's (testnet, mainnet)                         | Required on localnet                                                 |
-| `ACCOUNT_<NAME>`                 | optional, PAS         | empty                                                    | A PAS Account made outside this run, e.g. `ACCOUNT_USER_A=0x...`     |
-| `VAULT_<PARAM>`                  | optional, 03          | see [Vault parameters](#vault-parameters)                | `VAULT_KIND=pas`, `VAULT_TIMELOCK_MS=120000`                         |
+| Variable                         | Needed for            | Default                                                  | Example / notes                                                                           |
+| -------------------------------- | --------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `NETWORK`                        | every script          | `testnet`                                                | `localnet`, `testnet` or `mainnet`; must match the CLI's active env                       |
+| `ADMIN`                          | 01, 02                | (none)                                                   | Publishes; holds the UpgradeCap and the first ProtocolAdminRole                           |
+| `CREATOR`                        | 03                    | (none)                                                   | Gets VaultCreatorRole in 02                                                               |
+| `OWNER`                          | 03, 05                | (none)                                                   | The vault's Owner; accepts the vault in 03. After `accept-owner`, set it to the new Owner |
+| `OPERATOR`                       | 03, 05                | (none)                                                   | The curator: capital, AUM, expedite; also signs fee charges                               |
+| `PAUSER`                         | 03, 05                | (none)                                                   | May pause                                                                                 |
+| `SUBACCOUNT`                     | 03, 05                | (none)                                                   | Receives deployed capital and returns it                                                  |
+| `FEE_RECIPIENT`                  | 03                    | (none)                                                   | Receives every fee at first; only receives, needs no SUI                                  |
+| `USER_A`, `USER_B`               | 04, 05 `all`          | (none)                                                   | Holders. On a PAS vault, listed at creation                                               |
+| `FINALIZER`                      | optional              | empty                                                    | Named finalizer of A's first request in `all`; listed on a PAS vault                      |
+| `FUNDER`                         | `00_accounts.sh fund` | empty                                                    | Pays each role's SUI and the users' USDC (localnet, testnet)                              |
+| `ASSET`, `ASSET_CURRENCY`        | 03, 04, 05            | the network's USDC and its `Currency` (testnet, mainnet) | Required on localnet                                                                      |
+| `PAS_NAMESPACE`, `PAS_TEMPLATES` | a PAS vault           | the network's (testnet, mainnet)                         | Required on localnet                                                                      |
+| `ACCOUNT_<NAME>`                 | optional, PAS         | empty                                                    | A PAS Account made outside this run, e.g. `ACCOUNT_USER_A=0x...`                          |
+| `VAULT_<PARAM>`                  | optional, 03          | see [Vault parameters](#vault-parameters)                | `VAULT_KIND=pas`, `VAULT_TIMELOCK_MS=120000`                                              |
 
 Usually set in the shell, for one command. The scripts also read them from `e2e.env`, so never leave `E2E_MAINNET=1` in a config file, where it would apply to every command:
 
@@ -226,14 +230,15 @@ When the CLI keystore has no key for a signer, such as a Ledger, a multisig or a
 
 ## Troubleshooting
 
-| Symptom                                          | Cause / fix                                                                                                                        |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `the active environment is chain …, not testnet` | `sui client switch --env <NETWORK>`                                                                                                |
-| `already records a testnet publication`          | A publication from another run. Run `reset.sh` (it only removes its own entry), or remove the entry from `Published.toml` yourself |
-| Dry run aborts in `vault::deposit` or `redeem`   | Paused vault, a limit (min deposit, max per transaction, deposit cap), or instant redemption on a queued vault                     |
-| `ENotListed`                                     | PAS: the sender, receiver or payout isn't on the list. `05_admin.sh allow <addr> 10000`                                            |
-| `ENotEligibleYet`                                | The request's cooldown hasn't passed: wait, or `05_admin.sh expedite <user> <id>`                                                  |
-| `payment: … holds less than …`                   | Fund the address; `00_accounts.sh check` shows balances                                                                            |
-| A script stopped halfway                         | Rerun it: steps that succeeded are skipped                                                                                         |
-| `no vault in this run yet`                       | Run `03_create_vault.sh` (after a reset, from `01`)                                                                                |
-| `… was started with other parameters`            | `03_create_vault.sh` resumes a vault with the parameters in its `params` record. Rerun with those, or pick another `--symbol`      |
+| Symptom                                           | Cause / fix                                                                                                                                                                                                       |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the active environment is chain …, not testnet`  | `sui client switch --env <NETWORK>`                                                                                                                                                                               |
+| `already records a testnet publication`           | A publication from another run. Run `reset.sh` (it only removes its own entry), or remove the entry from `Published.toml` yourself                                                                                |
+| Dry run aborts in `vault::deposit` or `redeem`    | Paused vault, a limit (min deposit, max per transaction, deposit cap), or instant redemption on a queued vault                                                                                                    |
+| `ENotListed`                                      | PAS: the sender, receiver or payout isn't on the list. `05_admin.sh allow <addr> 10000`                                                                                                                           |
+| `ENotEligibleYet`                                 | The request's cooldown hasn't passed: wait, or `05_admin.sh expedite <user> <id>`                                                                                                                                 |
+| `payment: … holds less than …`                    | Fund the address; `00_accounts.sh check` shows balances                                                                                                                                                           |
+| A script stopped halfway                          | Rerun it: steps that succeeded are skipped                                                                                                                                                                        |
+| `no vault in this run yet`                        | Run `03_create_vault.sh` (after a reset, from `01`)                                                                                                                                                               |
+| Dry run aborts in `roles` during 03's `configure` | `OWNER` did not accept within 24 hours of creation. `CREATOR`, still the Owner, nominates `OWNER` again as the [settings runbook](../../docs/runbooks/settings.md) does; then rerun 03. Or use another `--symbol` |
+| `… was started with other parameters`             | `03_create_vault.sh` resumes a vault with the parameters in its `params` record. Rerun with those, or pick another `--symbol`                                                                                     |

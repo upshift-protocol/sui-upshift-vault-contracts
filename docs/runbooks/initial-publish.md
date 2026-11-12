@@ -65,20 +65,32 @@ execute_and_record "${RECORD}" "${SIGNATURE}"
 
 Check one `RoleGranted` event: VaultCreatorRole for `CREATOR`.
 
-## 4. Grant a second ProtocolAdmin (`ADMIN`), if decided
+## 4. Add a second ProtocolAdmin (`ADMIN`, then `SECOND_ADMIN`), if decided
+
+`ADMIN` proposes; `SECOND_ADMIN` holds the role only once it accepts, so a mistyped address never becomes an administrator.
 
 ```sh
 SECOND_ADMIN=0x...                # held apart from ADMIN
-RECORD="deployments/${NETWORK}/core/grant-protocol-admin.json"
+RECORD="deployments/${NETWORK}/core/propose-protocol-admin.json"
 build_tx ADMIN ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
-  --move-call "${CORE}::registry::grant_protocol_admin" "@${REGISTRY}" admin_auth "@${SECOND_ADMIN}"
+  --move-call "${CORE}::registry::propose_protocol_admin" "@${REGISTRY}" admin_auth "@${SECOND_ADMIN}"
 SIGNATURE=$(sign_tx ADMIN)
 execute_and_record "${RECORD}" "${SIGNATURE}"
 ```
 
-Check one `RoleGranted` event: ProtocolAdminRole for `SECOND_ADMIN`.
+Check one `ProtocolAdminProposed` event for `SECOND_ADMIN`. Then `SECOND_ADMIN` accepts:
+
+```sh
+RECORD="deployments/${NETWORK}/core/accept-protocol-admin.json"
+build_tx SECOND_ADMIN ptb \
+  --move-call "${CORE}::registry::accept_protocol_admin" "@${REGISTRY}"
+SIGNATURE=$(sign_tx SECOND_ADMIN)
+execute_and_record "${RECORD}" "${SIGNATURE}"
+```
+
+Check one `RoleGranted` event: ProtocolAdminRole for `SECOND_ADMIN`. A proposal does not expire; `cancel_protocol_admin_proposal` withdraws one.
 
 ## 5. Check
 
@@ -104,20 +116,38 @@ git push origin "$(release_tag)"
 
 ## Fallback: publish from a deployer key
 
-If `ADMIN`'s wallet cannot sign a publish, a temporary deployer key publishes: the client's active address. It then hands everything to `ADMIN` at once.
+If `ADMIN`'s wallet cannot sign a publish, a temporary deployer key publishes: the client's active address. It then hands everything to `ADMIN` in three transactions: the deployer proposes `ADMIN`, `ADMIN` accepts, and only then does the deployer step down and transfer the UpgradeCap. A mistyped `ADMIN` cannot accept, so the deployer keeps administration and the UpgradeCap.
 
 ```sh
 DEPLOYER=$(sui client active-address)
 run_and_record "deployments/${NETWORK}/core/publish.json" sui client publish packages/upshift_vault --json
 load_ids
+run_and_record "deployments/${NETWORK}/core/handover-propose.json" sui client ptb \
+  --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
+  --assign admin_auth \
+  --move-call "${CORE}::registry::propose_protocol_admin" "@${REGISTRY}" admin_auth "@${ADMIN}" --json
+```
+
+Check one `ProtocolAdminProposed` event for `ADMIN`. Then `ADMIN` accepts:
+
+```sh
+RECORD="deployments/${NETWORK}/core/handover-accept.json"
+build_tx ADMIN ptb \
+  --move-call "${CORE}::registry::accept_protocol_admin" "@${REGISTRY}"
+SIGNATURE=$(sign_tx ADMIN)
+execute_and_record "${RECORD}" "${SIGNATURE}"
+```
+
+Check one `RoleGranted` event: ProtocolAdminRole for `ADMIN`. Then the deployer steps down:
+
+```sh
 run_and_record "deployments/${NETWORK}/core/handover.json" sui client ptb \
   --move-call "${CORE}::registry::auth<${ORIGINAL}::roles::ProtocolAdminRole>" "@${REGISTRY}" \
   --assign admin_auth \
-  --move-call "${CORE}::registry::grant_protocol_admin" "@${REGISTRY}" admin_auth "@${ADMIN}" \
   --move-call "${CORE}::registry::revoke_protocol_admin" "@${REGISTRY}" admin_auth "@${DEPLOYER}" \
   --transfer-objects "[@${UPGRADE_CAP}]" "@${ADMIN}" --json
 ```
 
-- The authorization taken at the start stays usable after the revocation in the same transaction, and the revocation passes because `ADMIN` was granted first.
-- Check `RoleGranted` for `ADMIN` and `RoleRevoked` for `DEPLOYER`, then the UpgradeCap's owner as in step 5.
+- The revocation passes because `ADMIN` has accepted; a pending proposal does not count toward the last-admin guard.
+- Check `RoleRevoked` for `DEPLOYER`, then the UpgradeCap's owner as in step 5.
 - The client executed this publish, so it wrote `Published.toml` itself; `record_publication` leaves it unchanged. Continue from step 2 to step 6.

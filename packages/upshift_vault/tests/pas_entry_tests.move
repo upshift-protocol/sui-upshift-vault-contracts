@@ -221,7 +221,7 @@ fun create(
     config: Config,
 ): (Vault<TEST_ASSET, TEST_SHARE>, Policy<Balance<TEST_SHARE>>) {
     let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
-    pas_entry::create_vault(
+    let (mut vault, policy) = pas_entry::create_vault(
         &mut env.registry,
         &mut env.namespace,
         &mut env.templates,
@@ -233,7 +233,15 @@ fun create(
         config.build(),
         &env.clock,
         env.scenario.ctx(),
-    )
+    );
+    // The nominated Owner accepts in a transaction of its own; the creator sends the next one.
+    if (vault.roles().pending_owner().is_some()) {
+        let creator = env.scenario.ctx().sender();
+        env.scenario.next_tx(config.owner);
+        vault.accept_owner(&env.registry, &env.clock, env.scenario.ctx());
+        env.scenario.next_tx(creator);
+    };
+    (vault, policy)
 }
 
 /// Simulate a later package having retired this one.
@@ -287,7 +295,10 @@ fun create_vault_marks_the_vault_pas_with_an_empty_list() {
 #[test]
 fun create_vault_emits_pas_vault_created() {
     let (mut env, treasury, metadata) = setup();
-    let (vault, policy) = env.create(treasury, metadata, config());
+    // The creator is the nominated Owner, so creation's events are not followed by acceptance.
+    let mut config = config();
+    config.owner = env.scenario.ctx().sender();
+    let (vault, policy) = env.create(treasury, metadata, config);
     assert_eq!(
         event::events_by_type<PasVaultCreated<TEST_ASSET, TEST_SHARE>>(),
         vector[events::pas_vault_created_for_testing(object::id(&vault), object::id(&policy))],
@@ -326,7 +337,7 @@ fun create_coin_vault(
     metadata: MetadataCap<TEST_SHARE>,
 ): Vault<TEST_ASSET, TEST_SHARE> {
     let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
-    coin_entry::create_vault(
+    let mut vault = coin_entry::create_vault(
         &mut env.registry,
         treasury,
         metadata,
@@ -336,7 +347,12 @@ fun create_coin_vault(
         config().build(),
         &env.clock,
         env.scenario.ctx(),
-    )
+    );
+    let creator = env.scenario.ctx().sender();
+    env.scenario.next_tx(OWNER);
+    vault.accept_owner(&env.registry, &env.clock, env.scenario.ctx());
+    env.scenario.next_tx(creator);
+    vault
 }
 
 #[test]
