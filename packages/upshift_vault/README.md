@@ -106,7 +106,7 @@ Creation aborts for shares already minted, a regulated share currency and more t
 
 - In a Coin vault a request belongs to the sender of the transaction, who shares it in the same PTB with `withdrawal::share`. A `request_id` can be used once per owner. The payout must be an account address.
 - A request pays at the share price of the moment it is finalized. Above `max_withdrawal_amount` or idle capital, finalization aborts and the request stays pending. `vault::finalize_withdrawal_checked` adds a minimum payout.
-- The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible.
+- The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible. The request's storage rebate goes to the gas payer of the finalization: it is the reward for finalizing.
 - The Owner or an Operator expedites a request with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`.
 - `vault::pause` (Owner or Pauser) blocks deposits, redemption, new requests and finalization, not cancellation. Paused time counts toward expiry and the finalizer's day.
 
@@ -138,7 +138,7 @@ sequenceDiagram
 
 Anyone may charge and collect, also while paused. Fees go to the recipients' address balances.
 
-- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. Call it before a deposit. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
+- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. The fee accrues only when this is called; no other call charges it, `charge_performance_fees` included. Call it before a deposit, so that the depositor does not share the fee for the time before, and before `charge_performance_fees`, so that the gain is measured after it. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
 - **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
 - **Instant redemption**: rounds up and joins the collectable fees.
 - `vault::collect_fees` pays the collectable fees and aborts while too little is idle.
@@ -267,6 +267,7 @@ The commands are in the [upgrade runbook](../../docs/runbooks/upgrade.md).
 - Anyone may call `retire_older_versions`. It raises the minimum to the marker of the package called and never lowers it.
 - Earlier code runs until that call, so switch front ends to the new package ID at upgrade time.
 - The newest version cannot be stopped on its own. Fix it with another upgrade; pause is the control for user operations.
+- `fees::collector`, `fees::new_params` and `vault_params::new` take no Registry, so retirement does not stop their earlier versions. The vault checks their values again after its version check: put a new rule there, not only in the constructor.
 
 ## Modules
 
