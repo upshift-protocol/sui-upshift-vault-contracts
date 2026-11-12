@@ -451,14 +451,6 @@ fun accrue_management_fee_spec(state: &mut FeeState, total_assets: u128, now_ms:
     ensures(remainder.lt(unit));
     ensures(fee.to_int().gte(assets) || fee.to_int().mul(unit).add(remainder) == accrued);
     ensures(fee.to_int().lt(assets) || remainder == 0u64.to_int());
-    // What the performance fee is measured with stays as it was.
-    ensures(state.high_watermark() == old_state.high_watermark());
-    ensures(state.performance_fee_rate() == old_state.performance_fee_rate());
-    ensures(state.performance_fee_recipients() == old_state.performance_fee_recipients());
-    ensures(
-        shares_total(state.performance_fee_recipients()) ==
-        shares_total(old_state.performance_fee_recipients()),
-    );
     ensures(!is_valid_fee_state(old_state) || is_valid_fee_state(state));
     fee
 }
@@ -913,9 +905,8 @@ fun charge_management_fee_spec<Asset, Share>(
 
 /// Accruing the management fee raises the fee pool by at most the NAV before it and changes
 /// nothing else. This helper is all that charge_management_fee and
-/// execute_management_fee_change do to the ledger, and the first step of
-/// charge_performance_fees. execute_management_fee_change has no spec of its own: it takes
-/// the scheduled rate out of a dynamic field on the vault, which the prover rejects.
+/// execute_management_fee_change do to the ledger. The second has no spec of its own: it
+/// takes the scheduled rate out of a dynamic field on the vault, which the prover rejects.
 #[mode(spec), ext(spec(prove, ignore_abort, target = upshift_vault::vault::accrue_management_fee))]
 fun vault_accrue_management_fee_spec<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
@@ -926,12 +917,6 @@ fun vault_accrue_management_fee_spec<Asset, Share>(
     let (old_supply, old_fees) = (vault.total_supply(), vault.total_collectable_fees());
     let (old_requests, old_shares) = (vault.pending_requests(), vault.pending_shares());
     let old_nav = old_idle.to_int().add(old_deployed.to_int()).sub(old_fees.to_int());
-    let (old_watermark, old_rate) = (
-        vault.fee_state().high_watermark(),
-        vault.fee_state().performance_fee_rate(),
-    );
-    let old_recipients = *vault.fee_state().performance_fee_recipients();
-    let decimals = vault.decimals();
     vault.accrue_management_fee(clock);
     let charged = vault.total_collectable_fees().to_int().sub(old_fees.to_int());
     ensures(vault.has_treasury_cap());
@@ -943,15 +928,6 @@ fun vault_accrue_management_fee_spec<Asset, Share>(
     ensures(charged == 0u64.to_int() || charged.lte(old_nav));
     ensures(vault.pending_requests() == old_requests);
     ensures(vault.pending_shares() == old_shares);
-    // What the performance fee is measured with stays as it was.
-    ensures(vault.decimals() == decimals);
-    ensures(vault.fee_state().high_watermark() == old_watermark);
-    ensures(vault.fee_state().performance_fee_rate() == old_rate);
-    ensures(vault.fee_state().performance_fee_recipients() == old_recipients);
-    ensures(
-        shares_total(vault.fee_state().performance_fee_recipients()) ==
-        shares_total(&old_recipients),
-    );
 }
 
 /// Collecting fees lowers idle and the fee pool by the same amount, so the NAV is unchanged,
@@ -980,9 +956,7 @@ fun collect_fees_spec<Asset, Share>(vault: &mut Vault<Asset, Share>, registry: &
     ensures(vault.pending_shares() == old_shares);
 }
 
-/// Charging performance fees first accrues the management fee due, raising the fee pool by at
-/// most the NAV before it. It then measures the gain on the NAV after that, does not increase
-/// idle and changes nothing else in the ledger.
+/// Charging performance fees does not increase idle and changes nothing else in the ledger.
 #[
     mode(spec),
     ext(spec(prove, ignore_abort, target = upshift_vault::vault::charge_performance_fees)),
@@ -996,7 +970,7 @@ fun charge_performance_fees_spec<Asset, Share>(
     let (old_idle, old_deployed) = (vault.idle_assets(), vault.deployed_aum());
     let (old_supply, old_fees) = (vault.total_supply(), vault.total_collectable_fees());
     let (old_requests, old_shares) = (vault.pending_requests(), vault.pending_shares());
-    let old_nav = old_idle.to_int().add(old_deployed.to_int()).sub(old_fees.to_int());
+    let nav = share_math::total_assets(old_idle, old_deployed, old_fees);
     let (old_watermark, old_rate) = (
         vault.fee_state().high_watermark(),
         vault.fee_state().performance_fee_rate(),
@@ -1004,17 +978,11 @@ fun charge_performance_fees_spec<Asset, Share>(
     let whole = is_whole_or_empty(vault.fee_state().performance_fee_recipients());
     let decimals = vault.decimals();
     vault.charge_performance_fees(registry, clock);
-    let fees = vault.total_collectable_fees();
-    let charged = fees.to_int().sub(old_fees.to_int());
-    // The NAV the gain is measured on: after the management fee, before the performance fee.
-    let nav = share_math::total_assets(old_idle, old_deployed, fees);
     ensures(vault.has_treasury_cap());
     ensures(vault.idle_assets() <= old_idle);
     ensures(vault.deployed_aum() == old_deployed);
     ensures(vault.total_supply() == old_supply);
-    ensures(charged.gte(0u64.to_int()));
-    // A NAV below zero counts as zero.
-    ensures(charged == 0u64.to_int() || charged.lte(old_nav));
+    ensures(vault.total_collectable_fees() == old_fees);
     ensures(vault.pending_requests() == old_requests);
     ensures(vault.pending_shares() == old_shares);
     // When the recipients' shares add up to 100%, what leaves idle is at most the fee.

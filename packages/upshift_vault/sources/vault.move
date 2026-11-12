@@ -748,18 +748,16 @@ public fun charge_management_fee<Asset, Share>(
 }
 
 /// Crystallize performance fees and pay recipients from idle capital; anyone may call.
-/// Charges the management fee due first, so that the gain is measured after it, whoever calls.
 /// Aborts before the watermark window elapses, with no shares outstanding, without a
 /// price above the watermark, when a fee leaves a recipient's payout at zero or with
 /// insufficient idle capital. With a fee of zero, nothing is paid and the watermark still
-/// moves. Available while paused.
+/// moves. Management fees are not accrued here. Available while paused.
 public fun charge_performance_fees<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
     clock: &Clock,
 ) {
     registry.assert_valid_version();
-    vault.accrue_management_fee(clock);
     let (nav, supply, now_ms) = (vault.net_assets(), vault.total_supply(), clock.timestamp_ms());
     let fee = vault.fee_state.crystallize_performance_fee(nav, supply, vault.decimals, now_ms);
     let recipients = *vault.fee_state.performance_fee_recipients();

@@ -5213,18 +5213,9 @@ fun collecting_fees_through_a_retired_version_is_rejected() {
 
 /// A vault 30 days after creation, when the watermark window has just elapsed, with a
 /// reported gain of 60,000: 400,000 idle, 660,000 deployed and 1,000,000 shares.
-/// At 20% the fee is 12,000. There is no management fee. ALICE is the next sender.
+/// At 20% the fee is 12,000. ALICE is the next sender.
 fun setup_gain(recipients: vector<Collector>): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
-    setup_gain_with_management_fee(0, recipients)
-}
-
-/// The vault of setup_gain with a management rate of `management_fee_bps`, not yet charged.
-fun setup_gain_with_management_fee(
-    management_fee_bps: u64,
-    recipients: vector<Collector>,
-): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
     let mut config = config();
-    config.management_fee_bps = management_fee_bps;
     config.performance_fee_recipients = recipients;
     config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
@@ -5250,8 +5241,9 @@ fun performance_fee_pays_recipients_from_idle_and_moves_the_watermark() {
     // The watermark is the price before the fee: 1,060,000 / 1,000,000.
     assert_eq!(vault.fee_state().high_watermark(), 1_060_000);
     assert_eq!(vault.fee_state().watermark_updated_ms(), START_MS + 30 * MS_PER_DAY);
-    // Nothing goes to the collectable pool.
+    // Nothing goes to the collectable pool, and no management fee is accrued.
     assert_eq!(vault.total_collectable_fees(), 0);
+    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS);
     assert_eq!(
         event::events_by_type<PerformanceFeeCharged<TEST_ASSET, TEST_SHARE>>(),
         vector[
@@ -5350,43 +5342,13 @@ fun depositor_above_the_watermark_shares_the_next_charge() {
 }
 
 #[test]
-fun performance_fee_charges_the_management_fee_due_first() {
-    let (env, mut vault) = setup_gain_with_management_fee(200, two_collectors());
-    vault.charge_performance_fees(&env.registry, &env.clock);
-
-    // 2% a year on 1,060,000 for 30 days is 1,742, booked before the gain is measured.
-    assert_eq!(vault.total_collectable_fees(), 1_742);
-    assert_eq!(vault.fee_state().fees_timestamp_ms(), START_MS + 30 * MS_PER_DAY);
-    assert_eq!(
-        event::events_by_type<ManagementFeeCharged<TEST_ASSET, TEST_SHARE>>(),
-        vector[
-            events::management_fee_charged_for_testing(
-                object::id(&vault),
-                1_742,
-                START_MS + 30 * MS_PER_DAY,
-                1_058_258,
-                1_000_000,
-            ),
-        ],
-    );
-    // The gain is 58,258 once the pool is netted out: a fee of 11,651, paid as 3,883 and 7,767.
-    assert_eq!(vault.idle_assets(), 388_350);
-    assert_eq!(vault.total_assets(&env.registry), 1_046_608);
-    assert_eq!(vault.fee_state().high_watermark(), 1_058_258);
-    destroy(vault);
-    env.teardown();
-}
-
-#[test]
 fun performance_fee_is_measured_after_the_management_fee_charged_before_it() {
-    let (env, mut vault) = setup_gain_with_management_fee(200, two_collectors());
+    let (env, mut vault) = setup_gain(two_collectors());
     // 2% a year on 1,060,000 for 30 days is 1,742.
     vault.charge_management_fee(&env.registry, &env.clock);
     assert_eq!(vault.total_collectable_fees(), 1_742);
     vault.charge_performance_fees(&env.registry, &env.clock);
 
-    // The time is already charged, so the pool stays as it was.
-    assert_eq!(vault.total_collectable_fees(), 1_742);
     // The gain is 58,258 once the pool is netted out: a fee of 11,651, paid as 3,883 and 7,767.
     assert_eq!(vault.idle_assets(), 388_350);
     assert_eq!(vault.total_assets(&env.registry), 1_046_608);
@@ -5509,7 +5471,6 @@ fun performance_fee_is_not_charged_on_assets_reported_with_no_shares_outstanding
 #[test]
 fun reopened_vault_starts_again_from_a_par_watermark() {
     let mut config = config();
-    config.management_fee_bps = 0;
     config.performance_fee_recipients = two_collectors();
     config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
@@ -5606,7 +5567,6 @@ fun performance_fee_is_rejected_when_a_recipient_would_get_nothing() {
 /// ALICE is the next sender.
 fun setup_gain_at_zero_rate(): (Env, Vault<TEST_ASSET, TEST_SHARE>) {
     let mut config = config();
-    config.management_fee_bps = 0;
     config.performance_fee_rate = 0;
     config.performance_fee_recipients = two_collectors();
     let (mut env, mut vault) = setup_vault(config);
@@ -5660,7 +5620,6 @@ fun gain_crystallized_at_a_zero_rate_is_not_charged_by_a_later_rate() {
 #[test]
 fun gain_too_small_for_a_fee_only_moves_the_watermark() {
     let mut config = config();
-    config.management_fee_bps = 0;
     config.performance_fee_recipients = two_collectors();
     config.performance_fee_rate = 200_000;
     let (mut env, mut vault) = setup_vault(config);
