@@ -2,6 +2,29 @@
 
 An upgrade publishes a new version of the core package. Earlier versions keep running until they are retired. How the marker and retirement work: [Upgrade in the core README](../../packages/upshift_vault/README.md#upgrade).
 
+No upgrade is planned. The first mainnet publish ([initial publish](initial-publish.md)) is the initial release, PAS vaults included. This runbook applies from the first change after it.
+
+## Review and publish the plan
+
+The new version is accepted as soon as step 1 runs: calls through it pass the version gate. Finish this before step 1.
+
+- [ ] **Review.** A new audit, or a documented internal review, covers the diff from the published version, and is attached to the upgrade commit: the report in [`audits/`](../../audits), or a review file linked from the commit message.
+- [ ] **AI review.** A current frontier-class AI model has reviewed the same diff for security issues. Its findings, each with a resolution or the reason for dismissing it, are archived next to the change, in `audits/internal/<date>/`. It adds to the review above; it does not replace it.
+- [ ] **Upgrade plan.** The plan is published where holders and integrators can read it: the target commit, the scope, the risk assessment, and whether the marker is raised. Use the template below, committed as `docs/upgrades/v<version>.md`.
+
+```markdown
+# Upgrade to version <version>
+
+- Target commit: <hash>
+- Scope: <modules and functions changed, added or deprecated>
+- Breaking marker raised: <yes or no, and why>
+- Risk assessment: <what could go wrong, who is affected, how it was tested on Testnet>
+- Review: <audit report or internal review, linked>
+- AI review: <link to audits/internal/<date>/>
+- Callers to switch: <front ends, keepers, indexers, integrators>
+- Planned date: <date>
+```
+
 ## Decide first
 
 - **Raise the marker or not.** Raise `versioning::breaking_version!()` when earlier versions must stop: a security fix, a change to accounting rules, or a release that earlier code cannot handle. Without a raised marker, earlier versions keep running.

@@ -12,6 +12,8 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 ## Before you start
 
 - [ ] The release commit is checked out and `git status` is clean.
+- [ ] The release commit is the audited commit, or the difference is covered by an audit addendum or a documented internal review in [`audits/`](../../audits).
+- [ ] A current frontier-class AI model has reviewed the release commit for security issues. Its findings, each with a resolution or the reason for dismissing it, are archived in `audits/internal/<date>/`.
 - [ ] `packages/upshift_vault/Published.toml` has no `[published.<network>]` entry for this network, and `deployments/<network>` does not exist.
 - [ ] `ADMIN` holds SUI for gas; `build_tx` in step 1 shows the cost. Its key is in the client's keystore, or its wallet can sign ([signing](README.md#signing)).
 
