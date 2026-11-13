@@ -1618,3 +1618,234 @@ fun seize_request_rejects_a_coin_vault() {
     destroy(vault);
     env.teardown();
 }
+
+// === Every PAS entry checks the version and the vault kind ===
+
+/// A Policy for the share currency made outside any vault, as the creator of a Coin vault could
+/// have made one before handing the TreasuryCap to the vault.
+fun outside_policy(env: &mut Env): Policy<Balance<TEST_SHARE>> {
+    let mut other_treasury = coin::create_treasury_cap_for_testing<TEST_SHARE>(env.scenario.ctx());
+    let (policy, policy_cap) = policy::new_for_currency(
+        &mut env.namespace,
+        &mut other_treasury,
+        true,
+    );
+    destroy(policy_cap);
+    destroy(other_treasury);
+    policy
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun set_allowed_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    env.retire_current_version();
+    pas_entry::set_allowed(&mut vault, &env.registry, &auth, ALICE, 10_000);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun set_deposited_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    env.retire_current_version();
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 100);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun deposit_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let account = account::create(&mut env.namespace, ALICE);
+    env.retire_current_version();
+    env.pas_deposit(&mut vault, &account, 1_000);
+    destroy(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun redeem_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.allow(&mut vault, ALICE, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let unlocked = env.unlock(&mut account, 400);
+    env.retire_current_version();
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    destroy(assets);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun request_withdrawal_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    env.retire_current_version();
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    destroy(request);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun cancel_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut account = env.fund(&mut vault, ALICE, 1_000);
+    let request = env.request(&mut vault, &policy, &mut account, 300);
+    env.retire_current_version();
+    pas_entry::cancel_withdrawal(&mut vault, &env.registry, request, &account, env.scenario.ctx());
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun clawback_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    let (mut alice, owner) = env.seizure_setup(&mut vault);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    let request = alice.clawback_balance<TEST_SHARE>(400, env.scenario.ctx());
+    env.retire_current_version();
+    pas_entry::clawback(&vault, &env.registry, &auth, &policy, request, &owner);
+    ts::return_shared(alice);
+    ts::return_shared(owner);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired)]
+fun seize_request_aborts_for_a_retired_version() {
+    let (mut env, mut vault, policy) = setup_pas_vault(config());
+    env.attach_queue(&mut vault);
+    env.allow(&mut vault, ALICE, 10_000);
+    env.allow(&mut vault, PAYOUT, 10_000);
+    let mut alice = env.fund(&mut vault, ALICE, 1_000);
+    let owner = env.open_account(OWNER);
+    let request = env.request(&mut vault, &policy, &mut alice, 300);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    env.retire_current_version();
+    pas_entry::seize_request(&mut vault, &env.registry, &auth, request, &owner);
+    ts::return_shared(alice);
+    ts::return_shared(owner);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun set_allowed_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let mut vault = env.create_coin_vault(treasury, metadata);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_allowed(&mut vault, &env.registry, &auth, ALICE, 10_000);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun set_deposited_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let mut vault = env.create_coin_vault(treasury, metadata);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    pas_entry::set_deposited(&mut vault, &env.registry, &auth, ALICE, 100);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun redeem_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let mut vault = env.create_coin_vault(treasury, metadata);
+    let policy = env.outside_policy();
+    env.scenario.next_tx(ALICE);
+    let mut account = env.open_account(ALICE);
+    let unlocked = env.unlock(&mut account, 0);
+    let assets = env.redeem(&mut vault, &policy, unlocked);
+    destroy(assets);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun request_withdrawal_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let mut vault = env.create_coin_vault(treasury, metadata);
+    let policy = env.outside_policy();
+    env.scenario.next_tx(ALICE);
+    let mut account = env.open_account(ALICE);
+    let request = env.request(&mut vault, &policy, &mut account, 0);
+    destroy(request);
+    ts::return_shared(account);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun cancel_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let mut vault = env.create_coin_vault(treasury, metadata);
+    env.scenario.next_tx(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    vault.attach_withdrawal_queue(&env.registry, &auth);
+    let request = vault.request_withdrawal(
+        &env.registry,
+        balance::create_for_testing<TEST_SHARE>(1),
+        ALICE,
+        1,
+        ALICE,
+        option::none(),
+        &env.clock,
+    );
+    env.scenario.next_tx(ALICE);
+    let account = env.open_account(ALICE);
+    pas_entry::cancel_withdrawal(&mut vault, &env.registry, request, &account, env.scenario.ctx());
+    ts::return_shared(account);
+    destroy(vault);
+    env.teardown();
+}
+
+#[test, expected_failure(abort_code = pas_entry::ENotPasVault)]
+fun clawback_rejects_a_coin_vault() {
+    let (mut env, treasury, metadata) = setup();
+    let vault = env.create_coin_vault(treasury, metadata);
+    let policy = env.outside_policy();
+    env.scenario.next_tx(OWNER);
+    let mut alice = env.open_account(ALICE);
+    let owner = env.open_account(OWNER);
+    let auth = vault.auth<_, _, OwnerRole>(&env.registry, env.scenario.ctx());
+    let request = alice.clawback_balance<TEST_SHARE>(0, env.scenario.ctx());
+    pas_entry::clawback(&vault, &env.registry, &auth, &policy, request, &owner);
+    ts::return_shared(alice);
+    ts::return_shared(owner);
+    destroy(vault);
+    destroy(policy);
+    env.teardown();
+}

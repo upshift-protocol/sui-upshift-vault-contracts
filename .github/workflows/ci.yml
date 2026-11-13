@@ -92,6 +92,28 @@ jobs:
       - run: |
           { echo '```'; sui move coverage summary --build-env testnet; echo '```'; } |
             tee -a "$GITHUB_STEP_SUMMARY"
+      # The summary above counts instructions. Line and branch totals come from lcov, limited
+      # to this package's sources; a branch counts once even when lcov repeats its record.
+      - run: sui move coverage lcov --build-env testnet
+      - run: |
+          awk '
+            BEGIN { FS = "[:,]"; src = ENVIRON["PWD"] "/sources/" }
+            /^SF:/ { on = index($0, src) > 0; file = $2 }
+            on && /^LF:/ { lf += $2 }
+            on && /^LH:/ { lh += $2 }
+            on && /^BRDA:/ {
+              k = file "," $2 "," $3 "," $4
+              if (!(k in br)) br[k] = 0
+              if ($5 != "-" && $5 > 0) br[k] = 1
+            }
+            END {
+              for (k in br) { b++; bh += br[k] }
+              print "| Coverage | |"; print "| --- | --- |"
+              printf "| Lines | %.1f%% (%d/%d) |\n", 100 * lh / lf, lh, lf
+              if (b) printf "| Branches | %.1f%% (%d/%d) |\n", 100 * bh / b, bh, b
+              else print "| Branches | n/a |"
+            }
+          ' lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Each branch of a stack can hold a different set of scripts.
   list-scripts:

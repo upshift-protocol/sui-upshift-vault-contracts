@@ -331,3 +331,5 @@ sui move --warnings-are-errors test --path packages/upshift_vault --build-env te
 ```
 
 External-package checks and local-network tests are described in [scripts/README.md](../../scripts/README.md).
+
+[Testing](../../docs/testing.md) lists the tests behind each authorization check and security invariant, and the line and branch coverage that CI measures.
