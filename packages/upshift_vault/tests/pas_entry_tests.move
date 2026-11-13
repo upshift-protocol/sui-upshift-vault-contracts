@@ -252,8 +252,22 @@ fun retire_current_version(env: &mut Env) {
 #[test, expected_failure(abort_code = versioning::EVersionRetired)]
 fun create_vault_aborts_for_a_retired_version() {
     let (mut env, treasury, metadata) = setup();
+    let auth = env.registry.auth<VaultCreatorRole>(env.scenario.ctx());
     env.retire_current_version();
-    let (vault, policy) = env.create(treasury, metadata, config());
+    let e = &mut env;
+    let (vault, policy) = pas_entry::create_vault(
+        &mut e.registry,
+        &mut e.namespace,
+        &mut e.templates,
+        treasury,
+        metadata,
+        &e.asset_currency,
+        &e.share_currency,
+        &auth,
+        config().build(),
+        &e.clock,
+        e.scenario.ctx(),
+    );
     destroy(vault);
     destroy(policy);
     env.teardown();
