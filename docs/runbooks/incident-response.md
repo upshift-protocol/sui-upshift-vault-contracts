@@ -2,6 +2,12 @@
 
 The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner or Pauser, and code is fixed by an upgrade. Only a vault's Owner or a Pauser can pause it; no protocol role can. Only the Owner can unpause.
 
+## On call
+
+- A 24/7 on-call rotation receives every alert. A P0 incident, one that puts user funds or a vault's solvency at risk, gets a response within 30 minutes.
+- An alert unanswered for 5 minutes escalates from Tier 1 to Tier 2, then to Tier 3.
+- The responder pauses first (step 1), then works out the cause. A Pauser can stop a vault without waiting for the Owner's signers.
+
 ## Before you start
 
 - [ ] `OWNER` can sign: its key is in the client's keystore, or its wallet can sign ([signing](README.md#signing)). Keep each Owner's signing path ready before any incident.
