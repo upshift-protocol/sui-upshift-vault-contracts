@@ -153,22 +153,27 @@ public(package) fun record_return(limits: &mut AumLimits, amount: u64) {
     limits.window_base = limits.window_base - amount.min(limits.window_base);
 }
 
+/// Return the per-report bound on an increase, in basis points.
 public fun increase_bps(limits: &AumLimits): u64 {
     limits.increase_bps
 }
 
+/// Return the per-report bound on a decrease, in basis points.
 public fun decrease_bps(limits: &AumLimits): u64 {
     limits.decrease_bps
 }
 
+/// Return the bound on the sum of increases in a 24-hour window, in basis points.
 public fun cumulative_increase_bps(limits: &AumLimits): u64 {
     limits.cumulative_increase_bps
 }
 
+/// Return the bound on the sum of decreases in a 24-hour window, in basis points.
 public fun cumulative_decrease_bps(limits: &AumLimits): u64 {
     limits.cumulative_decrease_bps
 }
 
+/// Return whether a 24-hour window is open; it may have run past 24 hours until the next report.
 public fun window_open(limits: &AumLimits): bool {
     limits.window_open
 }
@@ -183,10 +188,12 @@ public fun window_base(limits: &AumLimits): u64 {
     limits.window_base
 }
 
+/// Return the sum of the increases reported in the current window, in asset base units.
 public fun window_increase(limits: &AumLimits): u64 {
     limits.window_increase
 }
 
+/// Return the sum of the decreases reported in the current window, in asset base units.
 public fun window_decrease(limits: &AumLimits): u64 {
     limits.window_decrease
 }
