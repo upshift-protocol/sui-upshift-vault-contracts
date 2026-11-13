@@ -122,7 +122,7 @@ public fun vault_id<Share>(request: &WithdrawalRequest<Share>): ID {
     request.vault_id
 }
 
-/// Return the address that created the request.
+/// Return the holder whose shares the request escrows: the sender in a Coin vault, the account owner in a PAS vault.
 public fun owner<Share>(request: &WithdrawalRequest<Share>): address {
     request.owner
 }

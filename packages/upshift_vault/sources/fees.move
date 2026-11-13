@@ -372,7 +372,7 @@ public fun high_watermark(state: &FeeState): u128 {
     state.high_watermark
 }
 
-/// Return the Unix time in milliseconds the watermark last moved.
+/// Return the Unix time in milliseconds of the last performance-fee charge, or of creation before any; a reset of the watermark to par leaves it unchanged.
 public fun watermark_updated_ms(state: &FeeState): u64 {
     state.watermark_updated_ms
 }

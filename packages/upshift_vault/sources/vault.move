@@ -1377,7 +1377,7 @@ public fun idle_assets<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.idle.value()
 }
 
-/// Return the deployed AUM last reported by the Operator, in asset base units.
+/// Return the deployed AUM in asset base units: the Operator's last report, plus capital sent to subaccounts and less capital returned since.
 public fun deployed_aum<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.deployed_aum
 }
