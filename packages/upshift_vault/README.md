@@ -192,7 +192,7 @@ A cooldown shorter than the interval between AUM reports lets a holder enter jus
 
 ### PAS vaults
 
-A PAS vault keeps its shares in Permissioned Asset Standard accounts. `coin_entry` rejects it; the entry points are in `pas_entry`. Only listed addresses may use it: the Owner lists an address with `set_allowed`, as basis points of `deposit_cap` (0 to 10,000; 0 delists it and keeps its deposited amount).
+A PAS vault keeps its shares in Permissioned Asset Standard accounts. `coin_entry` rejects it; the entry points are in `pas_entry`. Only listed addresses may deposit, receive shares, redeem and request; a finalizer need not be listed. The Owner lists an address with `set_allowed`, as basis points of `deposit_cap` (0 to 10,000; 0 delists it and keeps its deposited amount).
 
 ```mermaid
 %%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
@@ -217,7 +217,7 @@ Shares leave an account only through a PAS request, which resolves only with an 
 | `approve_transfer`                                 | PAS transfer  | Approve a transfer when sender and recipient are listed. Runs while paused.                                                  |
 | `clawback`, `seize_request`                        | Owner         | Move shares from an account, or from a request of any owner, into the Owner's account. They are not burned.                  |
 
-- The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A withdrawal lowers the holder's deposited amount by the gross assets.
+- The allocation limit is `ceil(deposit_cap × bps / 10,000)` of assets deposited. It is not checked at 10,000 bps. A withdrawal lowers the holder's deposited amount by the gross assets, down to zero.
 - Finalization pays only a listed owner to a listed payout.
 - The transfer template names this package through the Move Registry as `@upshiftfinance/vault`, so it follows upgrades. The name is registered once per network, before the first PAS vault ([create a vault](../../docs/runbooks/create-vault.md)).
 
