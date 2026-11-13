@@ -79,14 +79,17 @@ public fun min_version(registry: &Registry): u64 {
     registry.versioning.min_version()
 }
 
+/// Return the protocol role assignments; they have no Owner.
 public fun roles(registry: &Registry): &Roles {
     &registry.roles
 }
 
+/// Return the number of accepted ProtocolAdmins; pending proposals are not counted.
 public fun protocol_admin_count(registry: &Registry): u64 {
     registry.protocol_admin_count
 }
 
+/// Return whether `addr` has been proposed as ProtocolAdmin and has not yet accepted.
 public fun is_pending_protocol_admin(registry: &Registry, addr: address): bool {
     registry.pending_protocol_admins.contains(&addr)
 }
@@ -166,6 +169,7 @@ public fun grant_vault_creator(
     registry.grant_role<VaultCreatorRole>(addr);
 }
 
+/// Revoke vault creation; revoking an address without the role is a no-op.
 public fun revoke_vault_creator(
     registry: &mut Registry,
     _auth: &Auth<Registry, ProtocolAdminRole>,

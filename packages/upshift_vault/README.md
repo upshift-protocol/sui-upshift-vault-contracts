@@ -94,7 +94,7 @@ flowchart TD
 
 The creator is the vault's Owner until the Owner named in `VaultParams` accepts with `vault::accept_owner`, within 24 hours, as in a [handover](#roles-and-authorization). A mistyped Owner never controls the vault, and the creator can still pause it or nominate again. An Owner that is the creator holds the vault at once.
 
-Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
+Creation aborts for shares already minted, a regulated share currency, more than 18 decimals and an Owner that is the vault's or the Registry's own address. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
 
 ### Deposits and redemption
 

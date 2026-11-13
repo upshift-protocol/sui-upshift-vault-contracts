@@ -171,10 +171,12 @@ public(package) fun assert_management_fee_bps(rate_bps: u64) {
     assert!(rate_bps <= BPS_DENOMINATOR, ERateAboveFull);
 }
 
+/// Return the recipient's address.
 public fun addr(collector: &Collector): address {
     collector.addr
 }
 
+/// Return the recipient's share in millionths (1,000,000 = 100%).
 public fun pct(collector: &Collector): u64 {
     collector.pct
 }
@@ -343,42 +345,54 @@ public(package) fun set_performance_fee_recipients(
 
 // === Reads ===
 
+/// Return the yearly management-fee rate in basis points.
 public fun management_fee_bps(state: &FeeState): u64 {
     state.management_fee_bps
 }
 
+/// Return the Unix time in milliseconds up to which the management fee has accrued.
 public fun fees_timestamp_ms(state: &FeeState): u64 {
     state.fees_timestamp_ms
 }
 
+/// Return the accrued management fee below one asset unit, in parts of a unit:
+/// 10,000 * 365 days in milliseconds make one.
 public fun management_fee_remainder(state: &FeeState): u128 {
     state.management_fee_remainder
 }
 
+/// Return the performance-fee rate in millionths (1,000,000 = 100%).
 public fun performance_fee_rate(state: &FeeState): u64 {
     state.performance_fee_rate
 }
 
+/// Return the gross high watermark in asset base units per 10^decimals shares.
+/// Stored rounded up after a performance fee is charged.
 public fun high_watermark(state: &FeeState): u128 {
     state.high_watermark
 }
 
+/// Return the Unix time in milliseconds of the last performance-fee charge, or of creation before any; a reset of the watermark to par leaves it unchanged.
 public fun watermark_updated_ms(state: &FeeState): u64 {
     state.watermark_updated_ms
 }
 
+/// Return the minimum time in milliseconds between two performance-fee charges.
 public fun watermark_window_ms(state: &FeeState): u64 {
     state.watermark_window_ms
 }
 
+/// Return the instant-redemption fee rate in basis points; the fee rounds up.
 public fun instant_redemption_fee_bps(state: &FeeState): u64 {
     state.instant_redemption_fee_bps
 }
 
+/// Return the management and instant-redemption fee recipients; empty until first set.
 public fun fee_collectors(state: &FeeState): &vector<Collector> {
     &state.fee_collectors
 }
 
+/// Return the performance-fee recipients; empty only while the rate is zero.
 public fun performance_fee_recipients(state: &FeeState): &vector<Collector> {
     &state.performance_fee_recipients
 }
