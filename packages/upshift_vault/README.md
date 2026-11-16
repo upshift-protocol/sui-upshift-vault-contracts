@@ -138,15 +138,18 @@ sequenceDiagram
 - No value can be reported while deployed AUM is zero.
 - A report is bounded twice: per report, and per fixed 24-hour window (+10% / -5% by default of the deployed AUM at its start, adjusted for capital moved since).
 - While paused, a report cannot raise deployed AUM. Capital movements stay available.
+- A report replaces deployed AUM, while a return subtracts from it. A report worked out before a return but executed after it counts the returned capital twice, and the share price is wrong until the next report. Put the report and the return in one transaction, report first, or work out the report after the return has executed.
+- Returns can bring the window's base to zero while capital is still deployed. Every report that changes the value then aborts with `ECumulativeChangeAboveLimit`, markdowns included, until 24 hours have passed since the window opened or the Owner closes it with `set_aum_cumulative_limits`.
+- The window views (`window_open`, `window_start_ms`, `window_base` and the two sums) keep their values after the 24 hours, until the next report opens a new window.
 
 ### Fees
 
 Anyone may charge and collect, also while paused. Fees go to the recipients' address balances.
 
-- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. The fee accrues only when this is called; no other call charges it, `charge_performance_fees` included. Call it before a deposit, so that the depositor does not share the fee for the time before, and before `charge_performance_fees`, so that the gain is measured after it. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
+- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. The fee accrues only when this is called; no other call charges it, `charge_performance_fees` included. Call it before a deposit, so that the depositor does not share the fee for the time before, and before `charge_performance_fees`, so that the gain is measured after it. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate. An expired change still shows in `pending_management_fee` until it is cancelled or replaced: compare `management_fee_expires_at_ms` with the time.
 - **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. The watermark is stored rounded up, so a later charge never takes again a gain already charged. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
 - **Instant redemption**: rounds up and joins the collectable fees.
-- `vault::collect_fees` pays the collectable fees and aborts while too little is idle.
+- `vault::collect_fees` pays the collectable fees and aborts while too little is idle. Each recipient's payout rounds down, and the remainder stays in the pool. When the pool is small, a recipient with a small share gets nothing, and frequent collections can keep it at nothing: collect once the pool pays every recipient at least one unit.
 - Recipient lists split a fee in millionths totalling 1,000,000. A replacement list cannot be empty or name the vault or the Registry.
 
 #### Fees: what holders should know
@@ -189,6 +192,8 @@ The Owner sets these, also while paused. A call that changes nothing emits no ev
 | `update_metadata`                                    | Share name, description and icon                                                    |
 
 A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
+
+Changes to the exit terms take effect at once, with no timelock and no advance notice; only a management-fee change waits for the timelock. `attach_withdrawal_queue` closes instant redemption. A new cooldown or fulfillment window applies from the next request, and the window can be as short as 1 ms. Pending requests keep the terms of their creation.
 
 ### PAS vaults
 
