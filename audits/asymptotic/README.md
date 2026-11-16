@@ -1,3 +1,3 @@
 # Asymptotic
 
-The final report goes in this folder once Asymptotic issues it, with an `ACKNOWLEDGMENTS.md` that answers each finding.
+The final report goes in this folder once Asymptotic issues it. It includes the team's response to each finding.
