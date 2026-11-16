@@ -49,13 +49,13 @@ Before the first PAS vault on a network, register the package in the [Move Regis
 
 The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)).
 
-Creation and the setters accept these values, but each one disables part of the vault or all of it:
+Creation accepts these values, but each one disables part of the vault or all of it. The setters accept the first four too:
 
-- `MIN_DEPOSIT` above `MAX_DEPOSIT_AMOUNT`: every deposit aborts.
-- No fee collector: `fees::new_params` takes an empty list, and `collect_fees` then aborts until the Owner sets one. Step 4 always names `FEE_RECIPIENT`.
+- `MIN_DEPOSIT` above `MAX_DEPOSIT_AMOUNT` or `DEPOSIT_CAP`, or a `DEPOSIT_CAP` of 0: every deposit aborts.
 - `INSTANT_REDEMPTION_FEE_BPS` at 10,000: every instant redemption pays nothing and aborts.
-- `FULFILLMENT_WINDOW_MS` of one day or less: a request that names a finalizer expires before anyone else may finalize it.
-- `ASSET` the same type as `SHARE`: the vault cannot be used, and the share type and its capabilities are spent.
+- `FULFILLMENT_WINDOW_MS` from 1 ms up to one day: a request that names a finalizer expires before anyone else may finalize it.
+- No fee collector (creation only; a replacement list cannot be empty): `fees::new_params` takes an empty list, and `collect_fees` then aborts until the Owner sets one. Step 4 always names `FEE_RECIPIENT`.
+- `ASSET` the same type as `SHARE` (creation only): the vault cannot be used, and the share type and its capabilities are spent.
 
 ## Before you start
 

@@ -63,7 +63,8 @@ execute_and_record result.json "${SIGNATURE}"
 - While the vault is paused, a report cannot raise deployed AUM.
 - Check `AumUpdated`: its `total_assets` over `total_supply` is the new share price.
 - Report a gain before returning it, and charge the performance fee after it.
-- Work out a report after the last return has executed, or put the report and the return in one transaction, report first. A report worked out before a return and executed after it counts the returned capital twice. Another report corrects it.
+- Work out a report after the last capital movement has executed, or put the report and the movement in one transaction, report first. A report worked out before a return and executed after it counts the returned capital twice; one worked out before an `operator_withdraw` and executed after it leaves the sent capital out.
+- If that happens, [pause](incident-response.md#1-pause-owner) and [correct deployed AUM](incident-response.md#4-correct-deployed-aum-owner) before anyone charges the performance fee. A second report often cannot correct it: the return shrank the window's base, so the correcting decrease can exceed the cumulative bound. Meanwhile holders exit at the wrong price, and a performance fee on the false gain is paid out and raises the watermark.
 - When returns have brought the window's base to zero while capital is still deployed, every report that changes the value aborts with `ECumulativeChangeAboveLimit`. Wait until 24 hours have passed since the window opened, or ask the Owner to close it with `set_aum_cumulative_limits` at the current bounds ([settings](settings.md#change-settings-owner)).
 
 ## Bring a request forward (`OPERATOR`)
@@ -129,7 +130,7 @@ run_and_record result.json sui client ptb \
 
 - This pays the management and instant-redemption fees to the fee collectors' address balances. It fails while idle capital is short of them.
 - A charge that accrues less than one unit, and a collection that pays no one, succeed and emit nothing.
-- Each collector's payout rounds down. Collect once the pool pays every collector at least one unit, or a collector with a small share can go unpaid on every collection.
+- Each collector's payout rounds down. Collect once the pool pays every collector at least one unit, or a collector with a small share can go unpaid on every collection. Anyone may collect, so this cannot be enforced: avoid tiny shares in the collector list.
 - Check `ManagementFeeCharged` and `FeesCollected`.
 
 ## Charge the performance fee (any address)
@@ -145,13 +146,14 @@ It pays the fee on the gain above the high watermark, from idle capital, to the 
 
 Return the capital, then let the holders leave. Keep the fees paid as you go: collected fees cannot turn into a deficit.
 
-1. The Operator returns all deployed capital and reports any loss before the last return.
+1. The Operator returns all deployed capital and reports any loss before the last return. A loss above the cumulative bound (−5% by default) takes several 24-hour windows, or the Owner [corrects deployed AUM](incident-response.md#4-correct-deployed-aum-owner).
 2. Anyone [charges and collects the fees](#charge-and-collect-fees-any-address) once the capital is idle, and again before the last holders leave.
 3. Holders redeem or finalize their requests.
+4. Anyone collects once more after the last holder leaves: the last instant redemption adds its own fee.
 
 If fees are left unpaid and a loss follows, the collectable fees can reach the vault's assets. The vault then has no path out short of a real gain or an upgrade:
 
 - With shares outstanding, the share price is undefined: deposits, redemptions and finalizations abort with `ESharePriceUndefined`.
-- With no shares left, a deposit aborts with `EFeePoolExceedsAssets`.
+- With no shares left and fees above the assets, a deposit aborts with `EFeePoolExceedsAssets`. When they are exactly equal, a deposit still goes through at par.
 - `collect_fees` aborts while the fees exceed idle capital. Paying part of them would not help anyway: it lowers the assets and the fees by the same amount.
-- No call writes off unpayable fees or books new capital. A real increase in deployed AUM, reported within the bounds, restores the price; otherwise only an upgrade can.
+- No call writes off unpayable fees or books new capital. A real increase in deployed AUM, reported within the bounds, restores the price; otherwise only an upgrade can. After step 1 deployed AUM is zero, and a report from zero aborts with `EReportFromZero`: the Operator must first send capital out with `operator_withdraw`.
