@@ -146,7 +146,7 @@ It pays the fee on the gain above the high watermark, from idle capital, to the 
 
 Return the capital, then let the holders leave. Keep the fees paid as you go: collected fees cannot turn into a deficit.
 
-1. The Operator returns all deployed capital and reports any loss before the last return. A loss above the cumulative bound (−5% by default) takes several 24-hour windows, or the Owner [corrects deployed AUM](incident-response.md#4-correct-deployed-aum-owner).
+1. The Operator returns all deployed capital and reports any loss before the last return. Each report and each 24-hour window lowers deployed AUM by at most 5% by default, and never to zero, so a large loss, or one of all the capital, needs the Owner to [correct deployed AUM](incident-response.md#4-correct-deployed-aum-owner).
 2. Anyone [charges and collects the fees](#charge-and-collect-fees-any-address) once the capital is idle, and again before the last holders leave.
 3. Holders redeem or finalize their requests.
 4. Anyone collects once more after the last holder leaves: the last instant redemption adds its own fee.
