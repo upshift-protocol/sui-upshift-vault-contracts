@@ -17,24 +17,24 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 
 ## P0 sequence
 
-| From the alert | Action |
-| --- | --- |
-| T+0 | Alert and page; automated pause where live |
-| T+5 min | Acknowledged |
-| T+10 min | Triaged, incident lead assigned, war room open |
-| T+30 min | Vault paused on-chain ([step 1](#1-pause-owner)); Mysten / Sui security team notified |
-| In parallel | Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, revoke compromised roles ([step 3](#3-fix-the-cause)) |
-| T+1 h | Depositors notified |
-| T+2 h | Assessment |
-| T+72 h | Post-mortem |
+| From the alert | Action                                                                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T+0            | Alert and page; automated pause where live                                                                                                          |
+| T+5 min        | Acknowledged                                                                                                                                        |
+| T+10 min       | Triaged, incident lead assigned, war room open                                                                                                      |
+| T+30 min       | Vault paused on-chain ([step 1](#1-pause-owner)); Mysten / Sui security team notified                                                               |
+| In parallel    | Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, revoke compromised roles ([step 3](#3-fix-the-cause)) |
+| T+1 h          | Depositors notified                                                                                                                                 |
+| T+2 h          | Assessment                                                                                                                                          |
+| T+72 h         | Post-mortem                                                                                                                                         |
 
 ## Communication
 
-| Who | When |
-| --- | --- |
-| Mysten / Sui security team, in the shared Slack channel with the Upshift team | P0 within 30 min, P1 within 2 h |
-| Depositors and partners | 1 h after the incident is confirmed |
-| Post-mortem | 72 h after a P0 or P1 |
+| Who                                                                           | When                                |
+| ----------------------------------------------------------------------------- | ----------------------------------- |
+| Mysten / Sui security team, in the shared Slack channel with the Upshift team | P0 within 30 min, P1 within 2 h     |
+| Depositors and partners                                                       | 1 h after the incident is confirmed |
+| Post-mortem                                                                   | 72 h after a P0 or P1               |
 
 ## Before you start
 
