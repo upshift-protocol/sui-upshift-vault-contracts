@@ -156,7 +156,7 @@ Flags of `03_create_vault.sh`. Each can also be set as `VAULT_<NAME>` in `e2e.en
 | `--aum-increase-bps`      | `1000`                                                | How far one AUM report may raise AUM                     |
 | `--aum-decrease-bps`      | `500`                                                 | How far one AUM report may lower AUM                     |
 | `--cooldown-ms`           | `3600000` queued, `0` instant                         | A request's wait before it is due                        |
-| `--fulfillment-window-ms` | `86400000`                                            | After it, anyone may finalize a due request              |
+| `--fulfillment-window-ms` | `86400000`                                            | How long a due request stays open before it expires      |
 | `--timelock-ms`           | `60000`; **`86400000` on mainnet**                    | Delay of a management fee change                         |
 | `--management-fee-bps`    | `1000` (10%/yr); **`100` on mainnet**                 | High off mainnet, so fee events appear within minutes    |
 | `--performance-fee-rate`  | `100000` (10%)                                        | Parts per million of the gain                            |

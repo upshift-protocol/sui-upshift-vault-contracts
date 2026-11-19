@@ -106,8 +106,8 @@ op_cancel() {
   fi
 }
 
-# The signer is the payout address, the named finalizer, or anyone once the fulfillment window has
-# passed.
+# The signer is the request's owner or its named finalizer; anyone when none is named, and for any
+# request one day after it became due.
 op_finalize() {
   local request
   [ -n "${1-}" ] || die "finalize <id> [owner]"

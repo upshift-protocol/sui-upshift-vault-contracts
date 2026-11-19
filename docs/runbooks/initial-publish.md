@@ -8,6 +8,7 @@ Publish the core package once per network, then grant VaultCreatorRole. Afterwar
 - **`CREATOR`**, the address that creates vaults. It may be `ADMIN`.
 - **Keep the UpgradeCap on the compatible policy.** Fixes and later releases are upgrades of this package. Do not restrict the cap or make the package immutable.
 - **A second ProtocolAdmin.** If `ADMIN`'s key is lost, no one can grant or revoke protocol roles until an upgrade adds a way. A second ProtocolAdmin, held apart from `ADMIN`, is the only recovery inside the contracts (step 4).
+- **Custody of `ADMIN`.** The UpgradeCap can replace the code of every vault, and no call in the contracts stops its holder. `ADMIN` is a multisig.
 
 ## Before you start
 
