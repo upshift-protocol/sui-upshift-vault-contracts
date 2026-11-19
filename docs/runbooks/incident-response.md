@@ -7,7 +7,7 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 - Blockaid monitors each vault. Each incident goes by webhook to our alert pipeline, which posts to Slack and pages the on-call through AllQuiet, with SMS as fallback.
 - Critical monitors (UPS-C11, UPS-C13, contract exploited) trigger an automated pause from the Blockaid response wallet, which holds PauserRole ([a Pauser pauses](#a-pauser-pauses-pauser)). High monitors (UPS-C03, C06, C07, C12, C14) page the on-call.
 - The automated pause goes live once Blockaid supports PTB responses, since `auth` and `pause` must run in one PTB. Until then, the on-call pauses manually within the SLA.
-- Automation can only pause. Role grants, subaccount registration, parameter changes and upgrades are executed by the vault's Owner, a multisig.
+- Automation can only pause. Role grants, subaccount registration and parameter changes are executed by the vault's Owner, a multisig. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap, also a multisig.
 
 ## On call and escalation
 
@@ -100,7 +100,7 @@ SIGNATURE=$(sign_tx PAUSER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-Check `Paused`, and `RoleRevoked` for a revocation. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue.
+Check `Paused`, and `RoleRevoked` for a revocation. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue. When deployed AUM may be wrong, stop the keeper's performance-fee charge as well: it runs while paused, and a fee on a false gain is paid out to the recipients and raises the watermark.
 
 ## 2. Find what changed
 
