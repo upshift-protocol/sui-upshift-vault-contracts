@@ -117,22 +117,27 @@ public(package) fun destroy<Share>(request: WithdrawalRequest<Share>): Balance<S
     shares
 }
 
+/// Return the ID of the vault the request belongs to.
 public fun vault_id<Share>(request: &WithdrawalRequest<Share>): ID {
     request.vault_id
 }
 
+/// Return the holder whose shares the request escrows: the sender in a Coin vault, the account owner in a PAS vault.
 public fun owner<Share>(request: &WithdrawalRequest<Share>): address {
     request.owner
 }
 
+/// Return the owner-selected numeric ID; not the object ID.
 public fun request_id<Share>(request: &WithdrawalRequest<Share>): u64 {
     request.request_id
 }
 
+/// Return the escrowed share amount.
 public fun shares<Share>(request: &WithdrawalRequest<Share>): u64 {
     request.shares.value()
 }
 
+/// Return the fixed address that receives the assets.
 public fun payout<Share>(request: &WithdrawalRequest<Share>): address {
     request.payout
 }
@@ -143,10 +148,12 @@ public fun finalizer<Share>(request: &WithdrawalRequest<Share>): Option<address>
     request.finalizer
 }
 
+/// Return the Unix creation time in milliseconds.
 public fun requested_at_ms<Share>(request: &WithdrawalRequest<Share>): u64 {
     request.requested_at_ms
 }
 
+/// Return the Unix time in milliseconds from which the request can be finalized.
 public fun eligible_at_ms<Share>(request: &WithdrawalRequest<Share>): u64 {
     request.eligible_at_ms
 }
