@@ -991,7 +991,8 @@ public fun operator_expedite_withdrawal<Asset, Share>(
 
 /// Burn escrow, consume the request and send the current gross payout without a fee.
 /// The request owner may call it, and so may its named finalizer, or anyone when none is
-/// named. One day after the request became eligible, anyone may call it.
+/// named. One day after the request became eligible, anyone may call it, unless it has
+/// expired by then.
 /// Aborts if paused, outside the request window, unauthorized or underfunded, or above the
 /// gross withdrawal cap: the higher of the request's and the current one.
 public fun finalize_withdrawal<Asset, Share>(
@@ -1064,8 +1065,9 @@ public fun finalize_withdrawal_checked<Asset, Share>(
 
 /// Mint shares for a Balance using current NAV and supply. The performance fee is left to
 /// charge_performance_fees, so a depositor above the watermark shares it.
-/// Aborts for pause, deposit-limit or minimum-output failure, and
-/// with no shares outstanding while collectable fees exceed the vault's assets.
+/// Aborts for pause, deposit-limit or minimum-output failure; with no shares outstanding
+/// while collectable fees exceed the vault's assets; and with shares outstanding while they
+/// reach them, as the share price is then undefined.
 public(package) fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,

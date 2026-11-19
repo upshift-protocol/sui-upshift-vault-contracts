@@ -34,7 +34,7 @@ public struct WithdrawalRequest<phantom Share> has key {
     shares: Balance<Share>,
     payout: address,
     /// None allows anyone. Otherwise only the owner or the named finalizer may finalize until
-    /// one day after eligibility; from then on anyone may.
+    /// one day after eligibility; from then on anyone may, unless the request has expired.
     finalizer: Option<address>,
     requested_at_ms: u64,
     /// Unix time after the stamped cooldown, in milliseconds; an expedition moves it earlier.
