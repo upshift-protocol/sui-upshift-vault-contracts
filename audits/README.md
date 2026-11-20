@@ -17,6 +17,9 @@ The packages depend on the Sui framework (`Sui`, `MoveStdlib`) and on two packag
 | `pas` ([`packages/pas`](https://github.com/MystenLabs/pas/tree/3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be/packages/pas)) | Permissioned shares in PAS vaults            | Audited by OtterSec at [`de0b95c`](https://github.com/MystenLabs/pas/tree/de0b95c2b0645dd6319070bd03ef72c7748b084a) (March 2026) and by Asymptotic (April 2026). The pin is later: it renames chest to account ([#27](https://github.com/MystenLabs/pas/pull/27)), after OtterSec's commit, and adds events to send, unlock and clawback ([#33](https://github.com/MystenLabs/pas/pull/33)), after both reports |
 | `ptb` ([`packages/ptb`](https://github.com/MystenLabs/pas/tree/3219d60cadfa6a82e0df0ef5ebf351fe0c7f82be/packages/ptb)) | The PTB templates that PAS approvals resolve | Unchanged since `de0b95c`. OtterSec's scope lists `pas` only, and Asymptotic left `ptb` out of its security scope: it defines data and executes nothing on chain                                                                                                                                                                                                                                                |
 
-Both reports are in the PAS repository's [`audits/`](https://github.com/MystenLabs/pas/tree/main/audits) folder.
+Both reports are in the PAS repository's [`audits/`](https://github.com/MystenLabs/pas/tree/fcd60f03e23cda903ba5dbd3567e03c8dfc05b81/audits) folder:
+
+- [OtterSec](https://github.com/MystenLabs/pas/blob/fcd60f03e23cda903ba5dbd3567e03c8dfc05b81/audits/ottersec_pas_audit.pdf)
+- [Asymptotic](https://github.com/MystenLabs/pas/blob/fcd60f03e23cda903ba5dbd3567e03c8dfc05b81/audits/asymptotic_pas_audit.pdf)
 
 The Certora review covers how the vault uses PAS (`pas_entry.move`, `pas_state.move`), not the PAS packages themselves.
