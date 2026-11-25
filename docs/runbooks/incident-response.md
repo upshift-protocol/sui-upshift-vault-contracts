@@ -34,7 +34,7 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 | ----------------------------------------------------------------------------- | ----------------------------------- |
 | Mysten / Sui security team, in the shared Slack channel with the Upshift team | P0 within 30 min, P1 within 2 h     |
 | Depositors and partners                                                       | 1 h after the incident is confirmed |
-| Post-mortem                                                                   | 72 h after a P0 or P1               |
+| [Post-mortem](../security/postmortem-template.md)                             | 72 h after a P0 or P1               |
 
 ## Before you start
 
