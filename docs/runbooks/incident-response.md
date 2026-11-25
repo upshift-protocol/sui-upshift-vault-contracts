@@ -10,7 +10,7 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 
 For a critical incident:
 
-1. Pause each affected vault on-chain ([step 1](#1-pause-owner)), and notify the Sui security team.
+1. Pause each affected vault on-chain ([step 1](#1-pause-owner)), and notify the Mysten / Sui security team.
 2. Find what changed ([step 2](#2-find-what-changed)).
 3. Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, and revoke compromised roles ([step 3](#3-fix-the-cause)).
 4. Assess the impact, then reopen ([step 5](#5-reopen-owner)) once the cause is fixed.
@@ -21,7 +21,7 @@ Notify depositors and partners in parallel with steps 2 to 4, within the time th
 
 | Who                                                                                                        | When                                |
 | ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Sui security team                                                                                          | As soon as an incident is confirmed |
+| Mysten / Sui security team, in the shared Slack channel with the Upshift team                              | As soon as an incident is confirmed |
 | Depositors and partners                                                                                    | 1 h after the incident is confirmed |
 | Public disclosure, for an incident that materially affects user funds, protocol solvency or access control | Within 72 h                         |
 | [Post-mortem](../security/postmortem-template.md), published for the same incidents                        | Within 14 days                      |
