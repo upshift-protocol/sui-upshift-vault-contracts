@@ -2,38 +2,26 @@
 
 The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner or Pauser, and code is fixed by an upgrade. Only a vault's Owner or a Pauser can pause it; no protocol role can. Only the Owner can unpause.
 
-## Detection and alerting
+## Detection and response
 
-- Blockaid monitors each vault. Each incident goes by webhook to our alert pipeline, which posts to Slack and pages the on-call through AllQuiet, with SMS as fallback.
-- Critical monitors (UPS-C11, UPS-C13, contract exploited) trigger an automated pause from the Blockaid response wallet, which holds PauserRole ([a Pauser pauses](#a-pauser-pauses-pauser)). High monitors (UPS-C03, C06, C07, C12, C14) page the on-call.
-- The automated pause goes live once Blockaid supports PTB responses, since `auth` and `pause` must run in one PTB. Until then, the on-call pauses manually within the SLA.
-- Automation can only pause. Role grants, subaccount registration and parameter changes are executed by the vault's Owner, a multisig. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap, also a multisig.
+- Each vault is monitored on-chain, and alerts page a 24/7 on-call rotation. Each person on the rotation can execute a pause.
+- A monitoring system may hold PauserRole and pause a vault itself ([a Pauser pauses](#a-pauser-pauses-pauser)). Automation can only pause. Do not rely on it: pause manually unless the vault already shows `Paused`.
+- Role grants, subaccount registration and parameter changes are executed by the vault's Owner, a multisig. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap, also a multisig.
 
-## On call and escalation
+For a critical incident:
 
-- A 24/7 rotation across Asia, EU and US. Each person on the rotation can execute a pause.
-- P0 and P1 alerts are acknowledged within 5 minutes. Unacknowledged, they escalate from Tier 1 to Tier 2 after 5 minutes, then to Tier 3 after a further 5 minutes. A P0 also pages the cofounders.
-- Each P0 gets a war room: a dedicated Slack channel and a Google Meet bridge.
+1. Pause each affected vault on-chain ([step 1](#1-pause-owner)), and notify the Sui security team.
+2. Find what changed ([step 2](#2-find-what-changed)).
+3. Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, and revoke compromised roles ([step 3](#3-fix-the-cause)).
+4. Assess the impact, then reopen ([step 5](#5-reopen-owner)) once the cause is fixed.
 
-## P0 sequence
-
-| From the alert | Action                                                                                                                                              |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T+0            | Alert and page; automated pause where live                                                                                                          |
-| T+5 min        | Acknowledged                                                                                                                                        |
-| T+10 min       | Triaged, incident lead assigned, war room open                                                                                                      |
-| T+30 min       | Vault paused on-chain ([step 1](#1-pause-owner)); Mysten / Sui security team notified                                                               |
-| In parallel    | Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, revoke compromised roles ([step 3](#3-fix-the-cause)) |
-| T+1 h          | Depositors notified                                                                                                                                 |
-| T+2 h          | Assessment                                                                                                                                          |
-| T+72 h         | Public disclosure                                                                                                                                   |
-| T+14 days      | Post-mortem published                                                                                                                               |
+Notify depositors and partners in parallel with steps 2 to 4, within the time the table below sets, whether or not the unwind has finished.
 
 ## Communication
 
 | Who                                                                                                        | When                                |
 | ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Mysten / Sui security team, in the shared Slack channel with the Upshift team                              | P0 within 30 min, P1 within 2 h     |
+| Sui security team                                                                                          | As soon as an incident is confirmed |
 | Depositors and partners                                                                                    | 1 h after the incident is confirmed |
 | Public disclosure, for an incident that materially affects user funds, protocol solvency or access control | Within 72 h                         |
 | [Post-mortem](../security/postmortem-template.md), published for the same incidents                        | Within 14 days                      |
