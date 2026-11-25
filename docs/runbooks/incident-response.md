@@ -26,15 +26,17 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 | In parallel    | Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, revoke compromised roles ([step 3](#3-fix-the-cause)) |
 | T+1 h          | Depositors notified                                                                                                                                 |
 | T+2 h          | Assessment                                                                                                                                          |
-| T+72 h         | Post-mortem                                                                                                                                         |
+| T+72 h         | Public disclosure                                                                                                                                   |
+| T+14 days      | Post-mortem published                                                                                                                               |
 
 ## Communication
 
-| Who                                                                           | When                                |
-| ----------------------------------------------------------------------------- | ----------------------------------- |
-| Mysten / Sui security team, in the shared Slack channel with the Upshift team | P0 within 30 min, P1 within 2 h     |
-| Depositors and partners                                                       | 1 h after the incident is confirmed |
-| [Post-mortem](../security/postmortem-template.md)                             | 72 h after a P0 or P1               |
+| Who                                                                                                        | When                                |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Mysten / Sui security team, in the shared Slack channel with the Upshift team                              | P0 within 30 min, P1 within 2 h     |
+| Depositors and partners                                                                                    | 1 h after the incident is confirmed |
+| Public disclosure, for an incident that materially affects user funds, protocol solvency or access control | Within 72 h                         |
+| [Post-mortem](../security/postmortem-template.md), published for the same incidents                        | Within 14 days                      |
 
 ## Before you start
 
