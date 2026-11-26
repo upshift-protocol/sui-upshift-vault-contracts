@@ -72,7 +72,8 @@ deployments/<network>/
     handover-accept.json    ADMIN accepts ProtocolAdminRole
     handover.json           the deployer steps down and transfers the UpgradeCap
     grant-vault-creator.json
-    grant-protocol-admin.json
+    propose-protocol-admin.json   step 4: ADMIN proposes a second ProtocolAdmin
+    accept-protocol-admin.json    the second ProtocolAdmin accepts
     upgrade-<version>.json
     upgrade-<version>-retire.json
   vaults/<symbol>/
