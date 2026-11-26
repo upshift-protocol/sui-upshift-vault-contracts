@@ -68,9 +68,9 @@ Every transaction of the initial publish, vault creation and upgrade is kept as 
 deployments/<network>/
   core/
     publish.json
-    handover-propose.json   after a publish from a deployer key: the deployer proposes ADMIN
-    handover-accept.json    ADMIN accepts ProtocolAdminRole
-    handover.json           the deployer steps down and transfers the UpgradeCap
+    handover-propose.json         after a publish from a deployer key: the deployer proposes ADMIN
+    handover-accept.json          ADMIN accepts ProtocolAdminRole
+    handover.json                 the deployer steps down and transfers the UpgradeCap
     grant-vault-creator.json
     propose-protocol-admin.json   step 4: ADMIN proposes a second ProtocolAdmin
     accept-protocol-admin.json    the second ProtocolAdmin accepts
