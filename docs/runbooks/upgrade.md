@@ -6,7 +6,7 @@ An upgrade publishes a new version of the core package. Earlier versions keep ru
 
 - **Raise the marker or not.** Raise `versioning::breaking_version!()` when earlier versions must stop: a security fix, a change to accounting rules, or a release that earlier code cannot handle. Without a raised marker, earlier versions keep running.
 - **Compatibility.** No module, public function or struct may be removed, and no public signature or struct layout may change. Modules, functions, types, dependencies and dynamic fields on existing objects may be added. The CLI rejects an incompatible upgrade before anything is signed.
-- **Who switches to the new package ID.** Front ends, keepers, indexers and integrators. With a raised marker, anything still calling an earlier version stops at step 5.
+- **Who switches to the new package ID.** Front ends, keepers, indexers and integrators. With a raised marker, anything still calling an earlier version stops at step 5. Step 5 needs no role, so another address may run it as soon as step 1 has executed: have every caller ready to switch then, the Pauser's automation included.
 - **MVR.** PAS vaults' transfer templates name the package as `@upshiftfinance/vault` in the Move Registry, which follows upgrades by itself. On a network that has PAS vaults, retire only once MVR returns the new `CORE` (step 5).
 
 ## Before you start
@@ -65,16 +65,16 @@ git push origin "$(release_tag)"
 
 ## 4. Switch callers to the new `CORE`
 
-Both versions run now. Switch every caller before step 5.
+Both versions run now. Switch every caller before step 5, and at once if the marker was raised.
 
 - Call targets change to the new `CORE`. Types and the events of existing types keep `ORIGINAL`.
 - Types and events added by this upgrade carry the new `CORE`'s ID.
 
 ## 5. Retire earlier versions (any address), only if the marker was raised
 
-Step 4 can take days, so this block reads `VERSION` and `OLD_CORE` from the UpgradeCap and the records. It needs no role: the client's active address sends it.
+This block may run in a later shell than step 1, so it reads `VERSION` and `OLD_CORE` from the UpgradeCap and the records. It needs no role: the client's active address sends it, and any other address may send it first.
 
-On a network that has PAS vaults, first check that MVR returns the new `CORE`, and wait until it does: `curl -s "https://${NETWORK}.mvr.mystenlabs.com/v1/resolution/@upshiftfinance/vault"`. Retiring earlier than that stops share transfers from wallets until MVR catches up.
+On a network that has PAS vaults, first check that MVR returns the new `CORE`, and wait until it does: `curl -s "https://${NETWORK}.mvr.mystenlabs.com/v1/resolution/@upshiftfinance/vault"`. Retiring earlier than that stops share transfers from wallets until MVR catches up, also when another address retires.
 
 ```sh
 VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -e '.content.version | tonumber')

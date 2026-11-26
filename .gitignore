@@ -2,6 +2,7 @@
 **/traces/
 .trace
 .coverage*
+lcov.info
 Pub.*.toml
 .DS_Store
 specs/Move.lock

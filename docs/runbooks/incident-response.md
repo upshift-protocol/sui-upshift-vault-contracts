@@ -2,6 +2,42 @@
 
 The contracts have no emergency withdrawal and no protocol-wide pause. Each vault is contained by its own Owner or Pauser, and code is fixed by an upgrade. Only a vault's Owner or a Pauser can pause it; no protocol role can. Only the Owner can unpause.
 
+## Detection and alerting
+
+- Blockaid monitors each vault. Each incident goes by webhook to our alert pipeline, which posts to Slack and pages the on-call through AllQuiet, with SMS as fallback.
+- Critical monitors (UPS-C11, UPS-C13, contract exploited) trigger an automated pause from the Blockaid response wallet, which holds PauserRole ([a Pauser pauses](#a-pauser-pauses-pauser)). High monitors (UPS-C03, C06, C07, C12, C14) page the on-call.
+- The automated pause goes live once Blockaid supports PTB responses, since `auth` and `pause` must run in one PTB. Until then, the on-call pauses manually within the SLA.
+- Automation can only pause. Role grants, subaccount registration and parameter changes are executed by the vault's Owner, a multisig. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap, also a multisig.
+
+## On call and escalation
+
+- A 24/7 rotation across Asia, EU and US. Each person on the rotation can execute a pause.
+- P0 and P1 alerts are acknowledged within 5 minutes. Unacknowledged, they escalate from Tier 1 to Tier 2 after 5 minutes, then to Tier 3 after a further 5 minutes. A P0 also pages the cofounders.
+- Each P0 gets a war room: a dedicated Slack channel and a Google Meet bridge.
+
+## P0 sequence
+
+| From the alert | Action                                                                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T+0            | Alert and page; automated pause where live                                                                                                          |
+| T+5 min        | Acknowledged                                                                                                                                        |
+| T+10 min       | Triaged, incident lead assigned, war room open                                                                                                      |
+| T+30 min       | Vault paused on-chain ([step 1](#1-pause-owner)); Mysten / Sui security team notified                                                               |
+| In parallel    | Stop operator withdrawals, have the Curator unwind positions and return capital to the vault, revoke compromised roles ([step 3](#3-fix-the-cause)) |
+| T+1 h          | Depositors notified                                                                                                                                 |
+| T+2 h          | Assessment                                                                                                                                          |
+| T+72 h         | Public disclosure                                                                                                                                   |
+| T+14 days      | Post-mortem published                                                                                                                               |
+
+## Communication
+
+| Who                                                                                                        | When                                |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Mysten / Sui security team, in the shared Slack channel with the Upshift team                              | P0 within 30 min, P1 within 2 h     |
+| Depositors and partners                                                                                    | 1 h after the incident is confirmed |
+| Public disclosure, for an incident that materially affects user funds, protocol solvency or access control | Within 72 h                         |
+| [Post-mortem](../security/postmortem-template.md), published for the same incidents                        | Within 14 days                      |
+
 ## Before you start
 
 - [ ] `OWNER` can sign: its key is in the client's keystore, or its wallet can sign ([signing](README.md#signing)). Keep each Owner's signing path ready before any incident.
@@ -66,7 +102,7 @@ SIGNATURE=$(sign_tx PAUSER)
 execute_and_record result.json "${SIGNATURE}"
 ```
 
-Check `Paused`, and `RoleRevoked` for a revocation. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue.
+Check `Paused`, and `RoleRevoked` for a revocation. A pause blocks deposits, instant redemptions, new requests and finalization. Cancellation, share transfers, fees, the Owner's settings, capital movement and reports that do not raise AUM continue. When deployed AUM may be wrong, stop the keeper's performance-fee charge as well: it runs while paused, and a fee on a false gain is paid out to the recipients and raises the watermark.
 
 ## 2. Find what changed
 

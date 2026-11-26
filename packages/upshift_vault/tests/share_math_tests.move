@@ -245,3 +245,15 @@ fun share_price_accepts_18_decimals() {
 fun share_price_above_18_decimals_aborts() {
     share_math::share_price(1, 1, 19);
 }
+
+// The watermark is stored with share_price_rounded_up, so it keeps share_price's bounds.
+
+#[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
+fun share_price_rounded_up_product_above_u128_aborts() {
+    share_math::share_price_rounded_up(u128::max_value!() / 10u128.pow(18) + 1, 1, 18);
+}
+
+#[test, expected_failure(abort_code = share_math::EArithmeticOverflow, location = share_math)]
+fun share_price_rounded_up_above_18_decimals_aborts() {
+    share_math::share_price_rounded_up(1, 1, 19);
+}

@@ -281,6 +281,18 @@ fun revoked_admin_cannot_issue_another_authorization() {
     abort
 }
 
+#[test, expected_failure(abort_code = auth::ENotAuthorized, location = auth)]
+fun a_proposed_admin_cannot_issue_authorization_before_accepting() {
+    let mut scenario = setup();
+    let mut registry = scenario.take_shared<Registry>();
+    let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
+    registry.propose_protocol_admin(&authorization, @0xB);
+    ts::return_shared(registry);
+    scenario.next_tx(@0xB);
+    scenario.take_shared<Registry>().auth<ProtocolAdminRole>(scenario.ctx());
+    abort
+}
+
 #[test, expected_failure(abort_code = registry::ELastProtocolAdmin, location = registry)]
 fun last_admin_cannot_be_revoked_after_idempotent_updates() {
     let mut scenario = setup();
@@ -337,6 +349,17 @@ fun retired_version_cannot_propose_admin_with_existing_authorization() {
     let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
     retire_current_version(&mut registry);
     registry.propose_protocol_admin(&authorization, @0xB);
+    abort
+}
+
+#[test, expected_failure(abort_code = versioning::EVersionRetired, location = versioning)]
+fun retired_version_cannot_cancel_admin_proposal_with_existing_authorization() {
+    let mut scenario = setup();
+    let mut registry = scenario.take_shared<Registry>();
+    let authorization = registry.auth<ProtocolAdminRole>(scenario.ctx());
+    registry.propose_protocol_admin(&authorization, @0xB);
+    retire_current_version(&mut registry);
+    registry.cancel_protocol_admin_proposal(&authorization, @0xB);
     abort
 }
 

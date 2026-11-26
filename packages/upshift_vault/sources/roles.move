@@ -95,10 +95,12 @@ public fun pending_owner(roles: &Roles): Option<OwnerNomination> {
     roles.pending_owner
 }
 
+/// Return the nominated successor Owner.
 public fun nominee(nomination: &OwnerNomination): address {
     nomination.nominee
 }
 
+/// Return the Unix time in milliseconds after which the nomination can no longer be accepted.
 public fun expires_at_ms(nomination: &OwnerNomination): u64 {
     nomination.expires_at_ms
 }

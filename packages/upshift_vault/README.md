@@ -94,7 +94,7 @@ flowchart TD
 
 The creator is the vault's Owner until the Owner named in `VaultParams` accepts with `vault::accept_owner`, within 24 hours, as in a [handover](#roles-and-authorization). A mistyped Owner never controls the vault, and the creator can still pause it or nominate again. An Owner that is the creator holds the vault at once.
 
-Creation aborts for shares already minted, a regulated share currency and more than 18 decimals. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
+Creation aborts for shares already minted, a regulated share currency, more than 18 decimals and an Owner that is the vault's or the Registry's own address. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
 
 ### Deposits and redemption
 
@@ -110,7 +110,7 @@ Creation aborts for shares already minted, a regulated share currency and more t
 - In a Coin vault a request belongs to the sender of the transaction, who shares it in the same PTB with `withdrawal::share`. A `request_id` can be used once per owner. The payout must be an account address.
 - A request pays at the share price of the moment it is finalized. `vault::finalize_withdrawal_checked` adds a minimum payout.
 - A request keeps the terms of its creation: its cooldown, its fulfillment window and its `max_withdrawal_amount`. An Owner who later lowers the cap does not block it; one who raises it lets it through. Above the higher of the two caps, or above idle capital, finalization aborts and the request stays pending.
-- The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible. The request's storage rebate goes to the gas payer of the finalization: it is the reward for finalizing.
+- The owner or the named finalizer may finalize; anyone may when none is named, and for any request one day after it became eligible. A fulfillment window of one day or less ends first, so only the owner or the named finalizer can finalize such a request. The request's storage rebate goes to the gas payer of the finalization: it is the reward for finalizing.
 - The Owner or an Operator expedites a request with `vault::expedite_withdrawal` or `vault::operator_expedite_withdrawal`.
 - `vault::pause` (Owner or Pauser) blocks deposits, redemption, new requests and finalization, not cancellation. Paused time counts toward expiry and the finalizer's day.
 
@@ -136,18 +136,22 @@ sequenceDiagram
 - The vault cannot pull capital back. Whoever controls the subaccount sends it to an Operator, who returns it with `operator_deposit`. A return names no subaccount.
 - A subaccount can be deregistered while capital is out. That capital stays in deployed AUM and can still be returned.
 - No value can be reported while deployed AUM is zero.
-- A report is bounded twice: per report, and per fixed 24-hour window (+10% / -5% by default of the deployed AUM at its start, adjusted for capital moved since).
+- A report is bounded twice: per report, and per fixed 24-hour window (+10% / -5% by default of the deployed AUM at its start, adjusted for capital moved since). The window is fixed, not rolling: reports on either side of its end draw on two windows, so deployed AUM can move about twice the cumulative bound within 24 hours.
 - While paused, a report cannot raise deployed AUM. Capital movements stay available.
+- A report replaces deployed AUM, while capital movements add to it or subtract from it. A report worked out before a return but executed after it counts the returned capital twice; one worked out before an `operator_withdraw` leaves the sent capital out. Put the report and the movement in one transaction, report first, or work out the report after the movement has executed.
+- A second report often cannot fix an overstatement: the return shrank the window's base, so the correcting decrease can exceed the cumulative bound. Until the Owner corrects deployed AUM, holders exit at the wrong price, and `charge_performance_fees` pays a fee on the false gain and raises the watermark.
+- Returns can bring the window's base to zero while capital is still deployed. Every report that changes the value then aborts with `ECumulativeChangeAboveLimit`, markdowns included, until 24 hours have passed since the window opened or the Owner closes it with `set_aum_cumulative_limits`.
+- The window views (`window_open`, `window_start_ms`, `window_base` and the two sums) keep their values after the 24 hours, until the next report that changes the value opens a new window. An unchanged report moves nothing. `set_aum_cumulative_limits` closes the window and resets the views, except `window_start_ms`, which keeps its old value.
 
 ### Fees
 
-Anyone may charge and collect, also while paused. Fees go to the recipients' address balances.
+Anyone may charge and collect, also while paused. Fees go to the recipients' address balances. The keeper charges daily, right after each NAV update: the management fee first, then the performance fee.
 
-- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. The fee accrues only when this is called; no other call charges it, `charge_performance_fees` included. Call it before a deposit, so that the depositor does not share the fee for the time before, and before `charge_performance_fees`, so that the gain is measured after it. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate.
-- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. The watermark is stored rounded up, so a later charge never takes again a gain already charged. A rate above zero needs a recipient. A rate change applies at once, also to gains not yet charged.
+- **Management**: `vault::charge_management_fee` charges the annual rate on current total assets since the last charge. The fee accrues only when this is called; no other call charges it, `charge_performance_fees` included. Call it before a deposit, so that the depositor does not share the fee for the time before, and before `charge_performance_fees`, so that the gain is measured after it. A rate change is scheduled, waits for the timelock delay and expires 14 days later. Scheduling again replaces it. Applying it first charges the fee so far at the old rate. An expired change still shows in `pending_management_fee` until it is cancelled or replaced: compare `management_fee_expires_at_ms` with the time.
+- **Performance**: `vault::charge_performance_fees` charges the gain above the high watermark once per watermark window, from idle capital. The watermark is stored rounded up, so a later charge never takes again a gain already charged. A rate above zero needs a recipient. A charge aborts when a recipient's part of the fee rounds to zero, so a small share in the list defers the charge until the fee is larger. A rate change applies at once, also to gains not yet charged.
 - **Instant redemption**: rounds up and joins the collectable fees.
-- `vault::collect_fees` pays the collectable fees and aborts while too little is idle.
-- Recipient lists split a fee in millionths totalling 1,000,000. A replacement list cannot be empty or name the vault or the Registry.
+- `vault::collect_fees` pays the collectable fees and aborts while too little is idle. Each recipient's payout rounds down, and the remainder stays in the pool. When the pool is small, a recipient with a small share gets nothing, and frequent collections can keep it at nothing: collect once the pool pays every recipient at least one unit. Anyone may collect, so this cannot be enforced: avoid tiny shares in the recipient list.
+- Recipient lists split a fee in millionths totalling 1,000,000. A replacement list cannot be empty or name the vault or the Registry. A list has no maximum length, and one call pays every recipient on it: keep the lists short.
 
 #### Fees: what holders should know
 
@@ -188,7 +192,9 @@ The Owner sets these, also while paused. A call that changes nothing emits no ev
 | `attach_withdrawal_queue`, `detach_withdrawal_queue` | Queued requests or instant redemption. Detaching keeps pending requests             |
 | `update_metadata`                                    | Share name, description and icon                                                    |
 
-A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it.
+A cooldown shorter than the interval between AUM reports lets a holder enter just before a report and leave just after it. A longer cooldown does not stop a holder who already has an eligible request: the holder deposits before a report and finalizes that request after it.
+
+Changes to the exit terms take effect at once, with no timelock and no advance notice; only a management-fee change waits for the timelock. `attach_withdrawal_queue` closes instant redemption, and so does `update_instant_redemption_fee` at 10,000. `update_limits` changes the per-call maximums. A new cooldown or fulfillment window applies from the next request, and the window can be as short as 1 ms. Pending requests keep their cooldown and expiry, and at least their own withdrawal cap: a raised cap applies to them too. They are priced at finalization, and a pause blocks it.
 
 ### PAS vaults
 
@@ -331,3 +337,5 @@ sui move --warnings-are-errors test --path packages/upshift_vault --build-env te
 ```
 
 External-package checks and local-network tests are described in [scripts/README.md](../../scripts/README.md).
+
+[Testing](../../docs/testing.md) lists the tests behind each authorization check and security invariant, and the line and branch coverage that CI measures.

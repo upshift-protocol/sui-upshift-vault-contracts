@@ -991,7 +991,8 @@ public fun operator_expedite_withdrawal<Asset, Share>(
 
 /// Burn escrow, consume the request and send the current gross payout without a fee.
 /// The request owner may call it, and so may its named finalizer, or anyone when none is
-/// named. One day after the request became eligible, anyone may call it.
+/// named. One day after the request became eligible, anyone may call it, unless it has
+/// expired by then.
 /// Aborts if paused, outside the request window, unauthorized or underfunded, or above the
 /// gross withdrawal cap: the higher of the request's and the current one.
 public fun finalize_withdrawal<Asset, Share>(
@@ -1064,8 +1065,9 @@ public fun finalize_withdrawal_checked<Asset, Share>(
 
 /// Mint shares for a Balance using current NAV and supply. The performance fee is left to
 /// charge_performance_fees, so a depositor above the watermark shares it.
-/// Aborts for pause, deposit-limit or minimum-output failure, and
-/// with no shares outstanding while collectable fees exceed the vault's assets.
+/// Aborts for pause, deposit-limit or minimum-output failure; with no shares outstanding
+/// while collectable fees exceed the vault's assets; and with shares outstanding while they
+/// reach them, as the share price is then undefined.
 public(package) fun deposit<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,
@@ -1372,70 +1374,89 @@ public fun share_price<Asset, Share>(vault: &Vault<Asset, Share>, registry: &Reg
     share_math::share_price(vault.net_assets(), vault.total_supply(), vault.decimals)
 }
 
+/// Return the tracked idle capital in asset base units.
 public fun idle_assets<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.idle.value()
 }
 
+/// Return the deployed AUM in asset base units: the Operator's last report, plus capital sent to subaccounts and less capital returned since.
 public fun deployed_aum<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.deployed_aum
 }
 
+/// Return the unpaid management and instant-redemption fees, in asset base units.
 public fun total_collectable_fees<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.total_collectable_fees
 }
 
+/// Return the decimals shared by the asset and share currencies.
 public fun decimals<Asset, Share>(vault: &Vault<Asset, Share>): u8 {
     vault.decimals
 }
 
+/// Return whether the vault is paused.
 public fun paused<Asset, Share>(vault: &Vault<Asset, Share>): bool {
     vault.paused
 }
 
+/// Return whether the withdrawal queue is attached; while it is, instant redemption is off.
 public fun queue_attached<Asset, Share>(vault: &Vault<Asset, Share>): bool {
     vault.queue_attached
 }
 
+/// Return the vault role assignments.
 public fun roles<Asset, Share>(vault: &Vault<Asset, Share>): &Roles {
     &vault.roles
 }
 
+/// Return the fee rates, recipients and watermark state.
 public fun fee_state<Asset, Share>(vault: &Vault<Asset, Share>): &FeeState {
     &vault.fee_state
 }
 
+/// Return the smallest deposit accepted, in asset base units.
 public fun min_deposit<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.min_deposit
 }
 
+/// Return the most total assets a deposit may bring the vault to, in asset base units.
 public fun deposit_cap<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.deposit_cap
 }
 
+/// Return the largest single deposit, in asset base units.
 public fun max_deposit_amount<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.max_deposit_amount
 }
 
+/// Return the largest single withdrawal before fees, in asset base units.
+/// A queued request may use the larger cap stamped at its creation.
 public fun max_withdrawal_amount<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.max_withdrawal_amount
 }
 
+/// Return the bounds on Operator AUM reports and their window state.
 public fun aum_limits<Asset, Share>(vault: &Vault<Asset, Share>): &AumLimits {
     &vault.aum_limits
 }
 
+/// Return the number of registered subaccounts.
 public fun subaccount_count<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.subaccount_count
 }
 
+/// Return the cooldown in milliseconds stamped on new withdrawal requests.
 public fun cooldown_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.cooldown_ms
 }
 
+/// Return the fulfillment window in milliseconds stamped on new withdrawal requests;
+/// zero means they never expire.
 public fun fulfillment_window_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.fulfillment_window_ms
 }
 
+/// Return the number of live withdrawal requests.
 public fun pending_requests<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.pending_requests
 }
@@ -1445,6 +1466,7 @@ public fun pending_shares<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.pending_shares
 }
 
+/// Return the delay in milliseconds before a scheduled change can execute.
 public fun timelock_delay_ms<Asset, Share>(vault: &Vault<Asset, Share>): u64 {
     vault.timelock_delay_ms
 }
@@ -1465,6 +1487,7 @@ public fun management_fee_expires_at_ms<Asset, Share>(vault: &Vault<Asset, Share
     vault.id.change_expires_at_ms<_, u64>(MgmtFeeKey())
 }
 
+/// Return whether `addr` is a registered subaccount.
 public fun is_subaccount<Asset, Share>(vault: &Vault<Asset, Share>, addr: address): bool {
     vault.subaccounts.contains(addr)
 }
