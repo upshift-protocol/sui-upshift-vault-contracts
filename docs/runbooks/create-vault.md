@@ -67,6 +67,7 @@ At the repository root, set up the shell. Run this block again to resume in a la
 
 ```sh
 source docs/runbooks/functions.sh
+check_sui                         # the Sui CLI is the version CI runs
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
 SYMBOL=UPUSDC                     # the share symbol: uppercase letters and digits
