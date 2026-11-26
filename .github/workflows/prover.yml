@@ -44,7 +44,7 @@ jobs:
       Z3_VERSION: 5.1.0
       Z3_SHA256: f47be8d27d3230e823bf1eeede2fe0abaca55bb78d0b59974370e6689a92284a
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # PAS, a dependency of the core, at the revision the core's Move.toml pins.
@@ -53,13 +53,13 @@ jobs:
           test -n "$rev"
           echo "PAS_REV=$rev" >> "$GITHUB_ENV"
       # Boogie runs on .NET 8.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
       # Keyed on this file, which holds the versions and how the tools are built, and on the
       # core's Move.toml, which pins PAS: changing any of them builds them again.
       - id: cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.sui-prover
@@ -116,7 +116,7 @@ jobs:
         run: git -C ~/.move/https___github_com_MystenLabs_pas_git_"$PAS_REV" checkout --detach "$PAS_REV"
       # Saved before verifying, so that a failing spec does not mean a cold build every run.
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.sui-prover

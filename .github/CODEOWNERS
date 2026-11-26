@@ -1,0 +1,19 @@
+# Paths that decide what reaches mainnet. The default branch's ruleset requires
+# review from Code Owners.
+
+# Move packages: sources, manifests, lock files and the Published.toml records.
+/packages/                   @gr-august @ae2212 @cjeva10
+
+# Formal specifications: what the prover checks the core package against.
+/specs/                      @gr-august @ae2212 @cjeva10
+
+# Runbooks and their shell functions, which build, sign and publish with the role keys,
+# and the deployment records they write.
+/docs/runbooks/              @gr-august @ae2212 @cjeva10
+/deployments/                @gr-august @ae2212 @cjeva10
+
+# Compilation checks, integration tests and the runbooks' Published.toml filter.
+/scripts/                    @gr-august @ae2212 @cjeva10
+
+# CI workflows and this file.
+/.github/                    @gr-august @ae2212 @cjeva10
