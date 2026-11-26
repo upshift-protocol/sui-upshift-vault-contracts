@@ -12,7 +12,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Every Sui job uses the Sui CLI the runbooks are verified with.
+# Every Sui job uses the Sui CLI the runbooks are verified with: SUI_CLI_VERSION in
+# docs/runbooks/functions.sh, which check_sui requires before a publish or upgrade.
 jobs:
   # The versions the README's formatting commands pin.
   format:
@@ -37,7 +38,7 @@ jobs:
   move:
     name: Move ${{ matrix.package }}
     runs-on: ubuntu-latest
-    container: mysten/sui-tools:testnet-v1.81.1@sha256:5336a71e37812bd6609a73a07bb99c267b3861c7670b7c49e20a6c9e5d5f1de6
+    container: mysten/sui-tools:testnet-v1.84.0@sha256:9c9f7ac234e69713b9642646595e73d3fc1fec1d2a8b760d6606d3a7a57db6e6
     strategy:
       fail-fast: false
       matrix:
@@ -58,8 +59,8 @@ jobs:
     name: Coverage ${{ matrix.package }}
     runs-on: ubuntu-latest
     env:
-      SUI_VERSION: 1.81.1
-      SUI_SHA256: d921910fdedf5ae2bc3f08a7236c57819a457ce53a8cc60c85f3653c7831b5d4
+      SUI_VERSION: 1.84.0
+      SUI_SHA256: 0f006fb4408bb2f867698a193d5f22f166acb9b89e0eb027c1e1b445b3b62127
     strategy:
       fail-fast: false
       matrix:
@@ -135,7 +136,7 @@ jobs:
     needs: list-scripts
     if: needs.list-scripts.outputs.scripts != '[]'
     runs-on: ubuntu-latest
-    container: mysten/sui-tools:testnet-v1.81.1@sha256:5336a71e37812bd6609a73a07bb99c267b3861c7670b7c49e20a6c9e5d5f1de6
+    container: mysten/sui-tools:testnet-v1.84.0@sha256:9c9f7ac234e69713b9642646595e73d3fc1fec1d2a8b760d6606d3a7a57db6e6
     timeout-minutes: 20
     # The jq the runbooks were verified with.
     env:

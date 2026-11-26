@@ -190,15 +190,23 @@ paused_deposit_refused() {
   expect_abort "a deposit while paused" "${ARGS[@]}" --sender "@${USER_A}" || true
 }
 
-# Waits for the scheduled management fee change, off mainnet, where the timelock is short.
+# Waits for the scheduled management fee change, off mainnet, where the timelock is short. The
+# timelock runs on the chain's Clock, which can lag the machine's, so the wait reads the Clock.
 wait_for_fee_change() {
-  local seconds
-  seconds=$(settings "${VAULT}" | jq -r '.fees.pending_management_fee.from // empty | fromdate - now | ceil')
-  [ -n "${seconds}" ] || return 0
-  if [ "${seconds}" -gt 0 ]; then
-    note "waiting ${seconds}s for the management fee change's timelock"
-    sleep "$((seconds + 2))"
-  fi
+  local key ready clock waited=0
+  key=$(sui client object "${VAULT}" --json | jq -er '.objType | sub("::vault::Vault<.*"; "::vault::MgmtFeeKey")') \
+    && ready=$(_dynamic_field "${VAULT}" "${key}" | jq -r '.ready_at_ms // empty') || return 1
+  [ -n "${ready}" ] || return 0
+  while clock=$(sui client object 0x6 --json | jq -er '.content.timestamp_ms') && [ "${clock}" -lt "${ready}" ]; do
+    [ "${waited}" -gt 0 ] || note "waiting $(((ready - clock + 999) / 1000))s for the management fee change's timelock, by the chain's clock"
+    if [ "${waited}" -ge 600 ]; then
+      echo "wait_for_fee_change: the chain's clock is at ${clock} ms after ${waited}s, and the change is ready at ${ready} ms" >&2
+      return 1
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  [ -n "${clock}" ]
 }
 
 # The sequence. Fixed record names make a rerun skip what succeeded.

@@ -6,6 +6,21 @@
 # blocks have comments.
 if [ -n "${ZSH_VERSION-}" ]; then setopt interactive_comments; fi
 
+# The Sui CLI that CI runs and the runbooks are verified with. Change it with the pins in
+# .github/workflows/ci.yml.
+SUI_CLI_VERSION=1.84.0
+check_sui() {
+  local version
+  version=$(sui --version) || return 1
+  case "${version}" in
+    "sui ${SUI_CLI_VERSION}-"*) ;;
+    *)
+      echo "check_sui: ${version} is not Sui CLI ${SUI_CLI_VERSION}, which CI runs and the runbooks are verified with; install that version first" >&2
+      return 1
+      ;;
+  esac
+}
+
 published() { jq -r '[.objectChanges[] | select(.type == "published") | .packageId] | if length == 1 then .[0] else error("\(length) published packages") end' "$1"; }
 created() { jq -r --arg type "$1" '[.objectChanges[] | select(.type == "created" and (.objectType | contains($type))) | .objectId] | if length == 1 then .[0] else error("\(length) created objects of type \($type)") end' "$2"; }
 succeeded() { jq -e '.effects.status.status == "success"' "$1" > /dev/null 2>&1; }

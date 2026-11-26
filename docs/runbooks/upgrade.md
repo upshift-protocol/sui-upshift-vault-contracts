@@ -19,6 +19,7 @@ At the repository root, set up the shell, then build and test the package and ch
 
 ```sh
 source docs/runbooks/functions.sh
+check_sui                         # the Sui CLI is the version CI runs
 NETWORK=testnet                   # or mainnet
 sui client switch --env "${NETWORK}"
 load_ids                          # sets and prints the IDs of the core
