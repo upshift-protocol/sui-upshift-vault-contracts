@@ -26,3 +26,11 @@ npx --yes --package prettier@3.9.9 --package @mysten/prettier-plugin-move@0.4.0 
 ```
 
 CI runs the same command with `--check` in place of `--write`, at the versions pinned in [ci.yml](.github/workflows/ci.yml).
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Business Source License 1.1; see [LICENSE](LICENSE). The Licensed Work converts to the Apache License, Version 2.0 on the change date the license specifies.
