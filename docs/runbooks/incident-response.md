@@ -5,10 +5,12 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 ## Detection and response
 
 - Each vault is monitored on-chain, and alerts page a 24/7 on-call rotation. Each person on the rotation can execute a pause.
+- An alert is a P0 when user funds are at immediate risk, such as an exploit in progress or a compromised key, and a P1 for any other high-severity alert. These match the Critical and High severities of the [post-mortem](../security/postmortem-template.md).
+- P0 and P1 alerts are acknowledged within 5 minutes. For a P0, the affected vault is paused on-chain within 30 minutes of the alert.
 - A monitoring system may hold PauserRole and pause a vault itself ([a Pauser pauses](#a-pauser-pauses-pauser)). Automation can only pause. Do not rely on it: pause manually unless the vault already shows `Paused`.
 - Role grants, subaccount registration and parameter changes are executed by the vault's Owner, a multisig. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap, also a multisig.
 
-For a critical incident:
+For a P0:
 
 1. Pause each affected vault on-chain ([step 1](#1-pause-owner)), and notify the Mysten / Sui security team.
 2. Find what changed ([step 2](#2-find-what-changed)).
@@ -21,7 +23,7 @@ Notify depositors and partners in parallel with steps 2 to 4, within the time th
 
 | Who                                                                                                        | When                                |
 | ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Mysten / Sui security team, in the shared Slack channel with the Upshift team                              | As soon as an incident is confirmed |
+| Mysten / Sui security team, in the shared Slack channel with the Upshift team                              | P0 within 30 min, P1 within 2 h     |
 | Depositors and partners                                                                                    | 1 h after the incident is confirmed |
 | Public disclosure, for an incident that materially affects user funds, protocol solvency or access control | Within 72 h                         |
 | [Post-mortem](../security/postmortem-template.md), published for the same incidents                        | Within 14 days                      |
