@@ -4,7 +4,7 @@
 
 Do not open a public issue, pull request or discussion for a vulnerability.
 
-Report it privately through GitHub: on this repository's **Security** tab, choose **Report a vulnerability**. Include:
+Email it to [security@augustdigital.io](mailto:security@augustdigital.io), or report it privately through GitHub: on this repository's **Security** tab, choose **Report a vulnerability**. Include:
 
 - the affected package, module and function, and the commit or published package ID;
 - a description of the issue and its impact, such as loss of funds, a wrong share price or a bypassed role;
