@@ -1,0 +1,233 @@
+{
+  "digest": "9UMYAuTHkWXhyzz1AnP9eQzJtEqrpbNihajzLFPJProf",
+  "transaction": {
+    "data": {
+      "messageVersion": "v1",
+      "transaction": {
+        "kind": "ProgrammableTransaction",
+        "inputs": [
+          {
+            "type": "object",
+            "objectType": "sharedObject",
+            "objectId": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173",
+            "initialSharedVersion": "1079886561",
+            "mutable": true
+          },
+          {
+            "type": "pure",
+            "valueType": null,
+            "value": [
+              74,
+              253,
+              130,
+              39,
+              96,
+              233,
+              143,
+              55,
+              56,
+              169,
+              158,
+              21,
+              69,
+              109,
+              173,
+              102,
+              99,
+              179,
+              133,
+              122,
+              181,
+              229,
+              119,
+              42,
+              71,
+              29,
+              131,
+              140,
+              83,
+              66,
+              49,
+              250
+            ]
+          }
+        ],
+        "transactions": [
+          {
+            "MoveCall": {
+              "package": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188",
+              "module": "registry",
+              "function": "auth",
+              "type_arguments": [
+                "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188::roles::ProtocolAdminRole"
+              ],
+              "arguments": [
+                {
+                  "Input": 0
+                }
+              ]
+            }
+          },
+          {
+            "MoveCall": {
+              "package": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188",
+              "module": "registry",
+              "function": "propose_protocol_admin",
+              "arguments": [
+                {
+                  "Input": 0
+                },
+                {
+                  "Result": 0
+                },
+                {
+                  "Input": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "sender": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4",
+      "gasData": {
+        "payment": [
+          {
+            "objectId": "0x05c8d9c970eb5730d995ef08cab8908c597a87fb11bd758e39e28c7b81238e31",
+            "version": 1079886563,
+            "digest": "4tnKDkcUUiFBeF39emzfdEXZApsfyU1nGMARaM6xKtFX"
+          }
+        ],
+        "owner": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4",
+        "price": "100",
+        "budget": "1431376"
+      }
+    },
+    "txSignatures": [
+      "ALnS747uAJTbHKYde1N0Dz66miWk55EYZRIoLbHeFmyfwyEoYVLUclXJY+lujLFk8wVModdZ2yMWjDPFxgnhowb9LfzR14MGvt8URtLeoJD6/OGOB+0YHShbsoRkW4JE2g=="
+    ]
+  },
+  "effects": {
+    "messageVersion": "v1",
+    "status": {
+      "status": "success"
+    },
+    "executedEpoch": "1324",
+    "gasUsed": {
+      "computationCost": "100000",
+      "storageCost": "2994400",
+      "storageRebate": "2750925",
+      "nonRefundableStorageFee": "275"
+    },
+    "modifiedAtVersions": [
+      {
+        "objectId": "0x05c8d9c970eb5730d995ef08cab8908c597a87fb11bd758e39e28c7b81238e31",
+        "sequenceNumber": "1079886563"
+      },
+      {
+        "objectId": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173",
+        "sequenceNumber": "1079886563"
+      }
+    ],
+    "sharedObjects": [
+      {
+        "objectId": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173",
+        "version": 1079886563,
+        "digest": "2iFDiNL4f3FgqFNQKrhP6tksHSVUuotvNA8X3D9a7zFo"
+      }
+    ],
+    "transactionDigest": "9UMYAuTHkWXhyzz1AnP9eQzJtEqrpbNihajzLFPJProf",
+    "mutated": [
+      {
+        "owner": {
+          "AddressOwner": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4"
+        },
+        "reference": {
+          "objectId": "0x05c8d9c970eb5730d995ef08cab8908c597a87fb11bd758e39e28c7b81238e31",
+          "version": 1079886564,
+          "digest": "43hwcrrg4P6M4sYFa48rZdi73cuXHLbBwVEY4WGxUsRy"
+        }
+      },
+      {
+        "owner": {
+          "Shared": {
+            "initial_shared_version": 1079886561
+          }
+        },
+        "reference": {
+          "objectId": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173",
+          "version": 1079886564,
+          "digest": "7ZqcctuhtFZmQ5HpbqdrEFA7MeJEGagDBRB36ZANXMxV"
+        }
+      }
+    ],
+    "gasObject": {
+      "owner": {
+        "AddressOwner": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4"
+      },
+      "reference": {
+        "objectId": "0x05c8d9c970eb5730d995ef08cab8908c597a87fb11bd758e39e28c7b81238e31",
+        "version": 1079886564,
+        "digest": "43hwcrrg4P6M4sYFa48rZdi73cuXHLbBwVEY4WGxUsRy"
+      }
+    },
+    "eventsDigest": "2RbkbRoMAaZD77nEUZ9Uowobt6n8y1SoyDy5aGF3AxWx"
+  },
+  "events": [
+    {
+      "id": {
+        "txDigest": "9UMYAuTHkWXhyzz1AnP9eQzJtEqrpbNihajzLFPJProf",
+        "eventSeq": "0"
+      },
+      "packageId": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188",
+      "transactionModule": "registry",
+      "sender": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4",
+      "type": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188::events::ProtocolAdminProposed",
+      "parsedJson": {
+        "addr": "0x4afd822760e98f3738a99e15456dad6663b3857ab5e5772a471d838c534231fa",
+        "registry_id": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173"
+      },
+      "bcsEncoding": "base64",
+      "bcs": "SKLdjoDTarmnGeymuXt++erwdP34QGyAgYbH47e9kXNK/YInYOmPNzipnhVFba1mY7OFerXldypHHYOMU0Ix+g==",
+      "timestampMs": "1795779561728"
+    }
+  ],
+  "objectChanges": [
+    {
+      "type": "mutated",
+      "sender": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4",
+      "owner": {
+        "AddressOwner": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4"
+      },
+      "objectType": "0x2::coin::Coin<0x2::sui::SUI>",
+      "objectId": "0x05c8d9c970eb5730d995ef08cab8908c597a87fb11bd758e39e28c7b81238e31",
+      "version": "1079886564",
+      "previousVersion": "1079886563",
+      "digest": "43hwcrrg4P6M4sYFa48rZdi73cuXHLbBwVEY4WGxUsRy"
+    },
+    {
+      "type": "mutated",
+      "sender": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4",
+      "owner": {
+        "Shared": {
+          "initial_shared_version": 1079886561
+        }
+      },
+      "objectType": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188::registry::Registry",
+      "objectId": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173",
+      "version": "1079886564",
+      "previousVersion": "1079886563",
+      "digest": "7ZqcctuhtFZmQ5HpbqdrEFA7MeJEGagDBRB36ZANXMxV"
+    }
+  ],
+  "balanceChanges": [
+    {
+      "owner": {
+        "AddressOwner": "0x3eaa5474963aa3558f1f6fc036dae9280ebd3ad48b7a8d4de73aff8dbbba67b4"
+      },
+      "coinType": "0x2::sui::SUI",
+      "amount": "-343475"
+    }
+  ],
+  "timestampMs": "1795779561728",
+  "checkpoint": "349756899"
+}
