@@ -44,6 +44,6 @@
 | ------------------------------------------------------------------ | ------------ | ---------- | ------------------ |
 | [Pause vault / revoke role / rotate key / return capital to vault] | [role, name] | [time]     | [digest]           |
 
-**Unpause:** [Conditions for unpause. Owner multisig approval, date, transaction digest.]
+**Unpause:** [Conditions for unpause. Owner approval (2-of-3 policy), date, transaction digest.]
 
 **Preventive action:** [The change that stops a recurrence. Owner, due date.]
