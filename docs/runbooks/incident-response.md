@@ -7,7 +7,7 @@ The contracts have no emergency withdrawal and no protocol-wide pause. Each vaul
 - Blockaid monitors each vault. Each incident goes by webhook to our alert pipeline, which posts to Slack and pages the on-call through AllQuiet, with SMS as fallback.
 - Critical monitors (UPS-C11, UPS-C13, contract exploited) trigger an automated pause from the Blockaid response wallet, which holds PauserRole ([a Pauser pauses](#a-pauser-pauses-pauser)). High monitors (UPS-C03, C06, C07, C12, C14) page the on-call.
 - The automated pause goes live once Blockaid supports PTB responses, since `auth` and `pause` must run in one PTB. Until then, the on-call pauses manually within the SLA.
-- Automation can only pause. Role grants, subaccount registration and parameter changes are executed by the vault's Owner, a multisig. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap, also a multisig.
+- Automation can only pause. Role grants, subaccount registration and parameter changes are executed by the vault's Owner. Upgrades are executed by `ADMIN`, the holder of the UpgradeCap. Both are MPC wallets with a 2-of-3 approval policy.
 
 ## On call and escalation
 
