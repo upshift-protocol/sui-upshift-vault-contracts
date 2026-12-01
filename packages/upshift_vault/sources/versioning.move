@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines compatibility-version state stored inside the protocol Registry.
 /// Provides package-only version checks and retirement of earlier versions.
 module upshift_vault::versioning;

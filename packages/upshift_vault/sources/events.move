@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines vault and protocol events for indexing and reconciliation.
 /// Money events carry post-operation NAV and minted supply, including queued shares.
 /// Amounts use asset/share base units; request_id is the request object ID.

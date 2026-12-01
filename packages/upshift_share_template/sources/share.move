@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines a per-vault share type and composable currency creation.
 module upshift_share::share;
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines vault creation, the user and Owner entry points, transfer approval and reads for
 /// PAS (Permissioned Asset Standard) shares.
 /// The shares of a PAS vault stay in PAS accounts, so their transfers need the approvals below.

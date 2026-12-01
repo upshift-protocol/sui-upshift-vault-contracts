@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Bounds how far an Operator report may move deployed AUM.
 /// Applies a per-report bound and a cumulative bound over a fixed 24-hour window.
 ///

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Shared protocol registry owning role assignments and compatibility-version state.
 /// Created only at publication; the publisher initially holds ProtocolAdminRole alone.
 ///
