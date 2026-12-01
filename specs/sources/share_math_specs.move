@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Proves the rounding, bounds and abort conditions of the share conversions.
 ///
 /// With A = total assets, S = total supply, a = assets paid in and s = shares given back.

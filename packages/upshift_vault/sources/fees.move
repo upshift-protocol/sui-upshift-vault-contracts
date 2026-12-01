@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines fee creation inputs, accounting state and calculation interfaces.
 /// Separates management, performance and instant-redemption fees.
 ///

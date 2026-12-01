@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines derived withdrawal requests with escrowed share balances.
 /// Records payout, finalizer, timing and the withdrawal cap for each request. Payout,
 /// finalizer, expiry and cap never change; eligibility can only be brought forward.

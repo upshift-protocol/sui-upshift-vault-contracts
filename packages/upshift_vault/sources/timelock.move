@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines scheduled configuration changes stored under typed dynamic keys.
 /// Provides package-only scheduling, execution and cancellation interfaces.
 ///

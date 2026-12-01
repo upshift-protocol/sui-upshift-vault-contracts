@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines pure NAV, share conversion and pricing interfaces.
 /// Prices shares pro-rata and rounds in the vault's favor.
 ///

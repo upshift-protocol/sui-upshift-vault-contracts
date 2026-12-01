@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines the creation inputs of a vault.
 /// Provides a public constructor and package-only reads for vault initialization.
 module upshift_vault::vault_params;

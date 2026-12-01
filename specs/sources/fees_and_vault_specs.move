@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Specs of `fees` and of the `vault` functions that move funds.
 ///
 /// `fees`: the instant-redemption and management fees, the split of a fee among its
