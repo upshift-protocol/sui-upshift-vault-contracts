@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines the keys and per-address allocation a PAS vault stores in its dynamic fields.
 /// An allocation caps how much of the deposit cap one address may have deposited, in basis
 /// points, and counts what that address has deposited so far.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Proves when a scheduled change becomes ready and expires, that it executes only in
 /// between, and that executing or cancelling it removes it. Abort conditions are not
 /// specified.

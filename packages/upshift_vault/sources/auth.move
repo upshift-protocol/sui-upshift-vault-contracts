@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Creates authorization values after checking role membership.
 ///
 /// Intended Scope and Role combinations:

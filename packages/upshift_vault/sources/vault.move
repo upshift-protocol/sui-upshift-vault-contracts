@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines the state of a single-asset vault.
 /// Provides accounting, governance, capital movement and queue interfaces.
 module upshift_vault::vault;

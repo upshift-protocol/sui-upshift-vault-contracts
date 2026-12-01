@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Stores which addresses hold each role in a Vault or Registry.
 /// Manages vault Owner replacement through nomination and acceptance.
 ///

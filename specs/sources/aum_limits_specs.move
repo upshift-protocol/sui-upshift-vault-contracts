@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Proves when an AUM report is accepted, what it counts against the 24-hour window, that
 /// capital movements move the window's base without touching the counted sums, and that no
 /// bound of the limits ever exceeds 100%.

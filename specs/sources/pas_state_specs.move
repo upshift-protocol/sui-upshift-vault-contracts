@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Proves the arithmetic of a PAS vault's per-address allocation: the deposit limit, and how a
 /// deposit and a withdrawal change the assets counted as deposited.
 ///

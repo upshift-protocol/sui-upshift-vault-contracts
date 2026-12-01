@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Defines vault creation and user operations for Coin shares.
 /// Returns Coin values and newly created objects for PTB composition.
 module upshift_vault::coin_entry;
