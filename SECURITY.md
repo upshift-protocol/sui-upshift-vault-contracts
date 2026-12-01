@@ -14,7 +14,7 @@ We acknowledge each report, keep the reporter informed while we fix it, and cred
 
 ## Scope
 
-In scope: the Move packages in [`packages/`](packages), as published on Sui mainnet and testnet, and this repository's code at the head of `develop`.
+In scope: the Move packages in [`packages/`](packages), as published on Sui mainnet and testnet, and this repository's code at the head of `main`.
 
 Out of scope: the dependencies this repository pins (report those to their maintainers), frontends and off-chain services, and findings that need any privileged role holder (a vault role, a protocol role or the UpgradeCap holder) to be compromised, unless the role can act beyond what [the core package README](packages/upshift_vault/README.md) documents that role can do.
 

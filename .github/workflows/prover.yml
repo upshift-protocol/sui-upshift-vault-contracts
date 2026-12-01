@@ -12,7 +12,7 @@ on:
       - .github/workflows/prover.yml
       - "!**/*.md"
   push:
-    branches: [develop]
+    branches: [main]
     paths:
       - specs/Move.toml
       - specs/sources/**
