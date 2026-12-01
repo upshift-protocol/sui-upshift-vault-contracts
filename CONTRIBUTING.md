@@ -4,7 +4,7 @@ To report a vulnerability, follow [SECURITY.md](SECURITY.md), not an issue.
 
 ## Pull requests
 
-Open pull requests against `develop`. Before you push:
+Open pull requests against `main`. Before you push:
 
 1. Build and test each package you changed, as its README shows, with `--warnings-are-errors`. [docs/testing.md](docs/testing.md) lists the commands.
 2. Add or update the tests for the behaviour you changed. If the change touches what [specs](specs/README.md) proves, run the prover too.
