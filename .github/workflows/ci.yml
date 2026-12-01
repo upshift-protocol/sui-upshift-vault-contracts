@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every Sui job uses the Sui CLI the runbooks are verified with: SUI_CLI_VERSION in
+# docs/runbooks/functions.sh, which check_sui requires before a publish or upgrade.
+jobs:
+  # The versions the README's formatting commands pin.
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PRETTIER_VERSION: 3.9.9
+      PRETTIER_MOVE_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: >-
+          npx --yes --package "prettier@$PRETTIER_VERSION"
+          --package "@mysten/prettier-plugin-move@$PRETTIER_MOVE_VERSION"
+          -- prettier-move --check .
+
+  move:
+    name: Move ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    container: mysten/sui-tools:testnet-v1.84.0@sha256:9c9f7ac234e69713b9642646595e73d3fc1fec1d2a8b760d6606d3a7a57db6e6
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [upshift_vault, upshift_share_template]
+    defaults:
+      run:
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sui move build --build-env testnet --warnings-are-errors
+      - run: sui move test --build-env testnet --warnings-are-errors
+
+  # The image's CLI is built without the tracing feature that --coverage needs, so this job
+  # takes the same version from the release archive. No threshold fails the job.
+  coverage:
+    name: Coverage ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    env:
+      SUI_VERSION: 1.84.0
+      SUI_SHA256: 0f006fb4408bb2f867698a193d5f22f166acb9b89e0eb027c1e1b445b3b62127
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [upshift_vault, upshift_share_template]
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.sui-cli
+          key: sui-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.SUI_VERSION }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          archive="$RUNNER_TEMP/sui.tgz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/MystenLabs/sui/releases/download/testnet-v$SUI_VERSION/sui-testnet-v$SUI_VERSION-ubuntu-x86_64.tgz"
+          echo "$SUI_SHA256  $archive" | sha256sum --check
+          mkdir -p ~/.sui-cli
+          # The archive also holds several gigabytes of other binaries.
+          tar -xzf "$archive" -C ~/.sui-cli ./sui
+          rm "$archive"
+      - run: echo "$HOME/.sui-cli" >> "$GITHUB_PATH"
+      - run: sui move test --build-env testnet --coverage
+      - run: |
+          { echo '```'; sui move coverage summary --build-env testnet; echo '```'; } |
+            tee -a "$GITHUB_STEP_SUMMARY"
+      # The summary above counts instructions. Line and branch totals come from lcov, limited
+      # to this package's sources; a branch counts once even when lcov repeats its record.
+      - run: sui move coverage lcov --build-env testnet
+      - run: |
+          awk '
+            BEGIN { FS = "[:,]"; src = ENVIRON["PWD"] "/sources/" }
+            /^SF:/ { on = index($0, src) > 0; file = $2 }
+            on && /^LF:/ { lf += $2 }
+            on && /^LH:/ { lh += $2 }
+            on && /^BRDA:/ {
+              k = file "," $2 "," $3 "," $4
+              if (!(k in br)) br[k] = 0
+              if ($5 != "-" && $5 > 0) br[k] = 1
+            }
+            END {
+              for (k in br) { b++; bh += br[k] }
+              print "| Coverage | |"; print "| --- | --- |"
+              printf "| Lines | %.1f%% (%d/%d) |\n", 100 * lh / lf, lh, lf
+              if (b) printf "| Branches | %.1f%% (%d/%d) |\n", 100 * bh / b, bh, b
+              else print "| Branches | n/a |"
+            }
+          ' lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Each branch of a stack can hold a different set of scripts.
+  list-scripts:
+    name: List scripts
+    runs-on: ubuntu-latest
+    outputs:
+      scripts: ${{ steps.list.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          shopt -s nullglob
+          echo "scripts=$(jq -nc '$ARGS.positional' --args scripts/*.mjs)" >> "$GITHUB_OUTPUT"
+
+  script:
+    name: ${{ matrix.script }}
+    needs: list-scripts
+    if: needs.list-scripts.outputs.scripts != '[]'
+    runs-on: ubuntu-latest
+    container: mysten/sui-tools:testnet-v1.84.0@sha256:9c9f7ac234e69713b9642646595e73d3fc1fec1d2a8b760d6606d3a7a57db6e6
+    timeout-minutes: 20
+    # The jq the runbooks were verified with.
+    env:
+      JQ_VERSION: 1.8.2
+      JQ_SHA256: b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f
+    strategy:
+      fail-fast: false
+      matrix:
+        script: ${{ fromJSON(needs.list-scripts.outputs.scripts) }}
+    steps:
+      # test_upgrade.mjs archives the commits of the release tags, which only a full fetch includes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ matrix.script == 'scripts/test_upgrade.mjs' && '0' || '1' }}
+          persist-credentials: false
+      # The container runs as root over a checkout the runner's user owns, which git refuses to read.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The image has neither jq, which the runbooks' shell tooling runs, nor curl to fetch it.
+      - run: apt-get update
+      - run: apt-get install -y --no-install-recommends curl
+      - run: >-
+          curl -sSfL -o /usr/local/bin/jq
+          "https://github.com/jqlang/jq/releases/download/jq-$JQ_VERSION/jq-linux-amd64"
+      - run: echo "$JQ_SHA256  /usr/local/bin/jq" | sha256sum --check
+      - run: chmod +x /usr/local/bin/jq
+      - env:
+          SCRIPT: ${{ matrix.script }}
+        run: node "$SCRIPT"

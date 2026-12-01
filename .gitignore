@@ -1,0 +1,20 @@
+**/build/
+**/traces/
+.trace
+.coverage*
+lcov.info
+Pub.*.toml
+.DS_Store
+specs/Move.lock
+specs/output/
+sui-prover.log.*
+# The runbooks' signing files, written where a step runs.
+/tx.b64
+/dry-run.txt
+/result.json
+# A share package that create-vault's step 1 was making when it stopped.
+/packages/*.new/
+# The end-to-end run's own settings and each run's records (scripts/e2e/README.md).
+/scripts/e2e/e2e.env
+/scripts/e2e/e2e.env.tmp
+/scripts/e2e/runs/
