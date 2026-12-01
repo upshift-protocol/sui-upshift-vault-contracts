@@ -34,6 +34,16 @@ jobs:
           npx --yes --package "prettier@$PRETTIER_VERSION"
           --package "@mysten/prettier-plugin-move@$PRETTIER_MOVE_VERSION"
           -- prettier-move --check .
+      # Every Move source, including a share package a runbook adds under packages/, opens with
+      # the license line, so the license stays with a file copied out of the repository.
+      - name: License headers
+        run: |
+          missing=$(grep -L -x '// SPDX-License-Identifier: BUSL-1.1' packages/*/sources/*.move specs/sources/*.move || true)
+          if [ -n "$missing" ]; then
+            echo "These sources lack the line '// SPDX-License-Identifier: BUSL-1.1':"
+            echo "$missing"
+            exit 1
+          fi
 
   move:
     name: Move ${{ matrix.package }}
