@@ -737,6 +737,8 @@ public fun operator_deposit<Asset, Share>(
 /// Aborts above the per-report or cumulative bounds, and for an increase while paused.
 /// A report that repeats the current value is not bounded. No value other than zero can be
 /// reported while deployed AUM is zero.
+/// A report and its reversal may share one transaction with deposits and exits between them, so
+/// the bounds, not the timing, cap what an Operator can gain from its own reports.
 public fun operator_update_aum<Asset, Share>(
     vault: &mut Vault<Asset, Share>,
     registry: &Registry,

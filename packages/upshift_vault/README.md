@@ -94,7 +94,7 @@ flowchart TD
 
 The creator is the vault's Owner until the Owner named in `VaultParams` accepts with `vault::accept_owner`, within 24 hours, as in a [handover](#roles-and-authorization). A mistyped Owner never controls the vault, and the creator can still pause it or nominate again. An Owner that is the creator holds the vault at once.
 
-Creation aborts for shares already minted, a regulated share currency, more than 18 decimals and an Owner that is the vault's or the Registry's own address. The share type must be registered through the CoinRegistry, as the template's is. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
+Creation aborts for shares already minted, a regulated share currency, more than 18 decimals and an Owner that is the vault's or the Registry's own address. The share type must be registered through the CoinRegistry, as the template's is. Creation does not check for a PAS policy over a Coin vault's share: one made with the TreasuryCap before creation would govern any of its shares later put into a PAS account, so the runbook forbids it. The commands are in the [vault creation runbook](../../docs/runbooks/create-vault.md).
 
 ### Deposits and redemption
 
@@ -137,6 +137,7 @@ sequenceDiagram
 - A subaccount can be deregistered while capital is out. That capital stays in deployed AUM and can still be returned.
 - No value can be reported while deployed AUM is zero.
 - A report is bounded twice: per report, and per fixed 24-hour window (+10% / -5% by default of the deployed AUM at its start, adjusted for capital moved since). The window is fixed, not rolling: reports on either side of its end draw on two windows, so deployed AUM can move about twice the cumulative bound within 24 hours.
+- An Operator can trade against its own reports. It reports deployed AUM down, deposits at the lower price, reports it back up and exits, all in one transaction: it may expedite its own request, and an instant-redemption vault or a cooldown of 0 needs no expedition. Deployed AUM ends where it started, and the other holders lose what the Operator gains. Per 24-hour window that is at most the cumulative decrease bound of deployed AUM (5% by default), or the cumulative increase bound (10%) if the Operator leaves AUM overstated, and about twice that across a window's end. Set both cumulative bounds near the largest real daily move ([create a vault](../../docs/runbooks/create-vault.md)).
 - While paused, a report cannot raise deployed AUM. Capital movements stay available.
 - A report replaces deployed AUM, while capital movements add to it or subtract from it. A report worked out before a return but executed after it counts the returned capital twice; one worked out before an `operator_withdraw` leaves the sent capital out. Put the report and the movement in one transaction, report first, or work out the report after the movement has executed.
 - A second report often cannot fix an overstatement: the return shrank the window's base, so the correcting decrease can exceed the cumulative bound. Until the Owner corrects deployed AUM, holders exit at the wrong price, and `charge_performance_fees` pays a fee on the false gain and raises the watermark.

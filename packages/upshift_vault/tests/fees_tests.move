@@ -482,7 +482,7 @@ fun crystallization_charges_the_gain_and_moves_the_watermark_to_the_gross_price(
     destroy(state);
 }
 
-/// Certora I-03: at 0 decimals a gross price of 101.99 is stored as 102, so the next charge
+/// Certora I-05: at 0 decimals a gross price of 101.99 is stored as 102, so the next charge
 /// takes only the gain above 102, not the 0.99 already charged.
 #[test]
 fun crystallization_stores_the_watermark_rounded_up() {

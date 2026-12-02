@@ -19,6 +19,8 @@ use fun share_vault as Vault.share_vault;
 use fun vault::new as Registry.new_vault;
 
 /// Create a Coin vault; share the returned object in the same PTB.
+/// No PAS policy over the share is checked for: one made with the TreasuryCap before creation
+/// would govern any of these shares later put into a PAS account.
 /// Pending: creation authority and activation prerequisites.
 public fun create_vault<Asset, Share: key>(
     registry: &mut Registry,

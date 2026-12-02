@@ -47,7 +47,7 @@ Before the first PAS vault on a network, register the package in the [Move Regis
 | `FEE_RECIPIENT`                                    | Receives every fee to begin with.                                                                                                       | `update_fee_collectors`, `update_performance_fee_collectors`.                                                                      |
 | `SUBACCOUNT`                                       | An address the Operators may send capital to.                                                                                           | `register_subaccount`, `deregister_subaccount`.                                                                                    |
 
-The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)).
+The 24-hour cumulative AUM bounds start at +10% / −5%; `set_aum_cumulative_limits` changes them ([settings](settings.md#change-settings-owner)). Set the per-report and cumulative bounds near the largest real daily move of the vault's strategy: they cap what an Operator can take by trading against its own reports ([capital and AUM reports](../../packages/upshift_vault/README.md#capital-and-aum-reports)).
 
 Creation accepts these values, but each one disables part of the vault or all of it. The setters accept the first four too:
 
@@ -184,7 +184,7 @@ execute_and_record "${RECORD}" "${SIGNATURE}"
 load_ids "${SYMBOL}"
 ```
 
-`load_ids` prints `TREASURY_CAP`, `METADATA_CAP`, `SHARE_CURRENCY` and `SHARE`, the share's type. Mint no share before step 4: creation aborts while any share is in circulation.
+`load_ids` prints `TREASURY_CAP`, `METADATA_CAP`, `SHARE_CURRENCY` and `SHARE`, the share's type. Mint no share before step 4: creation aborts while any share is in circulation. For a Coin vault, also create no PAS policy for the share with `TREASURY_CAP`: creation does not check for one, a policy cannot be removed, and its PolicyCap's holder could block or claw back any of these shares later put into a PAS account.
 
 ## 4. Create the vault (`CREATOR`)
 

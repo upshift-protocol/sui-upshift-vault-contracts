@@ -624,7 +624,7 @@ fun set_ledger(
 
 // === Denied subaccounts ===
 
-/// Certora I-04: a subaccount denied for the asset could not send the capital back. A deny takes
+/// Certora I-06: a subaccount denied for the asset could not send the capital back. A deny takes
 /// effect for sending at once, so the check sees it in the epoch it was made.
 #[test, expected_failure(abort_code = vault::ESubaccountDenied, location = vault)]
 fun capital_is_not_sent_to_a_subaccount_on_the_asset_deny_list() {
@@ -3684,7 +3684,7 @@ fun lowered_deposit_cap_rejects_a_deposit_over_it() {
 }
 
 /// A pending request keeps the withdrawal cap of its creation, as it keeps its cooldown and
-/// fulfillment window (Certora I-05).
+/// fulfillment window (Certora I-07).
 #[test]
 fun lowered_withdrawal_maximum_does_not_block_a_pending_request() {
     let (mut env, mut vault, mut shares) = setup_queue(config());

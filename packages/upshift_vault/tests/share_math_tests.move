@@ -160,7 +160,7 @@ fun share_price_rounded_up_differs_only_when_the_division_is_inexact() {
     assert_eq!(share_math::share_price_rounded_up(1_000, 0, 6), 1_000_000);
     assert_eq!(share_math::share_price_rounded_up(2_000_000, 1_000_000, 6), 2_000_000);
     assert_eq!(share_math::share_price_rounded_up(2_000_000, 3_000_000, 6), 666_667);
-    // Certora I-03: at 2 decimals a price of 101.99 is 102, not 101.
+    // Certora I-05: at 2 decimals a price of 101.99 is 102, not 101.
     assert_eq!(share_math::share_price_rounded_up(10_199, 100, 0), 102);
 }
 
