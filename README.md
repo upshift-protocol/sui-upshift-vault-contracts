@@ -29,7 +29,7 @@ The core package was published from commit `ec31217`. [`deployments/mainnet/core
 | Protocol admin (`ADMIN`) | `0x4afd822760e98f3738a99e15456dad6663b3857ab5e5772a471d838c534231fa`                                                                                                          |
 | Source verification      | Verified on Suiscan.                                                                                                                                                          |
 
-The published source is the tag [`release/mainnet/v1`](https://github.com/upshift-protocol/sui-upshift-vault-contracts/tree/release/mainnet/v1). Verify the package against that tag, not against `main`: the package's abort codes hold source line numbers, so the comment lines that `main` has gained since change the bytecode a build produces.
+The published source is the tag [`release/mainnet/v1`](https://github.com/upshift-protocol/sui-upshift-vault-contracts/tree/release/mainnet/v1). Verify the package against that tag, not against `main`: the package's abort codes hold source line numbers, so the comment lines that `main` has gained since change the bytecode a build produces. The Move Registry names commit `cb101c8` as the source of version 1: it is the tag's source plus `Published.toml`, which a package needs in order to depend on `@upshiftfinance/vault` by name.
 
 `ADMIN` holds the ProtocolAdminRole and the UpgradeCap. It is an MPC wallet whose approval policy requires 2 of 3 approvers before it signs. On chain it is one address with one key, as the [initial publish runbook](docs/runbooks/initial-publish.md) describes.
 
