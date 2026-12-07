@@ -87,6 +87,21 @@ git push origin "$(release_tag)"
 
 `release_tag` prints `release/<network>/v<version>`. Then commit `packages/upshift_vault/Published.toml` and the record in `deployments/<network>/core`, so that the new `CORE` reaches every checkout before step 5.
 
+On a network where the package is in the Move Registry, `ADMIN` then records the tag as the source of the new version, so that the registry points verifiers at the commit that was published. `PACKAGE_INFO` is the PackageInfo object that `deployments/<network>/core/package-info.json` created, and `MVR_METADATA` is the current ID of the registry's `@mvr/metadata` package on this network.
+
+```sh
+VERSION=$(sui client object "${UPGRADE_CAP}" --json | jq -er '.content.version')
+build_tx ADMIN ptb \
+  --move-call "${MVR_METADATA}::git::new" \
+    '"https://github.com/upshift-protocol/sui-upshift-vault-contracts"' '"packages/upshift_vault"' "\"$(release_tag)\"" \
+  --assign git \
+  --move-call "${MVR_METADATA}::package_info::set_git_versioning" "@${PACKAGE_INFO}" "${VERSION}" git \
+  && SIGNATURE=$(sign_tx ADMIN) \
+  && execute_and_record "deployments/${NETWORK}/core/mvr-git-info-${VERSION}.json" "${SIGNATURE}"
+```
+
+Check that `git_info` in `curl -s "https://${NETWORK}.mvr.mystenlabs.com/v1/names/@upshiftfinance/vault"` names the tag. Commit the record.
+
 ## 4. Switch callers to the new `CORE`
 
 Both versions run now. Switch every caller before step 5, and at once if the marker was raised.
