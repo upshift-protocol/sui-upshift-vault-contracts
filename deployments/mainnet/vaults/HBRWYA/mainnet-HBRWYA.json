@@ -1,0 +1,76 @@
+{
+  "network": "mainnet",
+  "symbol": "HBRWYA",
+  "kind": "pas",
+  "createdAt": "2026-12-17T17:35:54.270Z",
+  "startedAt": "2026-12-17T17:07:49.963Z",
+  "creator": "0x4afd822760e98f3738a99e15456dad6663b3857ab5e5772a471d838c534231fa",
+  "core": {
+    "core": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188",
+    "original": "0x84456b9b6500a638779ed4e92d7aea6cbd95f7105907262b79c78861944e8188",
+    "registry": "0x48a2dd8e80d36ab9a719eca6b97b7ef9eaf074fdf8406c808186c7e3b7bd9173"
+  },
+  "pas": {
+    "namespace": "0xf4d3d9ecc611dcb361aae1548ff08792da4bf9d8a78b1398dbdc601e1e3b118e",
+    "templates": "0x5afadef1b6bc6c01bc9c2a5869134743d5a61e95a3c8d3a338c7b212e4e9c673",
+    "policyId": "0x1834110e7740b4155a95f18a2b327c91a7e0476fd85cd23e0917c9d5b8e8a92a"
+  },
+  "asset": {
+    "type": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+    "currency": "0x75cfbbf8c962d542e99a1d15731e6069f60a00db895407785b15d14f606f2b4a",
+    "symbol": "USDC",
+    "decimals": 6
+  },
+  "share": {
+    "type": "0x919f324ffe9b194f6ece0063bb301df50508424ad7f49265e6d51277cf1844ef::hbrwya::HBRWYA",
+    "packageId": "0x919f324ffe9b194f6ece0063bb301df50508424ad7f49265e6d51277cf1844ef",
+    "treasuryCap": "0x6f24aa0c1e11f1e77bf4a4877a236e8f9a3f5face3a4a8cdafe6e020e03c195a",
+    "metadataCap": "0x210de47f5b2dbc2fae30b83248e3aca6e32ba94d6bf7259693df145c5847ec9f",
+    "currency": "0x204aa202bfc752f06ee0b127e24138ae4c90b732919a35b220b7e9aad23cba24",
+    "name": "Real World Yield Vault A",
+    "description": "Institutional Grade Yield on USDC curated by HoneyB",
+    "iconUrl": "https://imagedelivery.net/JKqfgGWnlUbSJb3LhpWg6w/d7d00f5c-c7b2-4e73-a4c5-cffa1110dd00/public",
+    "decimals": 6
+  },
+  "vault": "0xe07db348e183971cd5e6bde372d6aa7b724501479508a34e3fdec23e49694956",
+  "digests": {
+    "publishShare": "9J22SbUQ66XNmJKbKBTyfgUMdhfhvw7h39jbfE7DDoMW",
+    "createShare": "32U637ZGrRsEAg3Yxx8MWjdYCwpmCWbdcUR31FebrANc",
+    "createVault": "6pq193EGSaAwAr9WoVRrdBBdpZhzWnTTrQs2yxyYXT7L"
+  },
+  "params": {
+    "owner": "0xee3874f20ed5aacb67f40c9aa6582db14aa7a8ba7b4f4ec93aabae3d01ddb8d1",
+    "operators": [
+      "0x7185e6c9db600f8de298ddf4c45efb771e739e739b4f99d99c8fdfa22721a530"
+    ],
+    "minDeposit": "1000000",
+    "depositCap": "200000000000000",
+    "maxDepositAmount": "200000000000000",
+    "maxWithdrawalAmount": "200000000000000",
+    "aumIncreaseBps": "5",
+    "aumDecreaseBps": "5",
+    "cooldownMs": "604800000",
+    "fulfillmentWindowMs": "604800000",
+    "timelockDelayMs": "86400000",
+    "managementFeeBps": "0",
+    "performanceFeeRate": "0",
+    "instantRedemptionFeeBps": "0",
+    "watermarkWindowMs": "21600000",
+    "feeCollectors": [
+      {
+        "address": "0xe2120740d4b8efd9b02cbd6ca3e2076b53bc2fead522a32b66ee4600626c028f",
+        "pct": "1000000"
+      }
+    ],
+    "performanceRecipients": [
+      {
+        "address": "0xe2120740d4b8efd9b02cbd6ca3e2076b53bc2fead522a32b66ee4600626c028f",
+        "pct": "1000000"
+      }
+    ]
+  },
+  "template": {
+    "commit": "125cf8a91f51c17ba86a12cee1088580fbf58ec7",
+    "sha256": "c1733b37229763d0c57a3e29e644a990ad260b3a9ff82269d098007a9d8a0833"
+  }
+}
